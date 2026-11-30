@@ -147,9 +147,9 @@ flowchart TB
 
     subgraph PIPE["Pipeline · separate Python process · no internet"]
         P1["Resample to 16 kHz mono<br/>soxr"]
-        P2["Speech to text with timestamps<br/>Parakeet TDT 0.6B v2 · onnx-asr · Silero VAD<br/>comparison: Whisper large-v3 · faster-whisper"]
-        P3["Speaker separation<br/>pyannote.audio 4 · community-1"]
-        P4["Assign words to speakers<br/>build turns, merge both tracks"]
+        P2["Speaker separation<br/>pyannote.audio 4 · community-1"]
+        P3["Speech to text with timestamps, one speaker stretch at a time<br/>Parakeet TDT 0.6B v2 · onnx-asr · Silero VAD<br/>comparison: Whisper large-v3 · faster-whisper"]
+        P4["Build turns<br/>merge both tracks"]
         P5["Remove microphone bleed<br/>rapidfuzz"]
         P6["Match saved voiceprints<br/>speaker embeddings · cosine similarity"]
         P7["Flag doubtful passages<br/>low confidence, crosstalk, speaker doubt"]
@@ -206,14 +206,16 @@ Processing starts as soon as Stop is pressed (and after the F4 prompt in board-r
 
 | Step | Own laptop mode | Board room mode |
 |---|---|---|
-| Track 1 (microphone) | Speech to text only. Every line is labelled as the laptop's owner (F6). | Speech to text plus speaker separation, using the speaker count if given (F4). |
-| Track 2 (computer sound) | Speech to text plus speaker separation. | Processed the same way if it contains speech (a room with remote attendees); skipped if silent. |
+| Track 1 (microphone) | Speech to text only. Every line is labelled as the laptop's owner (F6). | Speaker separation, using the speaker count if given (F4), then speech to text. |
+| Track 2 (computer sound) | Speaker separation, then speech to text. | Processed the same way if it contains speech (a room with remote attendees); skipped if silent. |
 
 Details:
 
-1. **Speech to text (F5).** Voice activity detection cuts the track into speech segments, the model transcribes each segment, and token timestamps are merged into words with start time, end time and confidence.
-2. **Speaker separation (F6).** Run the diarization pipeline on the whole track. Pass `num_speakers` when the user gave a count, otherwise a generous upper bound. Keep both outputs: the exclusive one (one speaker at a time) for assigning words, and the full one for finding crosstalk.
-3. **Words to speakers.** Give each word to the speaker whose turn overlaps it most. Join consecutive words by the same speaker into one turn; start a new turn after a gap of about 1.5 seconds or a change of speaker.
+1. **Speaker separation (F6).** Run the diarization pipeline on the whole track, before any speech to text. Pass `num_speakers` when the user gave a count; otherwise pass the number of attendee names as an upper bound, when names were entered. Keep both outputs. The full one (overlapping speech kept) decides where the audio is cut and later finds crosstalk; the exclusive one (one speaker at a time) is saved with the raw output. Ignore segments shorter than a quarter of a second: they are too short to hold a word, and the speech model invents a filler when given one.
+2. **Speech to text, one speaker stretch at a time (F5).** Join each speaker's neighbouring segments into a stretch when the pause between them is under about 1.5 seconds and nobody else speaks in it. Transcribe each stretch on its own, so every word in it belongs to that speaker. Token timestamps are merged into words with start time, end time and confidence. Audio the diarizer left out is transcribed as well, cut by voice activity detection, and any words found go to the speaker nearest in time. A track that is not separated (the owner's microphone in own-laptop mode) is cut by voice activity detection and transcribed whole.
+
+   This order replaces "transcribe the whole track, then give each word to a speaker". When one piece of audio held the end of one person and the start of the next with no pause, the speech model dropped the second person's short turn. On the synthetic test recordings the change took word error from 6.1% to 3.6% (Teams call) and from 9.5% to 3.8% (board room), with the share of words under the wrong speaker roughly unchanged.
+3. **Turns.** The words of each stretch form a turn. Join neighbouring turns by the same speaker; start a new turn after a gap of about 1.5 seconds or a change of speaker.
 4. **Bleed removal.** When the user is on laptop speakers rather than a headset, the microphone also hears the remote attendees, which would repeat their lines under the owner's name. Drop a microphone-track turn when it overlaps a computer-sound turn in time and the two texts are a close fuzzy match.
 5. **Merge.** Interleave the turns from both tracks by start time into one transcript.
 6. **Voiceprint match.** See section 8.
@@ -232,7 +234,7 @@ Offline (F10): all models load from a local `models/` folder. Set `HF_HUB_OFFLIN
 **Voiceprints.**
 
 - For each separated speaker, compute an embedding from their cleanest 20 to 30 seconds of single-speaker audio (longest turns, no overlap). If the installed pipeline version exposes per-speaker embeddings on its output, use those instead.
-- Compare with every saved voiceprint by cosine similarity. Name the speaker automatically when the best match clears a threshold and beats the second-best person by a margin. Start with a threshold near 0.5 and calibrate it on the test recordings; keep both numbers in settings.
+- Compare with every saved voiceprint by cosine similarity. Name the speaker automatically when the best match clears a threshold and beats the second-best person by a margin. Do not assume a threshold. On the synthetic test recordings, measured with a WeSpeaker ResNet34 embedding model, the same person scored 0.86 to 0.98 across two meetings and a different person scored up to 0.75, so start near 0.8 and calibrate on real recordings; keep both numbers in settings.
 - A person keeps several voiceprints (up to about ten), matched on the best one. The same voice sounds different through a laptop microphone, a table microphone and Teams audio, so one averaged print per person matches worse.
 - Never merge two separated speakers silently. If two speakers match the same person, name both and flag it.
 

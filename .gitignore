@@ -230,3 +230,4 @@ meetings/
 *.m4a
 app.db
 transcript*.json
+test-data/

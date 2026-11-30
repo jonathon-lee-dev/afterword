@@ -1,0 +1,23 @@
+[project]
+name = "afterword"
+version = "0.1.0"
+description = "Records a meeting on the laptop and produces a transcript of who said what, offline."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy",
+    "soundfile",
+    "soxr",
+    "onnx-asr[cpu,hub]",
+    "pyannote.audio>=4.0,<5",
+    "huggingface_hub",
+    "jiwer",
+    "whisper-normalizer",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
