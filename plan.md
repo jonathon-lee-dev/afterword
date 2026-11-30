@@ -1,0 +1,389 @@
+# Meeting transcriber: build plan
+
+Build plan for the desktop app described in "Meeting voice recognition app: project plan" (30 Nov 2026). Requirement IDs (F1–F10, N1–N5, V1–V7) refer to that document. This file covers how to build it; the requirements document stays the source of truth for what "done" means.
+
+## 1. Summary
+
+A desktop app for Windows and Mac. The user presses Record at the start of a Teams or board-room meeting and Stop at the end. Everything after Stop is automatic: the app transcribes the recording, separates the speakers, names the ones it already knows, and shows a transcript of who said what. The only manual steps are typing a name for a voice the app has not met before, once per person, and an optional review pass over the passages the app flags as doubtful.
+
+**Priority: accuracy.** The two things that matter most are getting the words right and getting the speaker right. Where accuracy conflicts with processing speed, install size or schedule, accuracy wins. Section 3 is the plan for it.
+
+How the app avoids the two pain points:
+
+- **No confirmation step, no bot.** The app records the laptop's own microphone and its own sound output. Nothing joins the call, so Teams shows no extra participant and the user does not need to be the organiser.
+- **Better speaker separation than a single mixed recording.** Microphone and computer sound are kept on separate tracks. In an online meeting, everything on the microphone track is the laptop's owner, so the owner is recognised without any voice matching, and the diarizer only has to separate the remote attendees.
+
+All processing runs on the laptop, after the meeting, without internet.
+
+## 2. Decisions needed before or during the build
+
+| # | Decision | Recommendation |
+|---|---|---|
+| D1 | **Schedule.** The MVP is due Wed 2 Dec, two working days from the date of the requirements document. The accuracy work in section 3 (review tools, scoring) adds roughly half a day by my estimate. | Demo the Windows build on 2 Dec with measured accuracy numbers; let Mac follow. Agree the cut order in section 13 now. |
+| D2 | **Board-room microphone.** One laptop microphone for about five people is the largest single limit on accuracy, and no engine fixes it afterwards. | Put a conference speakerphone or table microphone in the middle of the table and select it in the app. Test with and without it and compare the scores. |
+| D3 | **How far "local only" goes.** The most accurate speaker separation and the most accurate speech models are not the ones that run on a laptop without a graphics card (section 3.4). | Build the MVP fully local, measure it, then decide with numbers whether to add a graphics-card PC in the office or a paid on-premises diarization licence. Both change N1 or N2 and need sign-off. |
+| D4 | **Labelling during the meeting.** Speakers only exist after processing, and live transcription is out of scope. | During recording, let the user type the attendee names. After processing they become one-click choices when naming each voice. Live labelling would need live diarization and belongs in a later phase. |
+| D5 | **Mac support floor.** System-sound capture uses Core Audio taps, which need macOS 14.2 or later. | Support macOS 14.2+ on Apple Silicon. Older or Intel Macs are untested. |
+| D6 | **Consent and voiceprint sign-off** (already open in the requirements). Removing the bot removes the technical confirmation step, not the legal one. Recording rules differ between Australian states and territories, and remote attendees may sit in a stricter one. | Keep the F2 reminder as specified. Get the manager, IT or privacy answer before the app is used on real meetings with external parties. This plan is not legal advice. |
+| D7 | **Transcript language** (open in the requirements). | English only for the MVP. |
+
+## 3. Accuracy plan
+
+### 3.1 What to expect
+
+| Situation | Words | Who said it |
+|---|---|---|
+| Teams call, user on a wired or USB headset | Best case: clean audio on both tracks | The owner's lines are certain, because they are on their own track. Remote speakers are separated from clean digital audio. |
+| Teams call, laptop speakers and built-in microphone | Slightly worse; depends on bleed removal working | Same as above after bleed removal |
+| Board room, one laptop microphone, about five people | Weakest: distant voices, room echo, people talking over each other | On the closest public benchmark (meetings recorded with a single distant microphone) the best open pipeline misattributes about a fifth of speech time; the vendor's paid model about a sixth. Hardware (D2) and review (3.3) close the gap, not a different engine. |
+
+No engine produces a verbatim, correctly attributed record of a five-person room unaided. The plan is to capture well, use the best local engines, flag what is doubtful, make correction quick, and measure the result.
+
+### 3.2 Levers, largest effect first
+
+1. **Capture quality.**
+   - Board room: external table microphone (D2).
+   - Teams: recommend a wired or USB headset. Bluetooth headsets drop to phone-call audio quality while their microphone is in use.
+   - Record lossless at the device's native sample rate. Never record through a compressed format.
+   - Microphone check before recording: a five-second level and noise test, with a warning when the input is too quiet or clipping.
+2. **Two tracks.** Already the design. It makes the owner's attribution exact and halves the diarizer's problem.
+3. **Tell the diarizer what is known.**
+   - Speaker count (F4). Blank still works, but the prompt says that entering it improves the result.
+   - Second pass with voiceprints: after clustering, compare every turn of two seconds or longer with the meeting's speakers and the saved voiceprints. Where the best match disagrees with the turn's label, flag it for review. Do not change it silently.
+4. **Flag doubt instead of hiding it.**
+   - Low-confidence words, from the speech engine's token probabilities.
+   - Crosstalk: turns that overlap another speaker in the diarizer's full (non-exclusive) output.
+   - Speaker-doubt turns from lever 3.
+5. **Vocabulary.** Attendee names plus a user-maintained list of project names and acronyms. Whisper accepts this as a prompt. Parakeet does not, so there it becomes a corrections list applied after transcription ("always write X as Y").
+6. **Engine choice.** Smaller effect than the items above; see 3.4.
+7. **Second opinion (after MVP unless time allows).** Since processing time is spendable, run both speech engines and highlight the passages where they disagree.
+
+### 3.3 Review tools
+
+The transcript view doubles as a correction tool:
+
+- Click any line to hear it.
+- Edit a line's text.
+- Change one line's speaker, or split a line at the cursor and give each half a speaker.
+- Merge two speakers that are really one person.
+- "Next flagged" button to jump through the doubtful passages from 3.2.
+
+Corrections to a speaker's lines feed the voiceprints, so the next meeting starts better.
+
+### 3.4 Engines, judged on accuracy
+
+**Speech to text.** On the Open ASR Leaderboard figures reported for October 2026, Parakeet TDT 0.6B v2 averages about 6.0% word error, Whisper large-v3 about 7.2%, and the most accurate open model (Qwen3-ASR-1.7B) about 5.4%. So the default pick is within about 0.6 points of the best open model and ahead of Whisper. The models above it are served through GPU inference servers or, in Cohere Transcribe's case, return no timestamps, which the speaker matching needs. Different trackers report different averages as the test sets change, so treat these as a ranking, not a promise.
+
+- Default: Parakeet TDT 0.6B v2.
+- Comparison: Whisper large-v3, the full model rather than turbo, with the vocabulary prompt.
+- If a graphics-card machine is approved (D3): score Qwen3-ASR-1.7B and NVIDIA Nemotron 3.5 Transcribe against the same reference.
+
+**Speaker separation.** pyannote community-1 is the best open pipeline and has no speaker limit. Its vendor's paid Precision models are more accurate (the vendor states 28% better than community-1) and can run on-premises under a commercial licence. NVIDIA Sortformer is limited to four speakers. Community-1 stays the pick; Precision is the upgrade if measured accuracy in the board room is not good enough (D3).
+
+### 3.5 Measuring it (turns N4 into numbers)
+
+- Make a reference: hand-correct a ten-minute excerpt of each test recording (Teams on headset, board room), words and speakers.
+- `scripts/score.py` reports two numbers per recording: word error rate, and the share of words placed under the wrong speaker.
+- Run it for each engine, with and without the table microphone, with and without the speaker count.
+- Report the numbers at the demo and agree targets there. Every later change to models or settings is judged against the same reference.
+
+## 4. Technology choices
+
+One language (Python 3.12) for the whole app: the best open speech models are Python-first, and both operating systems have Python packages for capturing computer sound.
+
+| Concern | Choice | Why | Fallback |
+|---|---|---|---|
+| UI | PySide6 (Qt) | Native look on both systems, audio playback built in, same language as the pipeline | none needed |
+| Microphone capture | `sounddevice` | Simple, cross-platform, any input device including a table microphone | none needed |
+| Computer sound, Windows | `PyAudioWPatch` (WASAPI loopback) | Records what an output device is playing, no driver install | `soundcard` package |
+| Computer sound, Mac | `catap` (Core Audio taps, macOS 14.2+) | Records system output with no virtual audio driver; asks only for the audio permission | Small Swift helper modelled on AudioTee, run as a child process |
+| Speech to text | Parakeet TDT 0.6B v2 through `onnx-asr`, with Silero VAD for long audio | Section 3.4; returns timestamps and token probabilities; runs on CPU | Whisper large-v3 through `faster-whisper` |
+| Speaker separation | `pyannote.audio` 4.x with `speaker-diarization-community-1` | Section 3.4; accepts a known speaker count; loads from a local folder; exclusive and full outputs | `sherpa-onnx` diarization only if the pyannote install proves unworkable, accepting lower confidence in accuracy |
+| Audio files and resampling | `soundfile` for FLAC, `soxr` for resampling | Lossless recording; high-quality conversion to the 16 kHz the models expect | none needed |
+| Voiceprints | Speaker embeddings from the embedding model inside the diarization pipeline | One model to ship; comparable across meetings | none needed |
+| Bleed removal | `rapidfuzz` for fuzzy text matching | Finds microphone lines that repeat a remote speaker | none needed |
+| Scoring | `jiwer` for word error rate, own script for speaker attribution | Section 3.5 | none needed |
+| Storage | Files per meeting plus one SQLite database | No server, easy to inspect and back up | none needed |
+| Export | `python-docx` for Word, plain write for text | F9 | none needed |
+
+Both speech engines sit behind one `Transcriber` interface, so the comparison in 3.5 is a setting, not a rewrite.
+
+Licences to carry in an About box or NOTICE file: community-1 and Parakeet v2 are CC-BY-4.0 (attribution required), Whisper is MIT, PySide6 is LGPL.
+
+## 5. Architecture and tech stack
+
+The diagram shows each part of the app with the library it is built on. Solid arrows are data moving; dotted arrows are models being loaded. GitHub renders it automatically.
+
+```mermaid
+flowchart TB
+    subgraph SRC["Sound sources"]
+        MIC["Microphone<br/>laptop, headset or table microphone"]
+        OUT["Computer sound<br/>remote attendees in Teams"]
+    end
+
+    subgraph APP["Desktop app · Python 3.12 · Windows and Mac"]
+        subgraph UI["User interface · PySide6 (Qt)"]
+            REC["Record view<br/>consent reminder, device choice, level meters"]
+            TV["Transcript and review view<br/>flags, edit text, change speaker"]
+            NP["Naming panel<br/>play a clip, type or pick a name"]
+        end
+        subgraph CAP["Capture"]
+            C1["Microphone stream<br/>sounddevice"]
+            C2["System sound on Windows<br/>PyAudioWPatch · WASAPI loopback"]
+            C3["System sound on Mac<br/>catap · Core Audio taps"]
+            WR["Recorder<br/>soundfile · FLAC · shared timeline"]
+        end
+        subgraph EXP["Export"]
+            DOCX["Word file<br/>python-docx"]
+            TXT["Text file"]
+        end
+    end
+
+    subgraph DISK["Stored on the laptop only"]
+        MF["Meeting folder<br/>mic.flac · system.flac · meeting.json · transcript.json"]
+        DB["app.db · SQLite<br/>people, voiceprints, vocabulary, settings"]
+        MOD["models folder<br/>speech and speaker models"]
+    end
+
+    subgraph PIPE["Pipeline · separate Python process · no internet"]
+        P1["Resample to 16 kHz mono<br/>soxr"]
+        P2["Speech to text with timestamps<br/>Parakeet TDT 0.6B v2 · onnx-asr · Silero VAD<br/>comparison: Whisper large-v3 · faster-whisper"]
+        P3["Speaker separation<br/>pyannote.audio 4 · community-1"]
+        P4["Assign words to speakers<br/>build turns, merge both tracks"]
+        P5["Remove microphone bleed<br/>rapidfuzz"]
+        P6["Match saved voiceprints<br/>speaker embeddings · cosine similarity"]
+        P7["Flag doubtful passages<br/>low confidence, crosstalk, speaker doubt"]
+    end
+
+    MIC --> C1
+    OUT --> C2
+    OUT --> C3
+    REC -- "Record and Stop" --> WR
+    C1 --> WR
+    C2 --> WR
+    C3 --> WR
+    WR -- "two tracks" --> MF
+    MF -- "on Stop, starts automatically" --> P1
+    P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7
+    MOD -.-> P2
+    MOD -.-> P3
+    DB <--> P6
+    P7 -- "transcript.json" --> MF
+    MF --> TV
+    TV --> NP
+    NP -- "save voiceprint" --> DB
+    TV --> DOCX
+    TV --> TXT
+```
+
+Reading it in order:
+
+1. **Capture.** The record view starts the recorder, which writes the microphone and the computer sound to two FLAC files on one shared timeline.
+2. **Pipeline.** Pressing Stop starts the pipeline with no further input. It reads the two tracks, loads its models from the local folder, and writes `transcript.json`.
+3. **Review.** The transcript view opens with known voices already named. The naming panel handles new voices and saves their voiceprints to the database.
+4. **Export.** Word and text files are written from the transcript on screen.
+
+The pipeline runs as a child process (`python -m app.pipeline <meeting folder>`) that prints one JSON progress line per stage. The UI stays responsive, a crash in a model cannot take the UI down, and memory is released when processing ends.
+
+## 6. Recording (F1, F2, F3)
+
+- **Modes.** The user picks "Own laptop" or "Board room" before recording. Both modes record both tracks; the mode only changes how the tracks are processed.
+- **Input device.** The user picks the microphone, defaulting to the system default. In the board room this is where the table microphone is selected. The choice is remembered per mode.
+- **Microphone check.** Section 3.2, lever 1.
+- **Consent reminder (F2).** Pressing Record opens a dialog reminding the user to tell attendees the meeting is being recorded. Recording starts when it is acknowledged. The reminder text lives in one place so Phase 2 can add the video wording (V7).
+- **Two tracks (F3).** Each stream's callback only pushes raw frames onto a queue. A writer thread per track downmixes to mono and appends to a FLAC file at the device's native sample rate. No resampling or model work happens while recording.
+- **Shared timeline.** Both files start at the same instant. Take one monotonic clock reading at start, and pad each track with silence up to its first buffer.
+- **Windows loopback gaps.** WASAPI loopback delivers no data while nothing is playing. The writer must insert silence for the missing time, otherwise track 2 drifts ahead of track 1 and the transcript order breaks.
+- **Which output device (Windows).** Teams can play through a different device from the Windows default, for example a headset. Default to the system default output, let the user change it, and remember the choice.
+- **Level meters.** Show a live meter for each track. On Mac a denied permission produces silence rather than an error, so also warn if the system track has been all zeros for 30 seconds while the meeting is running.
+- **A full hour (F1).** Write to disk continuously, flush every few seconds, and stop the laptop sleeping while recording (`SetThreadExecutionState` on Windows, a `caffeinate` child process on Mac). If the app crashes, the partial files remain and can be processed.
+- **Attendee names (D4).** A text box on the recording screen takes names, one per line, saved to `meeting.json`.
+- **Speaker count (F4).** On Stop in board-room mode, a small prompt asks how many people spoke. It can be left blank.
+
+## 7. Processing pipeline (F4, F5, F6, F10)
+
+Processing starts as soon as Stop is pressed (and after the F4 prompt in board-room mode). No other input is needed.
+
+| Step | Own laptop mode | Board room mode |
+|---|---|---|
+| Track 1 (microphone) | Speech to text only. Every line is labelled as the laptop's owner (F6). | Speech to text plus speaker separation, using the speaker count if given (F4). |
+| Track 2 (computer sound) | Speech to text plus speaker separation. | Processed the same way if it contains speech (a room with remote attendees); skipped if silent. |
+
+Details:
+
+1. **Speech to text (F5).** Voice activity detection cuts the track into speech segments, the model transcribes each segment, and token timestamps are merged into words with start time, end time and confidence.
+2. **Speaker separation (F6).** Run the diarization pipeline on the whole track. Pass `num_speakers` when the user gave a count, otherwise a generous upper bound. Keep both outputs: the exclusive one (one speaker at a time) for assigning words, and the full one for finding crosstalk.
+3. **Words to speakers.** Give each word to the speaker whose turn overlaps it most. Join consecutive words by the same speaker into one turn; start a new turn after a gap of about 1.5 seconds or a change of speaker.
+4. **Bleed removal.** When the user is on laptop speakers rather than a headset, the microphone also hears the remote attendees, which would repeat their lines under the owner's name. Drop a microphone-track turn when it overlaps a computer-sound turn in time and the two texts are a close fuzzy match.
+5. **Merge.** Interleave the turns from both tracks by start time into one transcript.
+6. **Voiceprint match.** See section 8.
+7. **Flags.** Mark low-confidence words, crosstalk turns and speaker-doubt turns (section 3.2).
+8. **Vocabulary.** Apply the corrections list, or pass the prompt when the Whisper engine is in use.
+
+Offline (F10): all models load from a local `models/` folder. Set `HF_HUB_OFFLINE=1` in the pipeline process so nothing tries to reach the internet.
+
+## 8. Speaker naming and voiceprints (F6, F7, F8)
+
+**The owner is recognised automatically in both modes.**
+
+- Own laptop: the microphone track is the owner by definition.
+- Board room: on first run the app asks for the owner's name and a 20 to 30 second voice sample, and saves it as the first voiceprint. In the room, the owner is matched like any other known voice.
+
+**Voiceprints.**
+
+- For each separated speaker, compute an embedding from their cleanest 20 to 30 seconds of single-speaker audio (longest turns, no overlap). If the installed pipeline version exposes per-speaker embeddings on its output, use those instead.
+- Compare with every saved voiceprint by cosine similarity. Name the speaker automatically when the best match clears a threshold and beats the second-best person by a margin. Start with a threshold near 0.5 and calibrate it on the test recordings; keep both numbers in settings.
+- A person keeps several voiceprints (up to about ten), matched on the best one. The same voice sounds different through a laptop microphone, a table microphone and Teams audio, so one averaged print per person matches worse.
+- Never merge two separated speakers silently. If two speakers match the same person, name both and flag it.
+
+**Naming unknown speakers (F7).** After processing, the transcript opens with a side panel listing each unnamed speaker. For each one the app plays a clip of about eight seconds from their longest turn. The user types a name or picks one of the attendee names entered during the meeting. Every line by that speaker updates immediately, and the voiceprint is saved under that name (F8). Auto-named speakers are marked so a wrong match is easy to spot, and renaming one moves the voiceprint to the right person.
+
+## 9. Transcript view, review and export (F9)
+
+- Transcript view: one row per turn with time, speaker name and text. Flagged words and turns are highlighted.
+- Review tools: section 3.3.
+- Export writes two files from the same in-memory transcript, so they always match the screen: `.docx` and `.txt`, one line per turn in the form `[hh:mm:ss] Name: words`. Flags are not exported.
+- Corrections are saved to `transcript.json`; the original engine output is kept beside it so scoring always measures the engines, not the edits.
+
+## 10. Privacy and consent (N1, F2)
+
+- Audio, transcripts and voiceprints are stored only in the app's data folder on the laptop. The app has no upload code, no account and no analytics.
+- Switch off telemetry in dependencies. `pyannote.audio` 4 has an optional usage-metrics feature; set `PYANNOTE_METRICS_ENABLED=0` in the pipeline process. Also set `HF_HUB_DISABLE_TELEMETRY=1`.
+- N1 test: record and process a meeting with Wi-Fi off, and once with Wi-Fi on while watching the app's network activity (Resource Monitor on Windows, Activity Monitor on Mac).
+- Voiceprints identify people. Add a "Delete this person's voiceprints" action in the MVP so a request to be forgotten can be honoured. Sharing voiceprints across the team is a later phase and needs the consent and sign-off the requirements already call out.
+
+## 11. Data layout
+
+```
+<app data>/
+  app.db                      SQLite: people, voiceprints, meetings index, settings, vocabulary
+  meetings/<date>_<time>/
+    meeting.json              mode, start time, devices, speaker count, attendee names
+    mic.flac                  track 1
+    system.flac               track 2
+    transcript.raw.json       engine output, never edited
+    transcript.json           current transcript including corrections
+    export/                   .docx and .txt
+```
+
+```json
+{
+  "speakers": [
+    {"id": "S1", "track": "mic", "person_id": 1, "name": "Owner", "auto_named": true},
+    {"id": "S2", "track": "system", "person_id": null, "name": null,
+     "clip": {"start": 312.4, "end": 320.1}}
+  ],
+  "turns": [
+    {"start": 12.31, "end": 18.02, "speaker": "S2", "track": "system", "text": "...",
+     "flags": ["crosstalk"], "words": [{"w": "...", "start": 12.31, "end": 12.50, "conf": 0.42}]}
+  ]
+}
+```
+
+Times are seconds from the start of the recording, so the same file drives the transcript view, the exports and, in Phase 2, the video links.
+
+Tables: `people(id, name, is_owner)`, `voiceprints(id, person_id, embedding, track_type, meeting_id, created_at)`, `meetings(id, folder, started_at, mode, status)`, `vocabulary(id, wrong, right)`.
+
+## 12. Repository layout
+
+```
+app/
+  main.py
+  ui/         main window, record view, transcript and review view, naming panel, consent dialog
+  capture/    recorder.py, mic.py, system_win.py, system_mac.py, mic_check.py
+  pipeline/   __main__.py, transcribe.py, diarize.py, align.py, bleed.py, voiceprints.py, flags.py
+  store/      db.py, paths.py
+  export/     docx.py, txt.py
+scripts/      setup_models.py, bench.py, score.py, install.bat, install.command
+models/       downloaded at setup, not in git
+tests/
+docs/INSTALL.md
+```
+
+`capture/system_win.py` and `capture/system_mac.py` implement the same small interface (`start`, `stop`, `level`), so the rest of the app has no operating-system branches.
+
+## 13. Build order and cut lines
+
+Build the riskiest parts first and keep something demonstrable at the end of every day.
+
+| When | Work | Result |
+|---|---|---|
+| Mon 30 Nov | Pipeline as a command-line tool on two pre-made tracks (OBS is fine for making test files; the app never depends on it). Speech to text with both engines, speaker separation, word assignment, `.txt` output. First board-room test recording, with and without a table microphone. Capture spike on Windows. | A transcript with speaker labels from a file, and a first look at board-room quality. |
+| Tue 1 Dec | Recorder with consent dialog, device choice, level meters, silence filling. UI shell: record, progress, transcript view. Naming panel. Voiceprint save and match. Bleed removal. Flags. Basic review tools: play a line, edit text, change a line's speaker. `.docx` export. | Record in the app, press Stop, get a named transcript that can be corrected. |
+| Wed 2 Dec (morning) | Hand-correct the two reference excerpts and run `score.py`. Second meeting to prove automatic naming. 60-minute run. Wi-Fi-off run. Install script and `INSTALL.md`. Measure processing time. | Acceptance checks run; accuracy and timing numbers ready for the demo. |
+
+Cut order if time runs out, first to go at the top:
+
+1. Second-opinion pass with both engines (planned after the MVP anyway).
+2. Split-a-line and merge-speakers review tools (edit text and change-speaker stay).
+3. Mac computer-sound capture. The Mac build still handles board-room meetings through the microphone; own-laptop mode on Mac is reported as a known gap against N2.
+4. Automatic naming in later meetings (F8). Naming within a meeting still works.
+
+Not cut: two-track recording on Windows, automatic processing, speaker separation, bleed removal, naming, flags, basic review tools, the scoring script and export.
+
+## 14. Acceptance checks
+
+| ID | How it is tested |
+|---|---|
+| F1 | Record a 60-minute Teams call without touching the app; both files are 60 minutes long. |
+| F2 | Start recording five times; the reminder shows every time. |
+| F3 | In a Teams call, track 1 contains only the user's voice (headset on) and track 2 only the remote voices. |
+| F4 | Process the board-room recording once with the count entered and once blank; both complete. |
+| F5 | Every turn in the transcript has a start time; spot-check ten against the audio. |
+| F6 | Board-room test: each person's lines sit under one label. Online test: all microphone lines carry the owner's name. |
+| F7 | Name each unknown speaker from its clip; all of that speaker's lines update. |
+| F8 | A person named in meeting 1 appears already named in meeting 2. |
+| F9 | Open the `.docx` and `.txt`; both match the screen line for line. |
+| F10 | Turn Wi-Fi off, record, stop; processing completes. |
+| N1 | Section 10 network check; Teams participant list shows no extra entry. |
+| N2 | Full run on one Windows laptop and one Mac, neither with a dedicated graphics card. |
+| N3 | `scripts/bench.py` reports processing minutes for the 60-minute recording on both laptops. |
+| N4 | `scripts/score.py` reports word error rate and wrong-speaker share for the Teams and board-room references (section 3.5). The reviewer reads the board-room transcript and confirms it works as meeting notes. |
+| N5 | A non-developer installs from `INSTALL.md` alone. |
+
+## 15. Install approach for the MVP (N5)
+
+Signed installers are a later phase. For the MVP, ship a zip containing the source, an install script per system, and the diarization model folder.
+
+- The install script installs `uv`, creates the environment from a locked dependency file, and downloads the speech model. This one-time step needs internet; nothing after it does.
+- The community-1 diarization pipeline is gated on Hugging Face (account, accepted terms, token). The developer downloads it once and includes the folder in the zip, so the person installing needs no account. Its CC-BY-4.0 licence permits this with attribution.
+- A "Start" script (`.bat` on Windows, `.command` on Mac) launches the app.
+- On Mac, the first recording triggers two permission prompts: microphone and system audio recording. When the app is started from a script, macOS attributes the permission to the program that launched it. `INSTALL.md` needs screenshots of both prompts and of where to re-enable them in System Settings.
+- `INSTALL.md` also carries the capture advice from section 3.2: headset for Teams, table microphone for the board room.
+
+## 16. Risks
+
+| Risk | Effect | Mitigation |
+|---|---|---|
+| Board-room accuracy is not good enough on a laptop microphone | The main goal is missed in the main use case | Table microphone (D2); speaker count; flags and review tools; measure on day 1 so the gap is known early; Precision or a graphics-card PC as the upgrade (D3) |
+| People talk over each other | Words lost and speakers confused in those passages, with any engine | Crosstalk flag sends the reviewer straight to them |
+| Wrong automatic name | A line is attributed to the wrong person in meeting notes | Conservative threshold with a margin; mark auto-named speakers; speaker-doubt flags; one-click correction |
+| Mac system-sound capture is silent because of a missing permission | Track 2 empty, no remote speakers | Level meter and all-zeros warning during recording; permission steps in the guide |
+| Processing a 60-minute meeting on CPU takes long | Slow turnaround; accepted as the price of accuracy within reason | Benchmark on day 1; show progress and let the user keep working; report the time at the demo (N3) |
+| Dependency install fails on an office laptop (`pyannote.audio` 4 needs ffmpeg through `torchcodec`; proxies block downloads) | N5 fails | Feed audio to the pipeline from memory instead of from files; lock dependency versions; test the install on a clean machine on day 2, not at the demo |
+| Recording used without attendees being told | Legal and trust exposure | F2 reminder every time; decision D6 |
+
+## 17. Hooks for later phases
+
+- **Phase 2, video (V1–V7).** The recorder already owns the shared timeline and the per-meeting folder; video becomes a third stream written beside the audio. Transcript times are seconds from recording start, which is what V4 needs. On Mac, screen capture uses ScreenCaptureKit and the screen-recording permission.
+- **Shared voice library.** Voiceprints live in one table with a stable person ID, so syncing is an export and import of that table once privacy approval exists.
+- **Automatic start.** The recorder is driven by `start()` and `stop()`; a watcher for "Teams is using the microphone" can call the same functions.
+- **Installers.** PyInstaller or Briefcase bundles, code signing on both systems, and a proper app bundle on Mac so the permission prompts name the app.
+- **Better engines.** Any new speech or diarization model is scored against the same references before it replaces the current one.
+
+## 18. References (not dependencies unless listed in section 4)
+
+- pyannote community-1 pipeline, benchmarks, offline loading and speaker-count options: https://huggingface.co/pyannote/speaker-diarization-community-1
+- pyannoteAI model comparison (community-1 and Precision): https://docs.pyannote.ai/models.md
+- pyannote.audio 4 telemetry settings: https://pypi.org/project/pyannote-audio/4.0.4/
+- NVIDIA Sortformer four-speaker limit: https://huggingface.co/nvidia/diar_sortformer_4spk-v1
+- Open ASR Leaderboard figures, October 2026 summary: https://pinggy.io/blog/best_open_source_self_hosted_speech_to_text_models/
+- Open ASR Leaderboard figures, November 2026 summary: https://micdrop.dev/blog/top-open-source-speech-to-text-models
+- onnx-asr, Parakeet and Whisper on ONNX Runtime with VAD, timestamps and log probabilities: https://pypi.org/project/onnx-asr/
+- Apple, capturing system audio with Core Audio taps: https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps.md
+- catap, Python bindings for Core Audio taps: https://pypi.org/project/catap/0.5.2/
+- AudioTee, Swift command-line capture of Mac system audio: https://github.com/makeusabrew/audiotee
+- Notes on silent permission failures and Bluetooth call-quality audio on Mac: https://dev.to/nickdelv/2000-buffers-of-nothing-3i8
+- PyAudioWPatch, WASAPI loopback recording on Windows: https://github.com/s0d3s/PyAudioWPatch/
+- ownscribe, an open-source local meeting transcriber with a similar design, useful to read: https://pypi.org/project/ownscribe/0.4.0/
+- OBS Studio, for making two-track test recordings only.

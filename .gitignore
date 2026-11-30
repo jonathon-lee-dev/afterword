@@ -221,3 +221,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Afterword: never commit recordings, voiceprints or models
+models/
+meetings/
+*.flac
+*.wav
+*.m4a
+app.db
+transcript*.json
