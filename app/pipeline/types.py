@@ -27,6 +27,7 @@ class Turn:
     speaker: str
     track: str
     words: list[Word] = field(default_factory=list)
+    flags: list[str] = field(default_factory=list)
 
     @property
     def text(self) -> str:

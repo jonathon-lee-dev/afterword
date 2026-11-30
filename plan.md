@@ -77,6 +77,7 @@ Corrections to a speaker's lines feed the voiceprints, so the next meeting start
 - Default: Parakeet TDT 0.6B v2.
 - Comparison: Whisper large-v3, the full model rather than turbo, with the vocabulary prompt.
 - If a graphics-card machine is approved (D3): score Qwen3-ASR-1.7B and NVIDIA Nemotron 3.5 Transcribe against the same reference.
+- First measurement, on the two synthetic test recordings with the vocabulary list in use: Parakeet scored 3.0% word error on the Teams call and 3.2% in the board room; Whisper large-v3 scored 1.5% and 5.0%. Whisper spelled the names in its prompt correctly but invented words at the end of short board-room turns, and took about 30 times as long. Parakeet stays the default; repeat on real recordings before drawing more from it.
 
 **Speaker separation.** pyannote community-1 is the best open pipeline and has no speaker limit. Its vendor's paid Precision models are more accurate (the vendor states 28% better than community-1) and can run on-premises under a commercial licence. NVIDIA Sortformer is limited to four speakers. Community-1 stays the pick; Precision is the upgrade if measured accuracy in the board room is not good enough (D3).
 
@@ -216,11 +217,11 @@ Details:
 
    This order replaces "transcribe the whole track, then give each word to a speaker". When one piece of audio held the end of one person and the start of the next with no pause, the speech model dropped the second person's short turn. On the synthetic test recordings the change took word error from 6.1% to 3.6% (Teams call) and from 9.5% to 3.8% (board room), with the share of words under the wrong speaker roughly unchanged.
 3. **Turns.** The words of each stretch form a turn. Join neighbouring turns by the same speaker; start a new turn after a gap of about 1.5 seconds or a change of speaker.
-4. **Bleed removal.** When the user is on laptop speakers rather than a headset, the microphone also hears the remote attendees, which would repeat their lines under the owner's name. Drop a microphone-track turn when it overlaps a computer-sound turn in time and the two texts are a close fuzzy match.
+4. **Bleed removal.** When the user is on laptop speakers rather than a headset, the microphone also hears the remote attendees, which would repeat their lines under the owner's name. Line up each computer-sound turn with the microphone words heard during it. Where a run of microphone words repeats the turn's words at the same moment (within about half a second), remove the run. This works on words rather than whole turns, because a microphone turn often holds the owner's question and then the remote answer it triggered. The removed words are kept in the raw output, so a wrong removal can be found.
 5. **Merge.** Interleave the turns from both tracks by start time into one transcript.
 6. **Voiceprint match.** See section 8.
-7. **Flags.** Mark low-confidence words, crosstalk turns and speaker-doubt turns (section 3.2).
-8. **Vocabulary.** Apply the corrections list, or pass the prompt when the Whisper engine is in use.
+7. **Flags.** Mark low-confidence words, crosstalk turns and speaker-doubt turns (section 3.2). A word is low-confidence when the speech engine gave it a probability under 0.7 (a starting value, to be calibrated on real recordings); punctuation is left out of that, because the engine is often unsure between a comma and a full stop after a word it heard perfectly. A turn is crosstalk when another speaker on the same track talks over it for a quarter of a second or more.
+8. **Vocabulary.** Apply the corrections list; when the Whisper engine is in use, also pass the attendee names and the corrected spellings as its prompt. From the command line the list is a JSON file of `{"wrong": ..., "right": ...}` pairs given with `--vocabulary`; the app will pass the `vocabulary` table.
 
 Offline (F10): all models load from a local `models/` folder. Set `HF_HUB_OFFLINE=1` in the pipeline process so nothing tries to reach the internet.
 
@@ -293,7 +294,7 @@ app/
   main.py
   ui/         main window, record view, transcript and review view, naming panel, consent dialog
   capture/    recorder.py, mic.py, system_win.py, system_mac.py, mic_check.py
-  pipeline/   __main__.py, transcribe.py, diarize.py, align.py, bleed.py, voiceprints.py, flags.py
+  pipeline/   __main__.py, run.py, audio.py, transcribe.py, diarize.py, align.py, bleed.py, voiceprints.py, flags.py, vocabulary.py
   store/      db.py, paths.py
   export/     docx.py, txt.py
 scripts/      setup_models.py, bench.py, score.py, install.bat, install.command
@@ -361,7 +362,7 @@ Signed installers are a later phase. For the MVP, ship a zip containing the sour
 | People talk over each other | Words lost and speakers confused in those passages, with any engine | Crosstalk flag sends the reviewer straight to them |
 | Wrong automatic name | A line is attributed to the wrong person in meeting notes | Conservative threshold with a margin; mark auto-named speakers; speaker-doubt flags; one-click correction |
 | Mac system-sound capture is silent because of a missing permission | Track 2 empty, no remote speakers | Level meter and all-zeros warning during recording; permission steps in the guide |
-| Processing a 60-minute meeting on CPU takes long | Slow turnaround; accepted as the price of accuracy within reason | Benchmark on day 1; show progress and let the user keep working; report the time at the demo (N3) |
+| Processing a 60-minute meeting on CPU takes long | Slow turnaround; accepted as the price of accuracy within reason. Measured on the build PC (six-core desktop processor, no usable graphics card): speaker separation takes about 0.8 times the length of each track it runs on, and Parakeet about 0.1 times, so a 60-minute meeting needs about 55 minutes. Whisper large-v3 on the same PC takes 3 to 4 times the recording length. | Benchmark on day 1; show progress and let the user keep working; report the time at the demo (N3). A coarser speaker-separation window was tried and rejected: twice the step halved the time at best but raised both error scores. A graphics-card PC (D3) is the real fix. |
 | Dependency install fails on an office laptop (`pyannote.audio` 4 needs ffmpeg through `torchcodec`; proxies block downloads) | N5 fails | Feed audio to the pipeline from memory instead of from files; lock dependency versions; test the install on a clean machine on day 2, not at the demo |
 | Recording used without attendees being told | Legal and trust exposure | F2 reminder every time; decision D6 |
 

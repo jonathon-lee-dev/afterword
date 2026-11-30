@@ -1,0 +1,46 @@
+"""Mark the doubtful parts of a transcript for review (plan.md section 3.2, lever 4).
+
+Flags point the reviewer at a passage; they never change the text.
+"""
+
+from .align import MIN_SEGMENT_SECONDS
+from .types import SpeakerSegment, Turn
+
+LOW_CONFIDENCE = "low-confidence"
+CROSSTALK = "crosstalk"
+
+# A word the speech model gave less than this probability counts as doubtful.
+# A starting value: on the synthetic test recordings it marks about one word in
+# twenty and catches about half of the wrong ones. Calibrate on real recordings.
+LOW_CONFIDENCE_BELOW = 0.7
+
+# Another speaker must talk over a turn for at least this long to flag it.
+CROSSTALK_MIN_SECONDS = 0.25
+
+
+def flag_turns(
+    turns: list[Turn],
+    diarization: dict[str, list[SpeakerSegment]],
+    low_confidence_below: float = LOW_CONFIDENCE_BELOW,
+) -> None:
+    """Set each turn's flags.
+
+    `diarization` maps a track name to the diarizer's full output for it (the one
+    that keeps overlapping speech), with the same speaker labels the turns carry.
+    """
+    for turn in turns:
+        flags = []
+        if any(word.conf is not None and word.conf < low_confidence_below for word in turn.words):
+            flags.append(LOW_CONFIDENCE)
+        if _talked_over(turn, diarization.get(turn.track, [])):
+            flags.append(CROSSTALK)
+        turn.flags = flags
+
+
+def _talked_over(turn: Turn, segments: list[SpeakerSegment]) -> bool:
+    for segment in segments:
+        if segment.speaker == turn.speaker or segment.end - segment.start < MIN_SEGMENT_SECONDS:
+            continue
+        if min(segment.end, turn.end) - max(segment.start, turn.start) >= CROSSTALK_MIN_SECONDS:
+            return True
+    return False

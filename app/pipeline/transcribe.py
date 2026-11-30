@@ -1,4 +1,4 @@
-"""Speech to text with word timestamps (plan.md section 7, step 1).
+"""Speech to text with word timestamps (plan.md section 7, step 2).
 
 Every engine sits behind `Transcriber`, so comparing engines is a setting.
 """
@@ -9,7 +9,7 @@ from typing import Protocol
 
 import numpy as np
 
-from app.store.paths import PARAKEET_DIR, SILERO_VAD_DIR
+from app.store.paths import PARAKEET_DIR, SILERO_VAD_DIR, WHISPER_DIR
 
 from .types import Word
 
@@ -55,7 +55,9 @@ def words_from_tokens(
     `tokens` are pieces where a leading space marks the start of a word, with one
     start time each, relative to the segment. `offset` is where the segment starts
     in the recording and `segment_end` where it ends. A word's confidence is the
-    probability of its least certain piece.
+    probability of its least certain piece. Punctuation pieces are left out of
+    that: the model is often unsure between a comma and a full stop after a word
+    it heard perfectly.
     """
     groups: list[list] = []  # [text, start, time of last piece, lowest logprob]
     space_before = False
@@ -66,6 +68,8 @@ def words_from_tokens(
             space_before = space_before or bool(token)
             continue
         logprob = logprobs[i] if logprobs is not None else None
+        if not any(character.isalnum() for character in piece):
+            logprob = None
         starts_word = (space_before or token[:1].isspace()) and piece[0] not in _CLOSING_PUNCTUATION
         space_before = False
         if starts_word or not groups:
@@ -127,7 +131,72 @@ class ParakeetTranscriber:
         return words
 
 
-def create_transcriber(engine: str, models_dir: Path) -> Transcriber:
+class WhisperTranscriber:
+    """OpenAI Whisper large-v3 on CTranslate2 (faster-whisper): the comparison engine.
+
+    Whisper accepts a prompt, so it is shown the attendee names and vocabulary
+    before each piece of audio.
+    """
+
+    name = "whisper-large-v3"
+
+    def __init__(self, models_dir: Path, terms: list[str] | None = None):
+        model_dir = models_dir / WHISPER_DIR
+        if not (model_dir / "model.bin").is_file():
+            raise ModelMissingError(
+                f"Whisper model folder not found: {model_dir}. Run scripts/setup_models.py --whisper."
+            )
+
+        from faster_whisper import WhisperModel
+
+        self._model = WhisperModel(str(model_dir), device="cpu", compute_type="int8", local_files_only=True)
+        self._prompt = f"Names and terms: {', '.join(terms)}." if terms else None
+
+    def transcribe(self, samples: np.ndarray, sample_rate: int, *, is_speech: bool = False) -> list[Word]:
+        if sample_rate != 16_000:
+            raise ValueError("Whisper needs 16 kHz audio")
+        segments, _ = self._model.transcribe(
+            samples,
+            language="en",
+            word_timestamps=True,
+            initial_prompt=self._prompt,
+            # Each piece stands alone: text carried over from the piece before is
+            # how Whisper starts repeating itself.
+            condition_on_previous_text=False,
+            vad_filter=not is_speech,
+        )
+        return [word for segment in segments for word in words_from_whisper(segment.words or [])]
+
+
+def words_from_whisper(pieces: list) -> list[Word]:
+    """Join one segment's Whisper word pieces into words.
+
+    A piece that starts with a space starts a word. Whisper reports the rest
+    ("%" after "82", ",000" after "$15") as pieces of their own.
+    """
+    words: list[Word] = []
+    for piece in pieces:
+        text = piece.word.strip()
+        if not text:
+            continue
+        if words and not piece.word[:1].isspace():
+            last = words[-1]
+            last.text += text
+            last.end = round(piece.end, 2)
+            if any(character.isalnum() for character in text):
+                last.conf = min(last.conf, round(piece.probability, 3))
+        else:
+            words.append(Word(text, round(piece.start, 2), round(piece.end, 2), round(piece.probability, 3)))
+    return words
+
+
+ENGINES = ("parakeet", "whisper")
+
+
+def create_transcriber(engine: str, models_dir: Path, terms: list[str] | None = None) -> Transcriber:
+    """Load a speech engine. `terms` are spellings to show an engine that accepts a prompt."""
     if engine == "parakeet":
         return ParakeetTranscriber(models_dir)
+    if engine == "whisper":
+        return WhisperTranscriber(models_dir, terms)
     raise ValueError(f"Unknown speech engine: {engine}")

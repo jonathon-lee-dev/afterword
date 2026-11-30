@@ -1,14 +1,17 @@
 """Process one meeting folder into transcript files (plan.md sections 7 and 11)."""
 
 import json
+import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
 from app import __version__
+from app.export.docx import write_docx
 from app.export.txt import write_txt
 from app.store.paths import (
     EXPORT_DIR,
+    EXPORT_DOCX,
     EXPORT_TXT,
     MEETING_JSON,
     MODELS_DIR,
@@ -19,8 +22,11 @@ from app.store.paths import (
 
 from .align import assign_speakers, build_turns, coalesce_turns, merge_tracks, speaker_stretches, uncovered
 from .audio import MODEL_SAMPLE_RATE, Track, load_track
+from .bleed import remove_bleed
+from .flags import LOW_CONFIDENCE_BELOW, flag_turns
 from .transcribe import Transcriber, create_transcriber
 from .types import SpeakerSegment, Turn, Word
+from .vocabulary import Correction, apply_corrections, prompt_terms
 
 MODES = ("own-laptop", "board-room")
 
@@ -70,9 +76,17 @@ def run(
     speaker_count: int | None = None,
     engine: str = "parakeet",
     models_dir: Path = MODELS_DIR,
+    corrections: list[Correction] | None = None,
     progress: Progress = lambda **_: None,
 ) -> dict:
-    """Transcribe a meeting folder and write its transcript files. Returns the transcript."""
+    """Transcribe a meeting folder and write its transcript files. Returns the transcript.
+
+    `corrections` is the vocabulary list: phrases the speech engine gets wrong
+    and what to write instead.
+    """
+    corrections = corrections or []
+    clock = _Clock()
+    timings: dict[str, float] = {}
     folder = Path(folder)
     meeting_path = folder / MEETING_JSON
     if not meeting_path.is_file():
@@ -107,10 +121,13 @@ def run(
     if all(meta["status"] == "missing" for meta in track_meta.values()):
         raise PipelineError(f"No recording found in {folder} (expected {' and '.join(TRACK_FILES.values())})")
 
+    timings["load"] = clock.lap()
+
     # 2. Speaker separation first, so the speech model can be given one speaker at a
     #    time. Each model is loaded, used for every track, then released.
     diarizer_name = None
     stretches: dict[str, list[SpeakerSegment]] = {}
+    full_segments: dict[str, list[SpeakerSegment]] = {}
     diarization_raw = {}
     to_diarize = [name for name in tracks if name in diarized_tracks(mode)]
     if to_diarize:
@@ -124,19 +141,21 @@ def run(
             progress(stage="diarize", track=name, **hints)
             result = diarizer.diarize(tracks[name].samples, MODEL_SAMPLE_RATE, **hints)
             stretches[name] = speaker_stretches(result.full)
+            full_segments[name] = result.full
             track_meta[name]["speaker_hint"] = hints
             diarization_raw[name] = {
                 "exclusive": [vars(s) for s in result.exclusive],
                 "full": [vars(s) for s in result.full],
             }
         del diarizer
+    timings["diarize"] = clock.lap()
 
     # 3. Speech to text, then turns.
     engine_name = engine
-    turns_by_track: list[list[Turn]] = []
+    turns_by_track: dict[str, list[Turn]] = {}
     if tracks:
         progress(stage="transcribe", status="loading model")
-        transcriber = create_transcriber(engine, models_dir)
+        transcriber = create_transcriber(engine, models_dir, prompt_terms(attendees, corrections))
         engine_name = transcriber.name
         for name, track in tracks.items():
             progress(stage="transcribe", track=name)
@@ -151,11 +170,25 @@ def run(
             track_meta[name]["words"] = sum(len(t.words) for t in track_turns)
             if not track_turns:
                 track_meta[name]["status"] = "no-speech"
-            turns_by_track.append(track_turns)
+            turns_by_track[name] = track_turns
         del transcriber
+    timings["transcribe"] = clock.lap()
 
+    # 4. Bleed removal: drop what the microphone heard of the remote attendees.
+    bleed: list[Turn] = []
+    if turns_by_track.get("mic") and turns_by_track.get("system"):
+        progress(stage="bleed")
+        turns_by_track["mic"], bleed = remove_bleed(turns_by_track["mic"], turns_by_track["system"])
+        track_meta["mic"]["bleed_words_removed"] = sum(len(t.words) for t in bleed)
+
+    # 5-8. Merge the tracks, flag what is doubtful, apply the vocabulary.
+    #      (Step 6, the voiceprint match, is not built yet.)
     progress(stage="merge")
-    turns = merge_tracks(*turns_by_track)
+    turns = merge_tracks(*turns_by_track.values())
+    flag_turns(turns, full_segments)
+    corrected = apply_corrections(turns, corrections)
+    timings["total"] = clock.total()
+
     transcript = {
         "meta": {
             "app_version": __version__,
@@ -164,17 +197,41 @@ def run(
             "speaker_count": speaker_count,
             "engine": engine_name,
             "diarizer": diarizer_name,
+            "low_confidence_below": LOW_CONFIDENCE_BELOW,
+            "vocabulary_corrections": corrected,
             "tracks": track_meta,
+            "seconds": timings,
         },
         **_speakers_and_turns(turns, owner),
     }
 
-    # 4. Write. The raw file is the engines' output and is never edited; scoring reads it.
+    # 9. Write. The raw file is the pipeline's output and is never edited; scoring reads it.
     progress(stage="write")
-    _write_json(folder / TRANSCRIPT_RAW_JSON, {**transcript, "diarization": diarization_raw})
+    raw = {
+        **transcript,
+        "diarization": diarization_raw,
+        "bleed_removed": [{"start": t.start, "end": t.end, "text": t.text} for t in bleed],
+    }
+    _write_json(folder / TRANSCRIPT_RAW_JSON, raw)
     _write_json(folder / TRANSCRIPT_JSON, transcript)
     write_txt(transcript, folder / EXPORT_DIR / EXPORT_TXT)
+    write_docx(transcript, folder / EXPORT_DIR / EXPORT_DOCX)
     return transcript
+
+
+class _Clock:
+    """Seconds spent in each stage, for meta and scripts/bench.py."""
+
+    def __init__(self):
+        self._start = self._last = time.perf_counter()
+
+    def lap(self) -> float:
+        now = time.perf_counter()
+        seconds, self._last = now - self._last, now
+        return round(seconds, 1)
+
+    def total(self) -> float:
+        return round(time.perf_counter() - self._start, 1)
 
 
 def _transcribe_by_speaker(transcriber: Transcriber, track: Track, stretches: list[SpeakerSegment]) -> list[Turn]:
@@ -227,7 +284,7 @@ def _speakers_and_turns(turns: list[Turn], owner: str | None) -> dict:
                 "speaker": sid,
                 "track": turn.track,
                 "text": turn.text,
-                "flags": [],
+                "flags": list(turn.flags),
                 "words": [{"w": w.text, "start": w.start, "end": w.end, "conf": w.conf} for w in turn.words],
             }
         )

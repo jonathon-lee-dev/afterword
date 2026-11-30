@@ -50,6 +50,14 @@ def test_nothing_known_means_no_hint():
     assert speaker_hints("own-laptop", "system", 4, [], None) == {}
 
 
+def test_flags_are_written_with_each_turn():
+    turns = [
+        Turn(1.0, 2.0, "SPEAKER_00", "mic", [Word("Hi.", 1.0, 2.0, 0.4)], ["low-confidence", "crosstalk"]),
+        Turn(3.0, 4.0, "SPEAKER_01", "mic", [Word("Hello.", 3.0, 4.0, 0.9)]),
+    ]
+    assert [t["flags"] for t in _speakers_and_turns(turns, None)["turns"]] == [["low-confidence", "crosstalk"], []]
+
+
 def test_speakers_are_numbered_in_speaking_order_and_text_export_matches():
     turns = [
         Turn(1.0, 3.0, "OWNER", "mic", [Word("Morning", 1.0, 1.5), Word("everyone.", 1.5, 3.0)]),

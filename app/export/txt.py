@@ -29,10 +29,14 @@ def hhmmss(seconds: float) -> str:
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
 
 
-def render_txt(transcript: dict) -> str:
+def export_lines(transcript: dict) -> list[tuple[str, str]]:
+    """One (label, words) pair per turn, shared by every export so they always match."""
     names = display_names(transcript)
-    lines = [f"[{hhmmss(t['start'])}] {names[t['speaker']]}: {t['text']}" for t in transcript["turns"]]
-    return "\n".join(lines) + "\n"
+    return [(f"[{hhmmss(t['start'])}] {names[t['speaker']]}:", t["text"]) for t in transcript["turns"]]
+
+
+def render_txt(transcript: dict) -> str:
+    return "".join(f"{label} {words}\n" for label, words in export_lines(transcript))
 
 
 def write_txt(transcript: dict, path: Path) -> None:
