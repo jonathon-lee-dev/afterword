@@ -31,13 +31,14 @@ from .align import (
     coalesce_turns,
     merge_tracks,
     speaker_stretches,
+    spoken_segments,
     uncovered,
 )
 from .audio import MODEL_SAMPLE_RATE, Track, load_track
 from .bleed import remove_bleed
 from .flags import LOW_CONFIDENCE_BELOW, flag_turns
 from .offline import blocked as network_attempts
-from .transcribe import Transcriber, create_transcriber
+from .transcribe import SpeechDetector, Transcriber, create_transcriber
 from .types import SpeakerSegment, Turn, Word
 from .vocabulary import Correction, apply_corrections, prompt_terms
 from .voiceprints import (
@@ -84,17 +85,24 @@ def speaker_hints(
 ) -> dict[str, int]:
     """What the diarizer is told about how many people speak on a track.
 
-    The count the user enters (F4) is the number of people in the room, so it
-    applies to the microphone track in board-room mode. Otherwise the attendee
+    The count the user enters (F4) is the number of people in the room in
+    board-room mode, and the number of other people on the call in own-laptop
+    mode. It applies to the track those people are on. Otherwise the attendee
     names, when given, set an upper bound.
     """
-    if mode == "board-room" and track == "mic" and speaker_count:
+    counted_track = "mic" if mode == "board-room" else "system"
+    if speaker_count and track == counted_track:
         return {"num_speakers": speaker_count}
     if mode == "own-laptop" and track == "system":
         expected = len([name for name in attendees if name != owner])
     else:
         expected = len(attendees)
     return {"max_speakers": expected} if expected else {}
+
+
+def one_speaker(hints: dict[str, int]) -> bool:
+    """True when a track is known to hold a single person, so there is nothing to separate."""
+    return hints.get("num_speakers") == 1 or hints.get("max_speakers") == 1
 
 
 def run(
@@ -172,10 +180,19 @@ def run(
 
     # 2. Speaker separation first, so the speech model can be given one speaker at a
     #    time. Each model is loaded, used for every track, then released.
+    #    A track known to hold one person is not separated at all: there is nothing
+    #    to separate, and it is the slowest step by far.
     diarizer_name = None
     segments: dict[str, list[SpeakerSegment]] = {}
     exclusive: dict[str, list[SpeakerSegment]] = {}
-    to_diarize = [name for name in tracks if name in diarized_tracks(mode)]
+    hints = {
+        name: speaker_hints(mode, name, speaker_count, attendees, owner)
+        for name in tracks
+        if name in diarized_tracks(mode)
+    }
+    for name, hint in hints.items():
+        track_meta[name]["speaker_hint"] = hint
+    to_diarize = [name for name, hint in hints.items() if not one_speaker(hint)]
     if to_diarize:
         from .diarize import Diarizer
 
@@ -183,32 +200,38 @@ def run(
         diarizer = Diarizer(models_dir)
         diarizer_name = diarizer.name
         for name in to_diarize:
-            hints = speaker_hints(mode, name, speaker_count, attendees, owner)
-            progress(stage="diarize", track=name, **hints)
-            result = diarizer.diarize(tracks[name].samples, MODEL_SAMPLE_RATE, **hints)
+            progress(stage="diarize", track=name, **hints[name])
+            result = diarizer.diarize(tracks[name].samples, MODEL_SAMPLE_RATE, **hints[name])
             segments[name], exclusive[name] = result.full, result.exclusive
-            track_meta[name]["speaker_hint"] = hints
         del diarizer
     timings["diarize"] = clock.lap()
 
-    # 3. Voiceprints, and a second look at the diarizer's work: a segment that
+    # 3. Voiceprints, and a second look at the diarizer's work. Segments with no
+    #    speech in them (a ring tone, a notification) are dropped. A segment that
     #    sounds more like another speaker of the meeting is marked, not moved.
     prints: dict[str, dict[str, SpeakerPrint]] = {name: {} for name in tracks}
     stretches: dict[str, list[SpeakerSegment]] = {}
+    spoken: dict[str, list[SpeakerSegment]] = {}
     embedder = None
     if tracks:
         progress(stage="voiceprints", status="loading model")
         embedder = Embedder(models_dir)
+        detector = SpeechDetector(models_dir) if to_diarize else None
         for name in to_diarize:
             progress(stage="voiceprints", track=name)
             samples = tracks[name].samples
-            usable = [s for s in segments[name] if s.end - s.start >= MIN_SEGMENT_SECONDS]
+            usable = spoken_segments(segments[name], detector.speech(samples, MODEL_SAMPLE_RATE))
+            track_meta[name]["non_speech_segments_dropped"] = (
+                sum(s.end - s.start >= MIN_SEGMENT_SECONDS for s in segments[name]) - len(usable)
+            )
             for label in sorted({s.speaker for s in usable}):
                 found = speaker_print(embedder, samples, clean_intervals(usable, label))
                 if found:
                     prints[name][label] = found
             track_meta[name]["speaker_doubt_segments"] = check_segments(embedder, samples, usable, prints[name])
-            stretches[name] = speaker_stretches(segments[name])
+            stretches[name] = speaker_stretches(usable)
+            spoken[name] = usable
+        del detector
     diarization_raw = {
         name: {"exclusive": [vars(s) for s in exclusive[name]], "full": [vars(s) for s in segments[name]]}
         for name in to_diarize
@@ -228,8 +251,9 @@ def run(
                 track_turns = _transcribe_by_speaker(transcriber, track, stretches[name])
                 track_meta[name]["speakers_detected"] = len({t.speaker for t in track_turns})
             else:
-                # The owner's own track, or a track where no speaker was found.
-                label = "SPEAKER_00" if name in to_diarize else _OWNER
+                # The owner's own track, a track known to hold one person, or one
+                # where no speaker was found. Cut at pauses and transcribed whole.
+                label = _OWNER if mode == "own-laptop" and name == "mic" else "SPEAKER_00"
                 found = transcriber.transcribe(track.samples, MODEL_SAMPLE_RATE)
                 track_turns = build_turns(found, [label] * len(found), name)
             track_meta[name]["words"] = sum(len(t.words) for t in track_turns)
@@ -258,7 +282,7 @@ def run(
     # 6-9. Merge the tracks, flag what is doubtful, apply the vocabulary, name the known voices.
     progress(stage="merge")
     turns = merge_tracks(*turns_by_track.values())
-    flag_turns(turns, segments)
+    flag_turns(turns, spoken)
     corrected = apply_corrections(turns, corrections)
     ids = number_speakers(turns)
     speakers = _speakers(turns, ids, prints, known, owner, owner_id, threshold, margin)

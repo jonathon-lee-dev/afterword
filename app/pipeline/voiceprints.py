@@ -141,8 +141,23 @@ def check_segments(
     labels = list(prints)
     matrix = np.stack([prints[label].embedding for label in labels])
     flagged = 0
+
+    # A "speaker" heard for only a few seconds in total is more often a piece of
+    # someone else that the diarizer split off than a real extra person. All its
+    # segments are flagged, with the closest established voice as the suggestion.
+    established = [label for label in labels if prints[label].seconds >= MIN_PRINT_SECONDS]
+    for label in labels:
+        if label in established or not established:
+            continue
+        scores = {other: float(np.dot(prints[label].embedding, prints[other].embedding)) for other in established}
+        closest = max(scores, key=scores.get)
+        for segment in segments:
+            if segment.speaker == label:
+                segment.suggested = closest
+                flagged += 1
+
     for segment in segments:
-        if segment.end - segment.start < min_seconds or segment.speaker not in prints:
+        if segment.suggested or segment.end - segment.start < min_seconds or segment.speaker not in prints:
             continue
         embedding = embedder.embed(samples[int(segment.start * _SAMPLE_RATE) : int(segment.end * _SAMPLE_RATE)])
         if embedding is None:

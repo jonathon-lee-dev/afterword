@@ -25,7 +25,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("folder", type=Path, help="meeting folder with mic.flac, system.flac and meeting.json")
     parser.add_argument("--mode", choices=MODES, help="override the mode in meeting.json")
     parser.add_argument(
-        "--speakers", type=int, help="override the speaker count in meeting.json (people in the room, board-room mode)"
+        "--speakers",
+        type=int,
+        help="override the speaker count in meeting.json: people in the room (board-room), "
+        "or other people on the call (own-laptop)",
     )
     parser.add_argument("--engine", choices=ENGINES, default="parakeet", help="speech-to-text engine")
     parser.add_argument(

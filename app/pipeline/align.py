@@ -11,6 +11,33 @@ TURN_GAP_SECONDS = 1.5
 MIN_SEGMENT_SECONDS = 0.25
 
 
+# A diarizer segment must hold at least this much detected speech, or half its
+# own length if that is less. Otherwise it is a sound, not a voice.
+MIN_SPEECH_SECONDS = 0.15
+
+
+def spoken_segments(
+    segments: list[SpeakerSegment],
+    speech: list[tuple[float, float]],
+    min_segment: float = MIN_SEGMENT_SECONDS,
+    min_speech: float = MIN_SPEECH_SECONDS,
+) -> list[SpeakerSegment]:
+    """The diarizer segments long enough to hold a word and confirmed as speech.
+
+    `speech` is where the voice activity detector heard speech. A segment it
+    heard none in (a ring tone, a notification sound, a door) is left out.
+    """
+    kept = []
+    for segment in segments:
+        length = segment.end - segment.start
+        if length < min_segment:
+            continue
+        heard = sum(max(0.0, min(segment.end, end) - max(segment.start, start)) for start, end in speech)
+        if heard >= min(min_speech, length / 2):
+            kept.append(segment)
+    return kept
+
+
 def assign_speakers(words: list[Word], segments: list[SpeakerSegment]) -> list[str]:
     """Return one speaker label per word.
 

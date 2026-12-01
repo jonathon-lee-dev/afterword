@@ -103,6 +103,14 @@ class MeetingTranscript:
         self.save()
         return True
 
+    def delete(self, index: int) -> None:
+        """Remove a line that is not speech at all (a ring tone heard as "Mm.", say).
+
+        The pipeline's own output in transcript.raw.json still has it.
+        """
+        del self.turns[index]
+        self.save()
+
     def keep_speaker(self, index: int) -> None:
         """The reviewer checked a doubted line and its speaker is right."""
         self.set_speaker(index, self.turns[index]["speaker"])

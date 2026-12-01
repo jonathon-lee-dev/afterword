@@ -2,7 +2,14 @@ import numpy as np
 
 from app.export.txt import render_txt
 from app.pipeline.audio import MODEL_SAMPLE_RATE, Track
-from app.pipeline.run import _speakers, _transcribe_by_speaker, _turn_rows, number_speakers, speaker_hints
+from app.pipeline.run import (
+    _speakers,
+    _transcribe_by_speaker,
+    _turn_rows,
+    number_speakers,
+    one_speaker,
+    speaker_hints,
+)
 from app.pipeline.voiceprints import SpeakerPrint
 from app.pipeline.types import SpeakerSegment, Turn, Word
 
@@ -104,7 +111,20 @@ def test_attendee_names_bound_the_remote_speakers_without_the_owner():
 
 def test_nothing_known_means_no_hint():
     assert speaker_hints("board-room", "mic", None, [], None) == {}
-    assert speaker_hints("own-laptop", "system", 4, [], None) == {}
+    assert speaker_hints("own-laptop", "system", None, [], None) == {}
+
+
+def test_count_on_a_call_is_the_other_people_and_applies_to_the_computer_sound():
+    assert speaker_hints("own-laptop", "system", 3, [], "Alex") == {"num_speakers": 3}
+    # In the board room the count is the room; remote attendees on the other track are not counted.
+    assert speaker_hints("board-room", "system", 5, [], None) == {}
+
+
+def test_a_track_known_to_hold_one_person_is_not_separated():
+    assert one_speaker(speaker_hints("own-laptop", "system", 1, [], "Alex"))
+    assert one_speaker(speaker_hints("own-laptop", "system", None, ["Alex", "Priya"], "Alex"))
+    assert not one_speaker(speaker_hints("own-laptop", "system", None, [], "Alex"))
+    assert not one_speaker(speaker_hints("board-room", "mic", 5, [], None))
 
 
 def test_flags_are_written_with_each_turn():
