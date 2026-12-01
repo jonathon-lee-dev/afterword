@@ -1,7 +1,60 @@
 # Afterword
 
-Afterword records a meeting from your laptop and produces a transcript showing who said what. It keeps your microphone and the computer's sound on separate tracks, so your own lines are always attributed correctly and the other speakers are separated from clean audio. It remembers the voices you name and labels them automatically next time. Transcription, speaker separation and voiceprints all run on the laptop after the meeting, without internet.
+Afterword records a meeting on your laptop and turns it into a transcript of who said what. Nothing joins the call and nothing is uploaded: transcription, speaker separation and voiceprints all run on the laptop after the meeting, without internet.
 
-- To install and use it on Windows, see [docs/INSTALL.md](docs/INSTALL.md).
-- See [plan.md](plan.md) for the build plan.
-- The models and libraries it builds on are credited in [NOTICE.md](NOTICE.md).
+![The transcript screen](docs/images/transcript.png)
+
+## What it does
+
+- **Records two kinds of meeting.** *Own device* is a Teams call joined from this laptop. *Board room* is everyone around one table microphone.
+- **Keeps your voice on its own track.** In a call, your microphone and the computer's sound are recorded separately. Your own lines are always under your name, and the other speakers are separated from clean audio. Sound from the laptop speakers that leaks into your microphone is removed.
+- **Notices Teams meetings.** While the app is open, it offers to record when you join a Teams meeting and stops when you leave. Nothing is recorded until you confirm you have told everyone.
+- **Remembers voices.** Name a voice once and that person is named automatically in later meetings. Saved voices can be deleted at any time.
+- **Points out what to check.** Lines where the speaker looks wrong, people talked over each other, or the words are uncertain are flagged, with one click to jump to the next.
+- **Lets you fix the transcript.** Play any line, change its speaker, edit, split or delete it, and add a vocabulary of names and terms it keeps getting wrong.
+- **Exports** to Word and plain text.
+- **Light and dark looks**, and a layout that works in a narrow window.
+
+## Status
+
+Version 0.2.0. Runs on Windows 10 and 11. A Mac version (macOS 14.2 or later, Apple Silicon) is written but has not yet been run on a Mac.
+
+Processing takes about as long as the meeting on an ordinary laptop CPU. No graphics card is needed.
+
+## Install and use
+
+See **[docs/INSTALL.md](docs/INSTALL.md)**. Setup is a double-click, needs about 6 GB of disk and downloads about 3.5 GB once. After that the app works offline.
+
+## For developers
+
+You need [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and the libraries.
+
+```
+uv sync
+uv run python scripts/setup_models.py           # add --whisper for the optional Whisper engine
+uv run python -m app.main                       # start the app
+uv run pytest                                   # run the tests
+```
+
+The speaker-separation model ([pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1)) is gated on Hugging Face. Accept its terms on the model page, then sign in with `hf auth login` or set `HF_TOKEN` before running `setup_models.py`. People installing from the packaged zip do not need an account, because the zip includes that model.
+
+The processing pipeline also runs on its own, on a meeting folder holding `mic.flac`, `system.flac` and `meeting.json`. It blocks network access while it runs.
+
+```
+uv run python -m app.pipeline <meeting folder> [--speakers N] [--engine parakeet|whisper]
+```
+
+Other scripts:
+
+| Script | What it does |
+|---|---|
+| `scripts/score.py` | Scores a transcript against a hand-checked reference: word error rate and wrong-speaker share. |
+| `scripts/bench.py` | Times each stage of the pipeline on a meeting folder. |
+| `scripts/package.ps1` | Builds the zip to hand to someone installing Afterword. |
+| `scripts/make_icon.py`, `scripts/make_shortcut.ps1` | Draw the app icon and make the Windows shortcuts. |
+
+[plan.md](plan.md) is the build plan. It covers the design, the accuracy approach, the data layout and the repository layout.
+
+## Credits
+
+The models and libraries Afterword builds on, and their licences, are listed in [NOTICE.md](NOTICE.md).
