@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 
 from app.store.paths import MEETING_JSON, REPO_ROOT
 
+from . import theme
 from .widgets import BusyBar
 
 STAGE_TEXT = {
@@ -73,29 +74,33 @@ class ProcessingView(QFrame):
 
         caption = QLabel("PROCESSING")
         caption.setProperty("role", "caption")
+        caption.setFont(theme.spaced_capitals(caption.font()))
         self._title = QLabel()
         self._title.setProperty("role", "strong")
         self._stage = QLabel()
         self._elapsed = QLabel()
-        self._elapsed.setProperty("role", "muted")
-        self._note = QLabel("Everything runs on this laptop. You can keep working; the transcript opens when it is ready.")
-        self._note.setProperty("role", "muted")
+        self._elapsed.setProperty("role", "small")
+        # The standing reassurance shows when the pointer rests on the panel, so the panel stays short.
+        self.setToolTip("Everything runs on this laptop. You can keep working; the transcript opens when it is ready.")
         self._waiting = QLabel()
-        self._waiting.setProperty("role", "muted")
-        self._waiting.hide()
+        self._waiting.setProperty("role", "small")
+        self._rule = QFrame()
+        self._rule.setObjectName("rule")
+        self._rule.setFixedHeight(1)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(6)
+        layout.setSpacing(8)
         layout.addWidget(caption)
         layout.addWidget(self._title)
         layout.addWidget(self._stage)
         layout.addWidget(BusyBar())
-        for label in (self._title, self._stage, self._elapsed, self._note, self._waiting):
+        for label in (self._title, self._stage, self._elapsed, self._waiting):
             label.setWordWrap(True)
         layout.addWidget(self._elapsed)
-        layout.addWidget(self._note)
+        layout.addWidget(self._rule)
         layout.addWidget(self._waiting)
+        self.set_waiting([])
         self.hide()
 
         self._timer = QTimer(self)
@@ -106,14 +111,11 @@ class ProcessingView(QFrame):
     def is_running(self) -> bool:
         return self._process is not None
 
-    def set_compact(self, compact: bool) -> None:
-        """In a short window, drop the standing note so the meetings list keeps its room."""
-        self._note.setVisible(not compact)
-
     def set_waiting(self, titles: list[str]) -> None:
         """Name the meetings queued behind the one being processed."""
         self._waiting.setText("Waiting: " + "; ".join(titles))
         self._waiting.setVisible(bool(titles))
+        self._rule.setVisible(bool(titles))
 
     def start(self, folder: str, db_path: Path, title: str = "") -> None:
         self._folder, self._error, self._buffer = folder, "", b""

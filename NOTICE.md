@@ -1,6 +1,6 @@
 # Third-party models, libraries and fonts
 
-Afterword uses the models, libraries and font below. This file carries the attribution their licences ask for. It must stay in any copy of the app that is passed on.
+Afterword uses the models, libraries and fonts below. This file carries the attribution their licences ask for. It must stay in any copy of the app that is passed on.
 
 ## Models
 
@@ -36,10 +36,11 @@ The speaker-separation model is included in the install zip unchanged. The other
 
 Licences are as declared by each package at the versions pinned in `uv.lock`. PySide6 and soxr are used as separate, unmodified libraries, which is what the LGPL asks for.
 
-## Font
+## Fonts
 
 | Font | Used for | From | Licence |
 |---|---|---|---|
-| Inter 4.1 (Regular, Medium, SemiBold, Bold) | All text in the app | The Inter Project Authors | SIL Open Font License 1.1 |
+| Inter 4.1 (Regular, Medium, SemiBold, Bold) | The text in the app | The Inter Project Authors | SIL Open Font License 1.1 |
+| JetBrains Mono 2.304 (Regular, SemiBold) | The recording clock and the times in a transcript | The JetBrains Mono Project Authors | SIL Open Font License 1.1 |
 
-The font files are in `app/assets/fonts`, unchanged, with the licence text beside them in `Inter-LICENSE.txt`.
+The font files are in `app/assets/fonts`, unchanged, with each licence text beside them in `Inter-LICENSE.txt` and `JetBrainsMono-LICENSE.txt`.

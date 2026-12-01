@@ -40,7 +40,6 @@ TIME, SPEAKER, TEXT, CHECK = range(4)
 NEW_SPEAKER = "New speaker…"
 
 _PAD_X, _PAD_Y = 10, 8  # space around the words in every cell
-_ACTIONS = Qt.ItemDataRole.UserRole + 1  # set on a Check cell whose note is drawn by its buttons' widget
 # Below this width the naming panel moves under the transcript, and the words keep at least this much room.
 _STACK_BELOW = 820
 _TEXT_MIN_WIDTH = 240
@@ -146,8 +145,6 @@ class _CellDelegate(QStyledItemDelegate):
         painter.restore()
 
     def _draw_words(self, painter, options, index) -> None:
-        if index.data(_ACTIONS):
-            return  # the cell's widget shows the note, above its buttons
         painter.setFont(options.font)
         painter.setPen(options.palette.color(QPalette.ColorRole.Text))
         inside = options.rect.adjusted(_PAD_X, _PAD_Y, -_PAD_X, -_PAD_Y)
@@ -184,7 +181,38 @@ class _HtmlDelegate(_CellDelegate):
     def sizeHint(self, option, index) -> QSize:
         width = self.parent().columnWidth(index.column())
         document = self._document(self._option(option, index), index, width)
-        return QSize(width, int(document.size().height()) + 2 * _PAD_Y)
+        height = int(document.size().height()) + 2 * _PAD_Y
+        answers = self.parent().indexWidget(index)
+        if isinstance(answers, _LineAnswers):
+            height += answers.height_at(width)  # room under the words for the line's own buttons
+        return QSize(width, height)
+
+
+class _LineAnswers(QWidget):
+    """Accept suggestion and Speaker is right, at the foot of a line whose speaker is in doubt.
+
+    It lies over the whole cell and is see-through: the words are drawn behind it, and a click
+    or double-click anywhere but on a button passes through to the line.
+    """
+
+    GAP = 8  # between the words and the buttons
+
+    def __init__(self, buttons: list[QPushButton], parent: QWidget | None = None):
+        super().__init__(parent)
+        self._flow = FlowLayout()
+        for button in buttons:
+            self._flow.addWidget(button)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(_PAD_X, 0, _PAD_X, _PAD_Y)
+        layout.addStretch(1)
+        layout.addLayout(self._flow)
+
+    def height_at(self, cell_width: int) -> int:
+        """How much taller the line must be to hold the buttons, which wrap when the cell is narrow."""
+        for button in self.findChildren(QPushButton):
+            button.ensurePolished()  # a button is only its true size once the stylesheet has dressed it
+        self._flow.invalidate()
+        return self._flow.heightForWidth(max(cell_width - 2 * _PAD_X, 50)) + self.GAP
 
 
 class ClipPlayer:
@@ -274,19 +302,23 @@ class TranscriptView(QWidget):
         self._table.viewport().installEventFilter(self)
 
         # Two bars of tools that wrap in a narrow window: one for the selected line, one for the flags.
+        # None is a thin dividing line; "push" sends what follows to the right-hand edge.
         self._buttons: dict[str, QPushButton] = {}
         line_tools = (
             ("play", "Play line", self.play_line, None),
             ("stop", "Stop", self._player.stop, None),
+            None,
             ("edit", "Edit text", self.edit_text, None),
             ("speaker", "Change speaker", self.change_speaker, None),
             ("split", "Split line", self.split_line, None),
             ("delete", "Delete line", self.delete_line, "danger"),
+            "push",
             ("export", "Export Word and text", self.export, "primary"),
         )
         flag_tools = (
             ("next", "Next flagged", self.next_flagged, "accent"),
             ("accept_all", "Accept all suggestions", self.accept_all_suggestions, None),
+            "push",
             ("again", "Process again", self.process_again, None),
         )
         self._flag_count = QLabel()
@@ -296,17 +328,27 @@ class TranscriptView(QWidget):
             bar = QFrame()
             bar.setObjectName(name)
             flow = FlowLayout(bar)
-            flow.setContentsMargins(12, 10, 12, 10)
+            flow.setContentsMargins(14, 10, 14, 10)
             if tools is flag_tools:
                 flow.addWidget(self._flag_count)
-            for key, label, action, kind in tools:
-                button = QPushButton(label)
-                if kind:
-                    button.setProperty("kind", kind)
-                button.clicked.connect(lambda _=False, run=action: run())
-                self._buttons[key] = button
-                flow.addWidget(button)
+            for tool in tools:
+                if tool is None:
+                    rule = QFrame()
+                    rule.setObjectName("rule")
+                    rule.setFixedSize(1, 20)
+                    flow.addWidget(rule)
+                elif tool == "push":
+                    flow.addStretch()
+                else:
+                    key, label, action, kind = tool
+                    button = QPushButton(label)
+                    if kind:
+                        button.setProperty("kind", kind)
+                    button.clicked.connect(lambda _=False, run=action: run())
+                    self._buttons[key] = button
+                    flow.addWidget(button)
             bars.append(bar)
+        header.setFont(theme.spaced_capitals(header.font()))
 
         self._summary = QLabel()
         self._summary.setObjectName("summary")
@@ -323,6 +365,7 @@ class TranscriptView(QWidget):
 
         caption = QLabel("WHO IS WHO")
         caption.setProperty("role", "caption")
+        caption.setFont(theme.spaced_capitals(caption.font()))
         self._naming = QVBoxLayout()
         self._naming.setSpacing(10)
         naming_box = QWidget()
@@ -351,6 +394,13 @@ class TranscriptView(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._splitter)
+        self.restyle()
+
+    def restyle(self) -> None:
+        """Redraw what takes its colours from the look: called when the look is switched."""
+        self._buttons["play"].setIcon(theme.icon("play"))
+        if self._transcript is not None:
+            self.refresh()
 
     # Fitting the window
 
@@ -404,7 +454,10 @@ class TranscriptView(QWidget):
         self.refresh()
 
     def _speaker_colours(self) -> dict[str, QColor]:
-        return {speaker["id"]: theme.speaker_colour(i) for i, speaker in enumerate(self._transcript.speakers)}
+        """A colour for each voice that has a name; a voice still to be named stays in the plain text colour."""
+        named = [speaker for speaker in self._transcript.speakers if speaker.get("name")]
+        colours = {speaker["id"]: theme.speaker_colour(i) for i, speaker in enumerate(named)}
+        return {speaker["id"]: colours.get(speaker["id"], theme.colour("ink")) for speaker in self._transcript.speakers}
 
     def refresh(self) -> None:
         transcript = self._transcript
@@ -415,7 +468,7 @@ class TranscriptView(QWidget):
         threshold = transcript.low_confidence_below()
         strong = QFont(self._table.font())
         strong.setWeight(QFont.Weight.DemiBold)
-        fixed = theme.numerals(self._table.font())  # every digit the same width, so the times line up
+        fixed = theme.mono(9)  # every digit the same width, so the times line up
 
         self._table.setRowCount(len(transcript.turns))
         for i, turn in enumerate(transcript.turns):
@@ -446,14 +499,13 @@ class TranscriptView(QWidget):
                     item.setBackground(background)
                 self._table.setItem(i, column, item)
             # A line whose speaker is in doubt carries its own two answers, so nobody hunts through a toolbar.
-            old = self._table.cellWidget(i, CHECK)
+            old = self._table.cellWidget(i, TEXT)
             if old is not None:
                 old.hide()  # Qt deletes it a moment later; until then it must not show through
             if SPEAKER_DOUBT in flags:
-                self._table.item(i, CHECK).setData(_ACTIONS, True)
-                self._table.setCellWidget(i, CHECK, self._flag_actions(i, note, bool(turn.get("suggested_speaker"))))
+                self._table.setCellWidget(i, TEXT, self._line_answers(i, bool(turn.get("suggested_speaker"))))
             else:
-                self._table.removeCellWidget(i, CHECK)
+                self._table.removeCellWidget(i, TEXT)
         self._fit_columns()
         if 0 <= row < self._table.rowCount():
             self._table.selectRow(row)
@@ -467,27 +519,19 @@ class TranscriptView(QWidget):
         self._draw_naming(names, colours)
         self._update_buttons()
 
-    def _flag_actions(self, row: int, note: str, suggested: bool) -> QWidget:
-        """The Check cell of a line whose speaker is in doubt: the note, then Accept suggestion and Speaker is right."""
-        box = QWidget()
-        layout = QVBoxLayout(box)
-        layout.setContentsMargins(_PAD_X, _PAD_Y, _PAD_X, _PAD_Y)
-        layout.setSpacing(4)
-        label = QLabel(note)
-        label.setProperty("role", "doubt")
-        layout.addWidget(label)
-        answers = [("Speaker is right", self.keep_speaker, None)]
+    def _line_answers(self, row: int, suggested: bool) -> QWidget:
+        """Accept suggestion (when there is one) and Speaker is right, to sit under the words of a doubted line."""
+        answers = [("Speaker is right", self.keep_speaker, "plain")]
         if suggested:
             answers.insert(0, ("Accept suggestion", self.accept_suggestion, "primary"))
+        buttons = []
         for text, action, kind in answers:
             button = QPushButton(text)
             button.setProperty("small", "true")
-            if kind:
-                button.setProperty("kind", kind)
+            button.setProperty("kind", kind)
             button.clicked.connect(lambda _=False, run=action: self._answer(row, run))
-            layout.addWidget(button)
-        layout.addStretch()
-        return box
+            buttons.append(button)
+        return _LineAnswers(buttons)
 
     def _answer(self, row: int, action) -> None:
         self.select_row(row)
@@ -514,11 +558,13 @@ class TranscriptView(QWidget):
             confirmed_by_app = bool(speaker.get("name") and speaker.get("auto_named"))
             title = QLabel(names[speaker["id"]])
             title.setStyleSheet(f"font-weight: 700; color: {colours[speaker['id']].name()}")
-            layout.addWidget(title)
+            heading = FlowLayout()
+            heading.addWidget(title)
             if confirmed_by_app:
                 automatic = QLabel("(named automatically)")
-                automatic.setProperty("role", "muted")
-                layout.addWidget(automatic)
+                automatic.setProperty("role", "small")
+                heading.addWidget(automatic)
+            layout.addLayout(heading)
             if "same-person" in speaker.get("flags", []):
                 warning = QLabel("Another voice in this meeting matched the same person. Check both.")
                 warning.setProperty("role", "warn")

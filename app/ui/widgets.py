@@ -3,7 +3,7 @@
 from collections import deque
 
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QPainter, QPen
+from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QLayout, QPushButton, QSizePolicy, QWidget
 
 from . import theme
@@ -18,11 +18,16 @@ class FlowLayout(QLayout):
     def __init__(self, parent: QWidget | None = None, spacing: int = 6):
         super().__init__(parent)
         self._items = []
+        self._push_from: int | None = None
         self.setSpacing(spacing)
         self.setContentsMargins(0, 0, 0, 0)
 
     def addItem(self, item) -> None:
         self._items.append(item)
+
+    def addStretch(self) -> None:
+        """Everything added after this sits against the right edge of whichever line it lands on."""
+        self._push_from = len(self._items)
 
     def count(self) -> int:
         return len(self._items)
@@ -61,7 +66,7 @@ class FlowLayout(QLayout):
         area = rect.adjusted(margins.left(), margins.top(), -margins.right(), -margins.bottom())
         # Break the items into lines first, so each line's items can be centred on its tallest one.
         lines, line, x = [], [], area.x()
-        for item in self._items:
+        for index, item in enumerate(self._items):
             widget = item.widget()
             if widget is not None and widget.isHidden():
                 continue
@@ -69,21 +74,59 @@ class FlowLayout(QLayout):
             if line and x + hint.width() > area.right() + 1:
                 lines.append(line)
                 line, x = [], area.x()
-            line.append((item, hint))
+            line.append((index, item, hint))
             x += hint.width() + self.spacing()
         if line:
             lines.append(line)
 
         y = area.y()
         for line in lines:
-            height = max(hint.height() for _, hint in line)
+            height = max(hint.height() for _, _, hint in line)
+            spare = area.width() - sum(hint.width() for _, _, hint in line) - self.spacing() * (len(line) - 1)
             x = area.x()
-            for item, hint in line:
+            for index, item, hint in line:
+                if self._push_from is not None and index >= self._push_from and spare > 0:
+                    x, spare = x + spare, 0  # the first pushed item on this line takes the spare room on its left
                 if move:
                     item.setGeometry(QRect(QPoint(x, y + (height - hint.height()) // 2), hint))
                 x += hint.width() + self.spacing()
             y += height + self.spacing()
         return y - (self.spacing() if lines else 0) - rect.y() + margins.bottom()
+
+
+class StatusPill(QWidget):
+    """A dot and a word at the top of the record view: Ready, or Recording in the warning colour."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._text, self._recording = "Ready", False
+        font = QFont(self.font())
+        font.setWeight(QFont.Weight.DemiBold)
+        self.setFont(font)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+    def text(self) -> str:
+        return self._text
+
+    def show_state(self, recording: bool) -> None:
+        self._text, self._recording = ("Recording" if recording else "Ready"), recording
+        self.setAccessibleName(self._text)
+        self.updateGeometry()
+        self.update()
+
+    def sizeHint(self) -> QSize:
+        metrics = QFontMetrics(self.font())
+        return QSize(8 + 8 + metrics.horizontalAdvance(self._text) + 2, max(metrics.height(), 12))
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        ink = theme.colour("doubt_ink" if self._recording else "muted")
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(ink)
+        painter.drawEllipse(QRectF(0, self.height() / 2 - 4, 8, 8))
+        painter.setPen(ink)
+        painter.drawText(self.rect().adjusted(16, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._text)
 
 
 class LevelTrace(QWidget):
@@ -122,7 +165,7 @@ class LevelTrace(QWidget):
         frame = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         painter.setPen(QPen(theme.colour("line"), 1))
         painter.setBrush(theme.colour("bg"))
-        painter.drawRoundedRect(frame, 8, 8)
+        painter.drawRoundedRect(frame, 10, 10)
 
         inner = frame.adjusted(10, 6, -10, -6)
         step = inner.width() / self.BARS
