@@ -188,7 +188,7 @@ The pipeline runs as a child process (`python -m app.pipeline <meeting folder>`)
 
 ## 6. Recording (F1, F2, F3)
 
-- **Modes.** The user picks "Own laptop" or "Board room" before recording. Both modes record both tracks; the mode only changes how the tracks are processed.
+- **Modes.** The user picks "Own device" or "Board room" before recording. Both modes record both tracks; the mode only changes how the tracks are processed.
 - **Input device.** The user picks the microphone, defaulting to the system default. In the board room this is where the table microphone is selected. The choice is remembered per mode.
 - **Microphone check.** Section 3.2, lever 1.
 - **Consent reminder (F2).** Pressing Record opens a dialog reminding the user to tell attendees the meeting is being recorded. Recording starts when it is acknowledged. The reminder text lives in one place so Phase 2 can add the video wording (V7).
@@ -199,13 +199,13 @@ The pipeline runs as a child process (`python -m app.pipeline <meeting folder>`)
 - **Level meters.** Show a live meter for each track. On Mac a denied permission produces silence rather than an error, so also warn if the system track has been all zeros for 30 seconds while the meeting is running.
 - **A full hour (F1).** Write to disk continuously, flush every few seconds, and stop the laptop sleeping while recording (`SetThreadExecutionState` on Windows, a `caffeinate` child process on Mac). If the app crashes, the partial files remain and can be processed.
 - **Attendee names (D4).** A text box on the recording screen takes names, one per line, saved to `meeting.json`.
-- **Speaker count (F4).** On Stop in board-room mode, a small prompt asks how many people spoke. It can be left blank. As built, the prompt also appears in own-laptop mode, asking how many other people spoke on the call. The first real test call showed why: with no count, one remote person came back as three voices.
+- **Speaker count (F4).** On Stop in board-room mode, a small prompt asks how many people spoke. It can be left blank. As built, the prompt also appears in own-device mode, asking how many other people spoke on the call. The first real test call showed why: with no count, one remote person came back as three voices.
 
 ## 7. Processing pipeline (F4, F5, F6, F10)
 
 Processing starts as soon as Stop is pressed (and after the F4 prompt in board-room mode). No other input is needed.
 
-| Step | Own laptop mode | Board room mode |
+| Step | Own device mode | Board room mode |
 |---|---|---|
 | Track 1 (microphone) | Speech to text only. Every line is labelled as the laptop's owner (F6). | Speaker separation, using the speaker count if given (F4), then speech to text. |
 | Track 2 (computer sound) | Speaker separation, then speech to text. | Processed the same way if it contains speech (a room with remote attendees); skipped if silent. |
@@ -218,7 +218,7 @@ Details:
    - A voice heard for under three seconds in total is flagged, with the closest established voice as the suggestion (see step 6).
 
    The rest of this step is unchanged. Keep both outputs. The full one (overlapping speech kept) decides where the audio is cut and later finds crosstalk; the exclusive one (one speaker at a time) is saved with the raw output. Ignore segments shorter than a quarter of a second: they are too short to hold a word, and the speech model invents a filler when given one.
-2. **Speech to text, one speaker stretch at a time (F5).** Join each speaker's neighbouring segments into a stretch when the pause between them is under about 1.5 seconds and nobody else speaks in it. Transcribe each stretch on its own, so every word in it belongs to that speaker. Token timestamps are merged into words with start time, end time and confidence. Audio the diarizer left out is transcribed as well, cut by voice activity detection, and any words found go to the speaker nearest in time. A track that is not separated (the owner's microphone in own-laptop mode) is cut by voice activity detection and transcribed whole.
+2. **Speech to text, one speaker stretch at a time (F5).** Join each speaker's neighbouring segments into a stretch when the pause between them is under about 1.5 seconds and nobody else speaks in it. Transcribe each stretch on its own, so every word in it belongs to that speaker. Token timestamps are merged into words with start time, end time and confidence. Audio the diarizer left out is transcribed as well, cut by voice activity detection, and any words found go to the speaker nearest in time. A track that is not separated (the owner's microphone in own-device mode) is cut by voice activity detection and transcribed whole.
 
    This order replaces "transcribe the whole track, then give each word to a speaker". When one piece of audio held the end of one person and the start of the next with no pause, the speech model dropped the second person's short turn. On the synthetic test recordings the change took word error from 6.1% to 3.6% (Teams call) and from 9.5% to 3.8% (board room), with the share of words under the wrong speaker roughly unchanged.
 3. **Turns.** The words of each stretch form a turn. Join neighbouring turns by the same speaker; start a new turn after a gap of about 1.5 seconds or a change of speaker.
@@ -234,7 +234,7 @@ Offline (F10): all models load from a local `models/` folder. Set `HF_HUB_OFFLIN
 
 **The owner is recognised automatically in both modes.**
 
-- Own laptop: the microphone track is the owner by definition.
+- Own device: the microphone track is the owner by definition.
 - Board room: in the room, the owner is matched like any other known voice. On first run the app asks for the owner's name. As built, there is no separate voice-sample step: the owner's voiceprint is saved automatically from their microphone track after the first online meeting, or by naming themselves once in the first board-room meeting, like anyone else.
 
 **Voiceprints.**
@@ -325,7 +325,7 @@ Cut order if time runs out, first to go at the top:
 
 1. Second-opinion pass with both engines (planned after the MVP anyway).
 2. Split-a-line and merge-speakers review tools (edit text and change-speaker stay).
-3. Mac computer-sound capture. The Mac build still handles board-room meetings through the microphone; own-laptop mode on Mac is reported as a known gap against N2.
+3. Mac computer-sound capture. The Mac build still handles board-room meetings through the microphone; own-device mode on Mac is reported as a known gap against N2.
 4. Automatic naming in later meetings (F8). Naming within a meeting still works.
 
 Not cut: two-track recording on Windows, automatic processing, speaker separation, bleed removal, naming, flags, basic review tools, the scoring script and export.

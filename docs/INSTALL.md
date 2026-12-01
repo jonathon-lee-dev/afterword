@@ -31,7 +31,7 @@ The first time, it asks for your name. That name is used for everything you say 
 ![The record screen](images/record.png)
 
 1. Choose the meeting type:
-   - **Own laptop** for a Teams call you join from this laptop.
+   - **Own device** for a Teams call you join from this laptop.
    - **Board room** when everyone is in one room around one microphone.
 2. Choose the **Microphone**. In the board room, pick the table microphone here.
 3. Click **Check microphone** and talk for five seconds as you would in the meeting. It tells you if the sound is too quiet, too loud or too noisy.

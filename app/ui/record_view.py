@@ -38,7 +38,7 @@ elif sys.platform == "darwin":
 else:
     system_capture = None
 
-MODE_LABELS = {"own-laptop": "Own laptop (Teams call)", "board-room": "Board room (everyone in one room)"}
+MODE_LABELS = {"own-laptop": "Own device (Teams call)", "board-room": "Board room (everyone in one room)"}
 
 # Asked on Stop (F4). The count tells the speaker separation how many voices to
 # look for; without it, one person is sometimes split into two or three.
