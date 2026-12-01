@@ -10,6 +10,7 @@ import soundfile as sf
 from PySide6.QtWidgets import QApplication, QInputDialog
 
 from app.capture import Device
+from app.main import use_own_icon
 from app.store.db import Meeting
 from app.ui import record_view as record_module
 from app.ui.main_window import MainWindow, meeting_label
@@ -51,7 +52,7 @@ def window(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(record_module, "input_devices", lambda: [Device("Laptop mic", True), Device("Table mic", False)])
     monkeypatch.setattr(record_module, "system_capture", _FakeSystem)
     monkeypatch.setattr(record_module, "MicSource", _FakeSource)
-    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None: True)
+    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: True)
     # Every "how many people spoke?" prompt is answered with 1.
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *args, **kwargs: ("1", True)))
     main = MainWindow()
@@ -106,6 +107,12 @@ def test_pipeline_runs_with_the_console_python_beside_the_windowed_one(tmp_path)
     assert pipeline_python(str(tmp_path / "elsewhere" / "pythonw.exe")) == str(tmp_path / "elsewhere" / "pythonw.exe")
 
 
+def test_the_app_shows_its_own_icon_at_every_size_windows_asks_for(qapp):
+    use_own_icon(qapp)
+    sizes = {size.width() for size in qapp.windowIcon().availableSizes()}
+    assert {16, 24, 32, 48, 256} <= sizes
+
+
 def test_meeting_label_reads_like_a_diary_entry(tmp_path):
     meeting = Meeting(1, str(tmp_path), "2026-12-01T09:30:00+11:00", "board-room", "recorded")
     assert meeting_label(meeting) == "Tue 01 Dec 2026, 09:30\nBoard room · not processed yet"
@@ -139,7 +146,7 @@ def test_record_view_lists_devices_and_remembers_the_microphone_per_mode(window)
 
 def test_the_reminder_shows_every_time_and_nothing_records_until_it_is_acknowledged(window, monkeypatch):
     asked = []
-    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None: asked.append(1) and False)
+    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: asked.append(1) and False)
     for _ in range(5):
         window.record_view.start()
     assert len(asked) == 5
@@ -170,6 +177,82 @@ def test_record_then_stop_writes_the_meeting_folder_and_starts_processing(window
     assert sf.info(os.path.join(folder, "mic.flac")).duration == pytest.approx(sf.info(os.path.join(folder, "system.flac")).duration, abs=0.05)
     assert [m.status for m in window.db.meetings()] == ["recorded"]
     assert not view.is_recording and view._button.text() == "Record"
+
+
+def _watch(window, monkeypatch):
+    """Meeting detection driven by hand: set `teams["in_meeting"]`, then call the returned `poll`."""
+    state = {"in_meeting": False}
+    window.watch_meetings(lambda: state["in_meeting"])
+    window._meeting_timer.stop()
+    monkeypatch.setattr(window, "_bring_forward", lambda: None)
+
+    def poll(times=10):  # more readings than a change needs to count
+        for _ in range(times):
+            window._poll_meeting()
+
+    return state, poll
+
+
+def test_a_teams_meeting_is_offered_with_the_reminder_and_stopped_when_it_ends(window, monkeypatch):
+    processed, asked = [], []
+    monkeypatch.setattr(window, "process", processed.append)
+    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: asked.append(detected) or True)
+    teams, poll = _watch(window, monkeypatch)
+
+    poll()
+    assert asked == [] and not window.record_view.is_recording  # no meeting, nothing offered
+
+    teams["in_meeting"] = True
+    poll()
+    assert asked == [True]  # offered once, through the reminder
+    assert window.record_view.is_recording and window.record_view.detected
+
+    teams["in_meeting"] = False
+    poll()
+    assert not window.record_view.is_recording
+    assert processed == [window.db.meetings()[0].folder]
+    assert asked == [True]
+
+
+def test_a_declined_meeting_is_not_recorded_and_not_offered_again(window, monkeypatch):
+    asked = []
+    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: asked.append(detected) and False)
+    teams, poll = _watch(window, monkeypatch)
+    teams["in_meeting"] = True
+    poll(50)
+    assert asked == [True]
+    assert not window.record_view.is_recording and window.db.meetings() == []
+
+
+def test_a_recording_started_by_hand_is_not_stopped_when_a_meeting_ends(window, monkeypatch):
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    teams, poll = _watch(window, monkeypatch)
+    window.record_view.start()
+    teams["in_meeting"] = True
+    poll()
+    teams["in_meeting"] = False
+    poll()
+    assert window.record_view.is_recording and not window.record_view.detected
+    window.record_view.stop()
+
+
+def test_meeting_detection_can_be_switched_off_in_settings(window, monkeypatch):
+    asked = []
+    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: asked.append(detected) or True)
+    dialog = SettingsDialog(window.db)
+    assert dialog._detect.isChecked()  # on unless switched off
+    dialog._detect.setChecked(False)
+    dialog.accept()
+    teams, poll = _watch(window, monkeypatch)
+    teams["in_meeting"] = True
+    poll()
+    assert asked == [] and not window.record_view.is_recording
+
+    # Switched back on while the meeting is still running, the meeting is offered.
+    window.db.set_setting("detect_teams", "1")
+    poll()
+    assert asked == [True]
+    window.record_view.stop()
 
 
 def test_transcript_view_shows_lines_flags_and_names(window, tmp_path):

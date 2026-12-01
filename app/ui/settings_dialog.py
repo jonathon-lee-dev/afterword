@@ -1,7 +1,8 @@
-"""Settings: the owner's name, the vocabulary list, saved voices, and the naming thresholds."""
+"""Settings: the owner's name, Teams meeting detection, the vocabulary list, saved voices, and the naming thresholds."""
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.capture import teams
 from app.pipeline.voiceprints import MATCH_MARGIN, MATCH_THRESHOLD
 from app.store.db import Database
 
@@ -30,7 +32,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self._db = db
         self.setWindowTitle("Settings")
-        self.resize(620, 640)
+        self.resize(620, 700)
 
         owner = db.owner()
         self._owner = QLineEdit(owner.name if owner else "")
@@ -84,12 +86,24 @@ class SettingsDialog(QDialog):
         naming_box = QGroupBox("Automatic naming")
         naming_box.setLayout(naming_form)
 
+        # Teams meetings (the app can only notice them on Windows)
+        self._detect = QCheckBox("When a Teams meeting starts, offer to record it, and stop recording when it ends")
+        self._detect.setChecked(db.get_setting(teams.DETECT_SETTING, "1") == "1")
+        detect_note = QLabel("Nothing is recorded until you confirm that everyone has been told. The app has to be open.")
+        detect_note.setWordWrap(True)
+        detect_box = QGroupBox("Teams meetings")
+        detect_layout = QVBoxLayout(detect_box)
+        detect_layout.addWidget(self._detect)
+        detect_layout.addWidget(detect_note)
+        detect_box.setVisible(teams.available())
+
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
 
         layout = QVBoxLayout(self)
         layout.addLayout(owner_form)
+        layout.addWidget(detect_box)
         layout.addWidget(vocabulary_box)
         layout.addWidget(voices_box)
         layout.addWidget(naming_box)
@@ -147,6 +161,7 @@ class SettingsDialog(QDialog):
         if name:
             self._db.set_owner(name)
         self._db.replace_vocabulary(self.vocabulary_pairs())
+        self._db.set_setting(teams.DETECT_SETTING, "1" if self._detect.isChecked() else "0")
         self._db.set_setting("match_threshold", round(self._threshold.value(), 2))
         self._db.set_setting("match_margin", round(self._margin.value(), 2))
         super().accept()

@@ -188,7 +188,7 @@ The pipeline runs as a child process (`python -m app.pipeline <meeting folder>`)
 
 ## 6. Recording (F1, F2, F3)
 
-- **Modes.** The user picks "Own laptop" or "Board room" before recording. Both modes record both tracks; the mode only changes how the tracks are processed.
+- **Modes.** The user picks "Own device" or "Board room" before recording. Both modes record both tracks; the mode only changes how the tracks are processed.
 - **Input device.** The user picks the microphone, defaulting to the system default. In the board room this is where the table microphone is selected. The choice is remembered per mode.
 - **Microphone check.** Section 3.2, lever 1.
 - **Consent reminder (F2).** Pressing Record opens a dialog reminding the user to tell attendees the meeting is being recorded. Recording starts when it is acknowledged. The reminder text lives in one place so Phase 2 can add the video wording (V7).
@@ -199,13 +199,13 @@ The pipeline runs as a child process (`python -m app.pipeline <meeting folder>`)
 - **Level meters.** Show a live meter for each track. On Mac a denied permission produces silence rather than an error, so also warn if the system track has been all zeros for 30 seconds while the meeting is running.
 - **A full hour (F1).** Write to disk continuously, flush every few seconds, and stop the laptop sleeping while recording (`SetThreadExecutionState` on Windows, a `caffeinate` child process on Mac). If the app crashes, the partial files remain and can be processed.
 - **Attendee names (D4).** A text box on the recording screen takes names, one per line, saved to `meeting.json`.
-- **Speaker count (F4).** On Stop in board-room mode, a small prompt asks how many people spoke. It can be left blank. As built, the prompt also appears in own-laptop mode, asking how many other people spoke on the call. The first real test call showed why: with no count, one remote person came back as three voices.
+- **Speaker count (F4).** On Stop in board-room mode, a small prompt asks how many people spoke. It can be left blank. As built, the prompt also appears in own-device mode, asking how many other people spoke on the call. The first real test call showed why: with no count, one remote person came back as three voices.
 
 ## 7. Processing pipeline (F4, F5, F6, F10)
 
 Processing starts as soon as Stop is pressed (and after the F4 prompt in board-room mode). No other input is needed.
 
-| Step | Own laptop mode | Board room mode |
+| Step | Own device mode | Board room mode |
 |---|---|---|
 | Track 1 (microphone) | Speech to text only. Every line is labelled as the laptop's owner (F6). | Speaker separation, using the speaker count if given (F4), then speech to text. |
 | Track 2 (computer sound) | Speaker separation, then speech to text. | Processed the same way if it contains speech (a room with remote attendees); skipped if silent. |
@@ -218,7 +218,7 @@ Details:
    - A voice heard for under three seconds in total is flagged, with the closest established voice as the suggestion (see step 6).
 
    The rest of this step is unchanged. Keep both outputs. The full one (overlapping speech kept) decides where the audio is cut and later finds crosstalk; the exclusive one (one speaker at a time) is saved with the raw output. Ignore segments shorter than a quarter of a second: they are too short to hold a word, and the speech model invents a filler when given one.
-2. **Speech to text, one speaker stretch at a time (F5).** Join each speaker's neighbouring segments into a stretch when the pause between them is under about 1.5 seconds and nobody else speaks in it. Transcribe each stretch on its own, so every word in it belongs to that speaker. Token timestamps are merged into words with start time, end time and confidence. Audio the diarizer left out is transcribed as well, cut by voice activity detection, and any words found go to the speaker nearest in time. A track that is not separated (the owner's microphone in own-laptop mode) is cut by voice activity detection and transcribed whole.
+2. **Speech to text, one speaker stretch at a time (F5).** Join each speaker's neighbouring segments into a stretch when the pause between them is under about 1.5 seconds and nobody else speaks in it. Transcribe each stretch on its own, so every word in it belongs to that speaker. Token timestamps are merged into words with start time, end time and confidence. Audio the diarizer left out is transcribed as well, cut by voice activity detection, and any words found go to the speaker nearest in time. A track that is not separated (the owner's microphone in own-device mode) is cut by voice activity detection and transcribed whole.
 
    This order replaces "transcribe the whole track, then give each word to a speaker". When one piece of audio held the end of one person and the start of the next with no pause, the speech model dropped the second person's short turn. On the synthetic test recordings the change took word error from 6.1% to 3.6% (Teams call) and from 9.5% to 3.8% (board room), with the share of words under the wrong speaker roughly unchanged.
 3. **Turns.** The words of each stretch form a turn. Join neighbouring turns by the same speaker; start a new turn after a gap of about 1.5 seconds or a change of speaker.
@@ -234,7 +234,7 @@ Offline (F10): all models load from a local `models/` folder. Set `HF_HUB_OFFLIN
 
 **The owner is recognised automatically in both modes.**
 
-- Own laptop: the microphone track is the owner by definition.
+- Own device: the microphone track is the owner by definition.
 - Board room: in the room, the owner is matched like any other known voice. On first run the app asks for the owner's name. As built, there is no separate voice-sample step: the owner's voiceprint is saved automatically from their microphone track after the first online meeting, or by naming themselves once in the first board-room meeting, like anyone else.
 
 **Voiceprints.**
@@ -297,13 +297,14 @@ Tables: `people(id, name, is_owner)`, `voiceprints(id, person_id, embedding, tra
 
 ```
 app/
-  main.py     starts the app; unexpected errors go to afterword.log in the data folder
+  main.py     starts the app and sets its icon; unexpected errors go to afterword.log in the data folder
+  assets/     afterword.ico, the app icon, drawn by scripts/make_icon.py
   ui/         main_window.py, record_view.py, processing.py, transcript_view.py (with the naming panel), settings_dialog.py, consent.py
-  capture/    recorder.py, mic.py, system_win.py, system_mac.py (written, not yet run on a Mac), mic_check.py
+  capture/    recorder.py, mic.py, system_win.py, system_mac.py (written, not yet run on a Mac), mic_check.py, teams.py (notices Teams meetings, Windows)
   pipeline/   __main__.py, run.py, audio.py, transcribe.py, diarize.py, align.py, bleed.py, voiceprints.py, flags.py, vocabulary.py, offline.py
   store/      db.py, paths.py, transcript.py (corrections to a meeting's transcript)
   export/     docx.py, txt.py
-scripts/      setup_models.py, bench.py, score.py, install.bat, install.command, package.ps1
+scripts/      setup_models.py, bench.py, score.py, make_icon.py, make_shortcut.ps1, install.bat, install.command, package.ps1
 models/       downloaded at setup, not in git
 tests/
 docs/INSTALL.md
@@ -325,7 +326,7 @@ Cut order if time runs out, first to go at the top:
 
 1. Second-opinion pass with both engines (planned after the MVP anyway).
 2. Split-a-line and merge-speakers review tools (edit text and change-speaker stay).
-3. Mac computer-sound capture. The Mac build still handles board-room meetings through the microphone; own-laptop mode on Mac is reported as a known gap against N2.
+3. Mac computer-sound capture. The Mac build still handles board-room meetings through the microphone; own-device mode on Mac is reported as a known gap against N2.
 4. Automatic naming in later meetings (F8). Naming within a meeting still works.
 
 Not cut: two-track recording on Windows, automatic processing, speaker separation, bleed removal, naming, flags, basic review tools, the scoring script and export.
@@ -357,7 +358,7 @@ Signed installers are a later phase. For the MVP, ship a zip containing the sour
 - The install script installs `uv`, creates the environment from a locked dependency file, and downloads the speech model. This one-time step needs internet; nothing after it does.
 - The community-1 diarization pipeline is gated on Hugging Face (account, accepted terms, token). The developer downloads it once and includes the folder in the zip, so the person installing needs no account. Its CC-BY-4.0 licence permits this with attribution.
 - A "Start" script (`.bat` on Windows, `.command` on Mac) launches the app.
-- As built for Windows: `scripts\install.bat` does the setup, `Start Afterword.bat` in the top folder launches the app, and `scripts\package.ps1` builds the zip from the committed source plus the diarization model folder. `NOTICE.md` carries the licence attributions.
+- As built for Windows: `scripts\install.bat` does the setup and ends by running `scripts\make_shortcut.ps1`, which puts an Afterword shortcut with the app's icon on the desktop and in the Start menu. The shortcut carries the same app ID the app gives itself, so the running window can be pinned to the taskbar. `Start Afterword.bat` in the top folder also launches the app, and `scripts\package.ps1` builds the zip from the committed source plus the diarization model folder. `NOTICE.md` carries the licence attributions.
 - Mac, written but not yet run on a Mac: `scripts/install.command`, `Start Afterword.command`, and computer-sound capture through `catap` in `app/capture/system_mac.py`. If the capture fails, the app records the microphone alone and says why. The first test on a real Mac is still to do, including the two permission prompts and their screenshots for `INSTALL.md`.
 - On Mac, the first recording triggers two permission prompts: microphone and system audio recording. When the app is started from a script, macOS attributes the permission to the program that launched it. `INSTALL.md` needs screenshots of both prompts and of where to re-enable them in System Settings.
 - `INSTALL.md` also carries the capture advice from section 3.2: headset for Teams, table microphone for the board room.
@@ -378,7 +379,9 @@ Signed installers are a later phase. For the MVP, ship a zip containing the sour
 
 - **Phase 2, video (V1–V7).** The recorder already owns the shared timeline and the per-meeting folder; video becomes a third stream written beside the audio. Transcript times are seconds from recording start, which is what V4 needs. On Mac, screen capture uses ScreenCaptureKit and the screen-recording permission.
 - **Shared voice library.** Voiceprints live in one table with a stable person ID, so syncing is an export and import of that table once privacy approval exists.
-- **Automatic start.** The recorder is driven by `start()` and `stop()`; a watcher for "Teams is using the microphone" can call the same functions.
+- **Automatic start.** As built for Windows (`app/capture/teams.py`): while the app is open it checks ten times a second whether the Teams app is in a meeting, offers to record through the F2 reminder when one starts, and stops the recording when it ends. A change has to hold for 0.3 seconds to count as a start and 0.8 seconds to count as an end (longer, because a wrong "ended" would stop a recording mid-meeting); a check takes under a third of a millisecond. The first version checked every two seconds and reacted 3 to 5 seconds late. Nothing records until the reminder is acknowledged, and a recording started by hand is never stopped automatically. It can be switched off in Settings.
+  - Test meetings on 1 Dec 2026 showed that no Teams process starts or exits with a meeting, so the watcher uses two other signs. Windows marks the Teams app as using the microphone from the pre-join screen until the meeting window closes, whether or not the user is muted. The pre-join window's title starts with "Meeting join", so a meeting counts as started once the microphone is in use and no window has that title.
+  - Not yet tested: a meeting with other people in it, an incoming call, and Teams in a language other than English (the pre-join title would not be recognised, so the offer would appear about 20 seconds early). Teams in a browser and other meeting apps are not noticed.
 - **Installers.** PyInstaller or Briefcase bundles, code signing on both systems, and a proper app bundle on Mac so the permission prompts name the app.
 - **Better engines.** Any new speech or diarization model is scored against the same references before it replaces the current one.
 

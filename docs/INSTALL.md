@@ -16,13 +16,15 @@ This guide is for Windows 10 or 11. A Mac version exists but has not been tested
 1. Unzip `Afterword` to a folder you will keep, for example `Documents\Afterword`. Do not run it from inside the zip.
 2. Open the `Afterword` folder, then the `scripts` folder, and double-click `install`.
 3. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**.
-4. A black window shows the progress. It takes 10 to 30 minutes, depending on your connection. Leave it open until it says **Setup is finished**, then press any key to close it.
+4. A black window shows the progress. It takes 10 to 30 minutes, depending on your connection. Leave it open until it says **Setup is finished**, then press any key to close it. Setup also puts an **Afterword** shortcut on your desktop and in the Start menu.
 
 If setup stops part-way, double-click `install` again. It carries on from where it stopped.
 
 ## Start the app
 
-Double-click **Start Afterword** in the `Afterword` folder.
+Double-click **Afterword** on your desktop, or find it in the Start menu. **Start Afterword** in the `Afterword` folder does the same.
+
+To keep it on the taskbar, right-click its icon there while it is running and choose **Pin to taskbar**.
 
 The first time, it asks for your name. That name is used for everything you say in online meetings.
 
@@ -31,7 +33,7 @@ The first time, it asks for your name. That name is used for everything you say 
 ![The record screen](images/record.png)
 
 1. Choose the meeting type:
-   - **Own laptop** for a Teams call you join from this laptop.
+   - **Own device** for a Teams call you join from this laptop.
    - **Board room** when everyone is in one room around one microphone.
 2. Choose the **Microphone**. In the board room, pick the table microphone here.
 3. Click **Check microphone** and talk for five seconds as you would in the meeting. It tells you if the sound is too quiet, too loud or too noisy.
@@ -40,6 +42,18 @@ The first time, it asks for your name. That name is used for everything you say 
 6. Click **Record**. A reminder asks you to tell everyone they are being recorded. Recording starts when you confirm.
 7. Leave the app running during the meeting. The two level bars should move when people talk.
 8. Click **Stop** at the end. It asks how many people spoke: everyone in the room for a board-room meeting, or the other people on the call (not you) for a Teams call. Enter the number if you know it. Without it, the app sometimes splits one person into two or three voices. A call with one other person is also processed much faster when you say so.
+
+### Teams meetings are noticed for you
+
+While Afterword is open, it notices when you join a Teams meeting and shows the same reminder with the heading **A Teams meeting has started**.
+
+- Click **I've told them. Start recording** to record, or **Don't record** to leave this meeting alone. Nothing is recorded until you confirm.
+- Check the meeting type, microphone and **Computer sound from** before the meeting, because the recording uses whatever is chosen at that moment.
+- When you leave the meeting, the recording stops by itself and asks how many people spoke.
+- A recording you started yourself with **Record** is never stopped for you.
+- To turn this off, open **Settings** and untick the box under **Teams meetings**.
+
+This works with the Teams app on Windows. It does not notice Teams in a web browser, or meetings in other apps.
 
 ## After you press Stop
 
@@ -80,6 +94,7 @@ The **Check** column shows the lines worth a second look.
 
 Click **Settings** at the bottom left.
 
+- **Teams meetings.** Untick the box if you do not want the app to offer to record when a Teams meeting starts.
 - **Vocabulary.** If the app keeps writing a name or project name wrongly, add the wrong and right spellings here. It applies to the next meeting you process.
 - **Saved voices.** To make the app forget someone's voice, select them and click **Delete this person's voiceprints**.
 
@@ -95,6 +110,7 @@ Each meeting has its own folder under `meetings`. To delete a meeting completely
 |---|---|
 | Setup stops with a download error | Check the internet connection and run `install` again. On an office network that blocks downloads, ask IT to allow downloads from `astral.sh`, `github.com`, `pypi.org`, `files.pythonhosted.org` and `huggingface.co` (and the download servers they pass you on to) for the setup, or run the setup on another network. |
 | "Start Afterword" says it is not set up yet | Run `install` in the `scripts` folder first. |
+| The desktop shortcut does nothing, or is missing | The `Afterword` folder was probably moved after setup. Open the `scripts` folder, right-click `make_shortcut` and choose **Run with PowerShell** to make it again. |
 | The computer sound bar never moves in a Teams call | **Computer sound from** is the wrong device. Stop, pick the device you hear Teams through, and record again. |
 | Your microphone is not in the list | Plug it in, close the app and start it again. |
 | Remote people's words also appear under your name | The microphone is picking up the laptop speakers. The app removes most of this, but a headset avoids it. |
