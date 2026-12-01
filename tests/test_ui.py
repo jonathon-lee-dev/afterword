@@ -10,6 +10,7 @@ import soundfile as sf
 from PySide6.QtWidgets import QApplication, QInputDialog
 
 from app.capture import Device
+from app.main import use_own_icon
 from app.store.db import Meeting
 from app.ui import record_view as record_module
 from app.ui.main_window import MainWindow, meeting_label
@@ -104,6 +105,12 @@ def test_pipeline_runs_with_the_console_python_beside_the_windowed_one(tmp_path)
     assert pipeline_python(str(tmp_path / "pythonw.exe")) == str(tmp_path / "python.exe")
     assert pipeline_python(str(tmp_path / "python.exe")) == str(tmp_path / "python.exe")
     assert pipeline_python(str(tmp_path / "elsewhere" / "pythonw.exe")) == str(tmp_path / "elsewhere" / "pythonw.exe")
+
+
+def test_the_app_shows_its_own_icon_at_every_size_windows_asks_for(qapp):
+    use_own_icon(qapp)
+    sizes = {size.width() for size in qapp.windowIcon().availableSizes()}
+    assert {16, 24, 32, 48, 256} <= sizes
 
 
 def test_meeting_label_reads_like_a_diary_entry(tmp_path):

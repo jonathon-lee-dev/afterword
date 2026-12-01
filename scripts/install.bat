@@ -37,8 +37,21 @@ set PYTHONUTF8=1
 ".venv\Scripts\python.exe" scripts\setup_models.py
 if errorlevel 1 goto failed
 
+rem A missing shortcut is not worth failing setup over: "Start Afterword" still works.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make_shortcut.ps1 >nul
+if errorlevel 1 goto no_shortcut
+
 echo.
-echo  Setup is finished. Double-click "Start Afterword" in the Afterword folder.
+echo  Setup is finished. Start Afterword from the shortcut on your desktop
+echo  or in the Start menu.
+echo.
+pause
+exit /b 0
+
+:no_shortcut
+echo.
+echo  Setup is finished, but the desktop shortcut could not be made.
+echo  Double-click "Start Afterword" in the Afterword folder instead.
 echo.
 pause
 exit /b 0

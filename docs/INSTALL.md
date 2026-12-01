@@ -16,13 +16,15 @@ This guide is for Windows 10 or 11. A Mac version exists but has not been tested
 1. Unzip `Afterword` to a folder you will keep, for example `Documents\Afterword`. Do not run it from inside the zip.
 2. Open the `Afterword` folder, then the `scripts` folder, and double-click `install`.
 3. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**.
-4. A black window shows the progress. It takes 10 to 30 minutes, depending on your connection. Leave it open until it says **Setup is finished**, then press any key to close it.
+4. A black window shows the progress. It takes 10 to 30 minutes, depending on your connection. Leave it open until it says **Setup is finished**, then press any key to close it. Setup also puts an **Afterword** shortcut on your desktop and in the Start menu.
 
 If setup stops part-way, double-click `install` again. It carries on from where it stopped.
 
 ## Start the app
 
-Double-click **Start Afterword** in the `Afterword` folder.
+Double-click **Afterword** on your desktop, or find it in the Start menu. **Start Afterword** in the `Afterword` folder does the same.
+
+To keep it on the taskbar, right-click its icon there while it is running and choose **Pin to taskbar**.
 
 The first time, it asks for your name. That name is used for everything you say in online meetings.
 
@@ -108,6 +110,7 @@ Each meeting has its own folder under `meetings`. To delete a meeting completely
 |---|---|
 | Setup stops with a download error | Check the internet connection and run `install` again. On an office network that blocks downloads, ask IT to allow downloads from `astral.sh`, `github.com`, `pypi.org`, `files.pythonhosted.org` and `huggingface.co` (and the download servers they pass you on to) for the setup, or run the setup on another network. |
 | "Start Afterword" says it is not set up yet | Run `install` in the `scripts` folder first. |
+| The desktop shortcut does nothing, or is missing | The `Afterword` folder was probably moved after setup. Open the `scripts` folder, right-click `make_shortcut` and choose **Run with PowerShell** to make it again. |
 | The computer sound bar never moves in a Teams call | **Computer sound from** is the wrong device. Stop, pick the device you hear Teams through, and record again. |
 | Your microphone is not in the list | Plug it in, close the app and start it again. |
 | Remote people's words also appear under your name | The microphone is picking up the laptop speakers. The app removes most of this, but a headset avoids it. |
