@@ -59,8 +59,6 @@ MEETING_POLL_MS = 100
 
 # Below this width the window shows one thing at a time: the sidebar, or the view picked from it.
 NARROW_BELOW = 720
-# Below this height the processing panel drops its standing note, so the meetings list keeps its room.
-SHORT_BELOW = 680
 SIDEBAR_WIDTH, SIDEBAR_MAX = 272, 380
 _NO_LIMIT = 16_777_215  # Qt's "no maximum size"
 
@@ -185,6 +183,7 @@ class MainWindow(QMainWindow):
 
         caption = QLabel("MEETINGS")
         caption.setProperty("role", "caption")
+        caption.setFont(theme.spaced_capitals(caption.font()))
         self._list = QListWidget()
         self._list.setItemDelegate(_MeetingDelegate(self._list))
         self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -263,8 +262,7 @@ class MainWindow(QMainWindow):
         self.db.set_setting(theme.THEME_SETTING, theme.current())
         self._theme_buttons[theme.current()].setChecked(True)
         self._refresh_icons()
-        if self.transcript_view.transcript is not None:
-            self.transcript_view.refresh()  # its row and name colours belong to the look
+        self.transcript_view.restyle()  # its icon, and its row and name colours, belong to the look
 
     def _refresh_icons(self) -> None:
         self._theme_buttons[theme.LIGHT].setIcon(theme.icon("sun", "ink_2", checked="accent_ink"))
@@ -285,7 +283,6 @@ class MainWindow(QMainWindow):
         self._side.setMaximumWidth(_NO_LIMIT if narrow else SIDEBAR_MAX)
         self._side.setVisible(not narrow or self._show_side)
         self._content.setVisible(not narrow or not self._show_side)
-        self.processing_view.set_compact(self.height() < SHORT_BELOW)
 
     def show_sidebar(self) -> None:
         """In a narrow window, bring the sidebar back in front of the view."""

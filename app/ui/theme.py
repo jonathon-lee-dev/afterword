@@ -20,6 +20,7 @@ from app.store.paths import FONTS_DIR
 THEME_SETTING = "theme"
 DARK, LIGHT = "dark", "light"
 FONT_FAMILY = "Inter"  # the files are in app/assets/fonts, under the SIL Open Font License
+MONO_FAMILY = "JetBrains Mono"  # likewise; for the clock and the times
 FONT_POINTS = 9.75  # 13 pixels on a screen at normal scaling
 
 THEMES: dict[str, dict[str, str]] = {
@@ -66,23 +67,25 @@ QSplitter::handle { background: $line; }
 QScrollArea { background: transparent; border: 0; }
 QScrollArea > QWidget > QWidget { background: transparent; }
 
-QFrame#sidebar, QFrame#stage, QFrame#bar, QFrame#flagbar, QScrollArea#naming { background: $panel; }
+QFrame#sidebar, QFrame#stage, QFrame#flagbar, QScrollArea#naming { background: $panel; }
 QFrame#bar, QFrame#flagbar { border: 0; border-bottom: 1px solid $line; }
-QFrame#card { background: $raised; border: 1px solid $line; border-radius: 10px; }
+QFrame#stage { border: 0; border-left: 1px solid $line; }
+QFrame#stage[stacked="true"] { border-left: 0; border-bottom: 1px solid $line; }
+QFrame#card { background: $raised; border: 1px solid $line; border-radius: 8px; }
+QFrame#rule { background: $line; border: 0; }
 
-QLabel#summary { background: $panel; color: $muted; padding: 9px 16px; border-top: 1px solid $line; }
-QLabel[role="appname"] { font-size: 12pt; font-weight: 700; }
+QLabel#summary { color: $muted; font-size: 9pt; padding: 10px 16px; border-top: 1px solid $line; }
+QLabel[role="appname"] { font-size: 11.25pt; font-weight: 700; }
 QLabel[role="title"] { font-size: 12pt; font-weight: 700; }
-QLabel[role="caption"] { color: $muted; font-size: 8pt; font-weight: 700; }
+QLabel[role="caption"] { color: $muted; font-size: 8.25pt; font-weight: 600; }
 QLabel[role="strong"] { font-weight: 600; }
+QLabel[role="field"] { color: $muted; font-weight: 600; }
 QLabel[role="muted"] { color: $muted; }
-QLabel[role="warn"] { color: $cross_ink; }
-QLabel[role="doubt"] { color: $doubt_ink; font-weight: 600; }
-QLabel[role="pill"] { color: $muted; font-weight: 600; }
-QLabel[role="pill"][state="recording"] { color: $doubt_ink; }
+QLabel[role="small"] { color: $muted; font-size: 9pt; }
+QLabel[role="warn"] { color: $cross_ink; font-size: 9pt; }
 
 QPushButton {
-    background: $raised; color: $ink; border: 1px solid $line; border-radius: 8px;
+    background: $raised; color: $ink; border: 1px solid $line; border-radius: 6px;
     padding: 7px 10px; min-height: 18px; font-weight: 500;
 }
 QPushButton:hover { border-color: $muted; }
@@ -97,10 +100,13 @@ QPushButton[kind="primary"]:disabled { background: $line; color: $faint; border-
 QPushButton[kind="accent"] { background: $accent_soft; color: $accent_ink; border-color: $accent_line; font-weight: 600; }
 QPushButton[kind="accent"]:hover { border-color: $accent; }
 QPushButton[kind="accent"]:disabled { background: $raised; color: $faint; border-color: $line; }
+QPushButton[kind="outline"] { background: transparent; color: $accent_ink; border-color: $accent; font-weight: 600; }
+QPushButton[kind="outline"]:disabled { color: $faint; border-color: $line; }
 QPushButton[kind="danger"] { color: $doubt_ink; }
 QPushButton[kind="danger"]:disabled { color: $faint; }
 QPushButton[kind="ghost"] { background: transparent; }
-QPushButton[small="true"] { padding: 4px 10px; min-height: 18px; border-radius: 6px; }
+QPushButton[kind="plain"] { background: $panel; }
+QPushButton[small="true"] { padding: 5px 10px; min-height: 18px; }
 
 QPushButton[segmented="true"] { background: $field; color: $ink_2; }
 QPushButton[segmented="true"]:checked { background: $accent_soft; color: $accent_ink; border-color: $accent_line; font-weight: 600; }
@@ -112,7 +118,7 @@ QPushButton[seg="top"] { border-bottom-left-radius: 0; border-bottom-right-radiu
 QPushButton[seg="bottom"] { border-top-left-radius: 0; border-top-right-radius: 0; border-top: 0; text-align: left; }
 
 QLineEdit, QPlainTextEdit, QComboBox, QDoubleSpinBox {
-    background: $field; color: $ink; border: 1px solid $line; border-radius: 8px;
+    background: $field; color: $ink; border: 1px solid $line; border-radius: 6px;
     selection-background-color: $accent; selection-color: $on_accent;
 }
 QLineEdit, QComboBox, QDoubleSpinBox { padding: 7px 10px; min-height: 18px; }
@@ -139,12 +145,12 @@ QTableWidget { background: $bg; border: 0; outline: 0; }
 QHeaderView { background: $bg; }
 QHeaderView::section {
     background: $bg; color: $muted; border: 0; border-bottom: 1px solid $line;
-    padding: 9px 10px; font-size: 8pt; font-weight: 700;
+    padding: 9px 10px; font-size: 8.25pt; font-weight: 600;
 }
-QGroupBox QListWidget, QGroupBox QTableWidget { background: $field; border: 1px solid $line; border-radius: 8px; }
+QGroupBox QListWidget, QGroupBox QTableWidget { background: $field; border: 1px solid $line; border-radius: 6px; }
 QGroupBox QListWidget { padding: 4px; }
 QGroupBox QHeaderView, QGroupBox QHeaderView::section { background: $field; }
-QGroupBox { border: 1px solid $line; border-radius: 10px; margin-top: 12px; padding: 14px 10px 10px 10px; }
+QGroupBox { border: 1px solid $line; border-radius: 8px; margin-top: 12px; padding: 14px 10px 10px 10px; }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; color: $muted; }
 
 QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
@@ -159,6 +165,7 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
 _current = DARK
 _prepared = False
+_families: set[str] = set()  # the typefaces loaded from app/assets/fonts
 
 
 def current() -> str:
@@ -185,14 +192,22 @@ def system_theme() -> str:
     return LIGHT if scheme == Qt.ColorScheme.Light else DARK
 
 
-def numerals(base: QFont | None = None, points: float | None = None, weight: QFont.Weight | None = None) -> QFont:
-    """The app's typeface with every digit the same width, so times line up and a running clock does not jitter."""
-    font = QFont(base) if base is not None else QFont(QApplication.font())
-    if points:
-        font.setPointSizeF(points)
-    if weight:
-        font.setWeight(weight)
-    font.setFeature(QFont.Tag("tnum"), 1)
+def mono(points: float, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
+    """The fixed-width typeface, for the clock and the times: digits of one width line up and do not jitter."""
+    font = QFont(QApplication.font())
+    if MONO_FAMILY in _families:
+        font.setFamily(MONO_FAMILY)
+    else:  # without the files: the app's own typeface, with its digits set to one width
+        font.setFeature(QFont.Tag("tnum"), 1)
+    font.setPointSizeF(points)
+    font.setWeight(weight)
+    return font
+
+
+def spaced_capitals(font: QFont) -> QFont:
+    """A font for small headings in capitals, which read better with a little air between the letters."""
+    font = QFont(font)
+    font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 106)
     return font
 
 
@@ -217,11 +232,10 @@ def _prepare(application: QApplication) -> None:
     """Once per run: Qt's own cross-platform style, and the app's typeface."""
     # Fusion draws the same controls on Windows and Mac, coloured by the palette and the stylesheet.
     application.setStyle("Fusion")
-    families: set[str] = set()
     for file in sorted(FONTS_DIR.glob("*.ttf")):
-        families.update(QFontDatabase.applicationFontFamilies(QFontDatabase.addApplicationFont(str(file))))
+        _families.update(QFontDatabase.applicationFontFamilies(QFontDatabase.addApplicationFont(str(file))))
     font = QFont(application.font())
-    if FONT_FAMILY in families:  # without the files, the computer's own font is used
+    if FONT_FAMILY in _families:  # without the files, the computer's own font is used
         font.setFamily(FONT_FAMILY)
     font.setPointSizeF(FONT_POINTS)
     # Draw the letters as designed, smoothed, not snapped to the pixel grid: snapping makes small text look uneven.
@@ -292,6 +306,13 @@ def _draw(name: str, colour_name: str, size: int, scale: int = 3) -> QPixmap:
         painter.drawEllipse(QPointF(6, 11), 1.8, 1.8)
     elif name == "back":
         lines(10, 3, 5, 8, 5, 8, 10, 13)
+    elif name == "play":
+        painter.setBrush(colour(colour_name))
+        triangle = QPainterPath(QPointF(5, 3.5))
+        triangle.lineTo(12.5, 8)
+        triangle.lineTo(5, 12.5)
+        triangle.closeSubpath()
+        painter.drawPath(triangle)
     elif name == "down":
         lines(4, 6, 8, 10, 8, 10, 12, 6)
     elif name == "up":

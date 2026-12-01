@@ -342,19 +342,22 @@ def test_a_doubted_line_carries_its_own_answers(window, tmp_path):
     folder = _meeting_folder(tmp_path, window.db.owner().id)
     window.open_transcript(str(folder))
     view = window.transcript_view
-    answers = {button.text(): button for button in view._table.cellWidget(2, CHECK).findChildren(QPushButton)}
-    assert sorted(answers) == ["Accept suggestion", "Speaker is right"]
-    assert all(view._table.cellWidget(row, CHECK) is None for row in (0, 1, 3))  # only where the speaker is in doubt
+    answers = {button.text(): button for button in view._table.cellWidget(2, TEXT).findChildren(QPushButton)}
+    assert sorted(answers) == ["Accept suggestion", "Speaker is right"]  # under the line's own words
+    assert all(view._table.cellWidget(row, TEXT) is None for row in (0, 1, 3))  # only where the speaker is in doubt
+    plain_line, doubted_line = view._table.rowHeight(3), view._table.rowHeight(2)
+    assert doubted_line > plain_line  # the line is taller, so the buttons do not cover the words
 
     answers["Accept suggestion"].click()
     assert view.current_row() == 2
     assert view._table.item(2, SPEAKER).text() == "Speaker 2"
-    assert view._table.cellWidget(2, CHECK) is None  # answered, so the buttons are gone
+    assert view._table.cellWidget(2, TEXT) is None  # answered, so the buttons are gone
 
 
 def test_the_app_is_set_in_its_own_typeface(window, qapp):
     assert qapp.font().family() == theme.FONT_FAMILY  # loaded from app/assets/fonts, not installed on the computer
-    assert theme.numerals().featureTags()  # digits of one width, for the clock and the times
+    assert theme.mono(9).family() == theme.MONO_FAMILY  # fixed-width, for the clock and the times
+    assert window.record_view._clock.font().family() == theme.MONO_FAMILY
 
 
 def test_the_look_switch_changes_the_look_and_remembers_it(window, qapp):

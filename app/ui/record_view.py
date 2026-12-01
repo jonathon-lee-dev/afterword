@@ -33,7 +33,7 @@ from app.store.paths import MEETING_JSON, MEETINGS_DIR, app_data_dir
 
 from . import theme
 from .consent import confirm_recording
-from .widgets import LevelTrace, RecordButton
+from .widgets import LevelTrace, RecordButton, StatusPill
 
 if sys.platform == "win32":
     from app.capture import system_win as system_capture
@@ -111,8 +111,7 @@ class RecordView(QWidget):
 
         title = QLabel("New recording")
         title.setProperty("role", "title")
-        self._pill = QLabel("Ready")
-        self._pill.setProperty("role", "pill")
+        self._pill = StatusPill()
         header = QFrame()
         header.setObjectName("bar")
         header_layout = QHBoxLayout(header)
@@ -138,7 +137,7 @@ class RecordView(QWidget):
 
         self._mic = self._device_box()
         self._check_button = QPushButton("Check microphone")
-        self._check_button.setProperty("kind", "accent")
+        self._check_button.setProperty("kind", "outline")
         self._check_button.clicked.connect(self._check_microphone)
         self._check_result = QLabel("Use a wired or USB headset for Teams calls, and a table microphone in the board room.")
         self._check_result.setProperty("role", "muted")
@@ -159,11 +158,16 @@ class RecordView(QWidget):
         self._form.setHorizontalSpacing(16)
         self._form.setVerticalSpacing(14)
         self._form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        self._form.addRow("Meeting type", mode_box)
-        self._form.addRow("Microphone", self._mic_row)
-        self._form.addRow("", self._check_result)
-        self._form.addRow("Computer sound from", self._output)
-        self._form.addRow("Attendees", self._names)
+        for text, field in (
+            ("Meeting type", mode_box),
+            ("Microphone", self._mic_row),
+            ("", self._check_result),
+            ("Computer sound from", self._output),
+            ("Attendees", self._names),
+        ):
+            label = QLabel(text)
+            label.setProperty("role", "field")
+            self._form.addRow(label, field)
         self._form_side = QWidget()
         form_layout = QVBoxLayout(self._form_side)
         form_layout.setContentsMargins(0, 0, 0, 0)
@@ -176,7 +180,7 @@ class RecordView(QWidget):
             "system": LevelTrace("wave_sys", _METER_RANGE_DB),
         }
         self._clock = QLabel(_CLOCK_AT_REST)
-        self._clock.setFont(theme.numerals(points=34, weight=QFont.Weight.DemiBold))
+        self._clock.setFont(theme.mono(40, QFont.Weight.DemiBold))
         self._clock.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._status = QLabel("Ready.")
         self._status.setProperty("role", "muted")
@@ -263,7 +267,8 @@ class RecordView(QWidget):
             self._body.setDirection(QBoxLayout.Direction.LeftToRight)
             self._body.addWidget(self._form_side, 3)
             self._body.addWidget(self._stage, 2)
-        self._stage.setMinimumWidth(0 if stacked else 320)
+        self._stage.setMinimumWidth(0 if stacked else 340)
+        theme.restyle(self._stage, stacked="true" if stacked else "false")  # its dividing line moves from its left to its foot
 
     # Devices and mode
 
@@ -337,8 +342,7 @@ class RecordView(QWidget):
         word = "Stop" if recording else "Record"
         self._button.setText(word)
         self._button_label.setText(word)
-        self._pill.setText("Recording" if recording else "Ready")
-        theme.restyle(self._pill, state="recording" if recording else "")
+        self._pill.show_state(recording)
 
     def start(self, detected: bool = False) -> None:
         """Record, once the reminder is acknowledged. `detected`: offered because a Teams meeting started."""
