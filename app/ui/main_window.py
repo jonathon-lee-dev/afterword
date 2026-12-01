@@ -4,8 +4,9 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
+    QApplication,
     QInputDialog,
     QLabel,
     QListWidget,
@@ -19,10 +20,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.capture import teams
 from app.store.db import Database, Meeting
 from app.store.paths import DB_FILE, MEETING_JSON, TRANSCRIPT_JSON, app_data_dir
 from app.store.transcript import MeetingTranscript
 
+from .consent import withdraw_offer
 from .processing import ProcessingView
 from .record_view import COUNT_PROMPTS, MODE_LABELS, RecordView, parse_speaker_count
 from .settings_dialog import SettingsDialog
@@ -35,6 +38,10 @@ STATUS_TEXT = {
     "done": "",
     "failed": "processing failed",
 }
+
+# How often to look for a Teams meeting. A reading takes about 0.03 ms outside a meeting
+# (one registry read) and 0.3 ms in one (plus the window titles), so ten a second is cheap.
+MEETING_POLL_MS = 100
 
 
 def meeting_label(meeting: Meeting) -> str:
@@ -56,6 +63,11 @@ class MainWindow(QMainWindow):
         self._db_path = self._data_dir / DB_FILE
         self.db = Database(self._db_path)
         self._queue: list[str] = []  # recorded meetings waiting for the pipeline
+        self._probe = None  # set by watch_meetings()
+        self._detector = teams.MeetingDetector()
+        self._meeting_timer = QTimer(self)
+        self._meeting_timer.setInterval(MEETING_POLL_MS)
+        self._meeting_timer.timeout.connect(self._poll_meeting)
 
         self._list = QListWidget()
         self._list.setWordWrap(True)
@@ -146,6 +158,58 @@ class MainWindow(QMainWindow):
         if ok and name.strip():
             self.db.set_owner(name)
 
+    # Teams meetings: offer to record when one starts, stop when it ends (plan.md section 17)
+
+    def watch_meetings(self, probe=None) -> None:
+        """Start looking for Teams meetings. `probe` answers "in a meeting right now?"; Windows only by default."""
+        if probe is None:
+            if not teams.available():
+                return
+            probe = teams.probe
+        self._probe = probe
+        self._meeting_timer.start()
+
+    def _poll_meeting(self) -> None:
+        if self.db.get_setting(teams.DETECT_SETTING, "1") != "1":
+            self._detector.reset()  # switched on again mid-meeting, the meeting is noticed afresh
+            return
+        try:
+            reading = self._probe()
+        except Exception:
+            self._meeting_timer.stop()  # report it once, not ten times a second
+            raise
+        event = self._detector.update(reading)
+        if event == teams.STARTED:
+            self._meeting_started()
+        elif event == teams.ENDED:
+            self._meeting_ended()
+
+    def _meeting_started(self) -> None:
+        if self.record_view.is_recording:
+            return
+        self._bring_forward()
+        # The reminder is the offer: nothing is recorded until the user acknowledges it (F2).
+        self.record_view.start(detected=True)
+        if self.record_view.is_recording:
+            self.show_record()
+
+    def _meeting_ended(self) -> None:
+        withdraw_offer()
+        if not (self.record_view.is_recording and self.record_view.detected):
+            return  # a recording the user started by hand is theirs to stop
+        self._bring_forward()
+        self.record_view.stop()
+        if self._detector.active:
+            # The next meeting began while the "how many people spoke" prompt was open.
+            self._meeting_started()
+
+    def _bring_forward(self) -> None:
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        QApplication.alert(self)  # flashes the taskbar button when Windows will not hand over the focus
+
     # Recording, then processing with no further input (plan.md section 7)
 
     def _recording_started(self, folder: str) -> None:
@@ -213,5 +277,6 @@ class MainWindow(QMainWindow):
                 return
             self.record_view.recorded.disconnect(self._recorded)
             self.record_view.stop()
+        self._meeting_timer.stop()
         self.db.close()
         super().closeEvent(event)

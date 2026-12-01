@@ -41,6 +41,18 @@ The first time, it asks for your name. That name is used for everything you say 
 7. Leave the app running during the meeting. The two level bars should move when people talk.
 8. Click **Stop** at the end. It asks how many people spoke: everyone in the room for a board-room meeting, or the other people on the call (not you) for a Teams call. Enter the number if you know it. Without it, the app sometimes splits one person into two or three voices. A call with one other person is also processed much faster when you say so.
 
+### Teams meetings are noticed for you
+
+While Afterword is open, it notices when you join a Teams meeting and shows the same reminder with the heading **A Teams meeting has started**.
+
+- Click **I've told them. Start recording** to record, or **Don't record** to leave this meeting alone. Nothing is recorded until you confirm.
+- Check the meeting type, microphone and **Computer sound from** before the meeting, because the recording uses whatever is chosen at that moment.
+- When you leave the meeting, the recording stops by itself and asks how many people spoke.
+- A recording you started yourself with **Record** is never stopped for you.
+- To turn this off, open **Settings** and untick the box under **Teams meetings**.
+
+This works with the Teams app on Windows. It does not notice Teams in a web browser, or meetings in other apps.
+
 ## After you press Stop
 
 The app works through the recording by itself. This takes about as long as the meeting did, so an hour-long meeting needs about an hour. You can keep using the laptop, and you can record another meeting in the meantime.
@@ -80,6 +92,7 @@ The **Check** column shows the lines worth a second look.
 
 Click **Settings** at the bottom left.
 
+- **Teams meetings.** Untick the box if you do not want the app to offer to record when a Teams meeting starts.
 - **Vocabulary.** If the app keeps writing a name or project name wrongly, add the wrong and right spellings here. It applies to the next meeting you process.
 - **Saved voices.** To make the app forget someone's voice, select them and click **Delete this person's voiceprints**.
 

@@ -40,6 +40,7 @@ def main() -> int:
     window = MainWindow()
     window.show()
     window.ensure_owner()
+    window.watch_meetings()
     return application.exec()
 
 

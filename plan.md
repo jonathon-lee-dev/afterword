@@ -299,7 +299,7 @@ Tables: `people(id, name, is_owner)`, `voiceprints(id, person_id, embedding, tra
 app/
   main.py     starts the app; unexpected errors go to afterword.log in the data folder
   ui/         main_window.py, record_view.py, processing.py, transcript_view.py (with the naming panel), settings_dialog.py, consent.py
-  capture/    recorder.py, mic.py, system_win.py, system_mac.py (written, not yet run on a Mac), mic_check.py
+  capture/    recorder.py, mic.py, system_win.py, system_mac.py (written, not yet run on a Mac), mic_check.py, teams.py (notices Teams meetings, Windows)
   pipeline/   __main__.py, run.py, audio.py, transcribe.py, diarize.py, align.py, bleed.py, voiceprints.py, flags.py, vocabulary.py, offline.py
   store/      db.py, paths.py, transcript.py (corrections to a meeting's transcript)
   export/     docx.py, txt.py
@@ -378,7 +378,9 @@ Signed installers are a later phase. For the MVP, ship a zip containing the sour
 
 - **Phase 2, video (V1–V7).** The recorder already owns the shared timeline and the per-meeting folder; video becomes a third stream written beside the audio. Transcript times are seconds from recording start, which is what V4 needs. On Mac, screen capture uses ScreenCaptureKit and the screen-recording permission.
 - **Shared voice library.** Voiceprints live in one table with a stable person ID, so syncing is an export and import of that table once privacy approval exists.
-- **Automatic start.** The recorder is driven by `start()` and `stop()`; a watcher for "Teams is using the microphone" can call the same functions.
+- **Automatic start.** As built for Windows (`app/capture/teams.py`): while the app is open it checks ten times a second whether the Teams app is in a meeting, offers to record through the F2 reminder when one starts, and stops the recording when it ends. A change has to hold for 0.3 seconds to count as a start and 0.8 seconds to count as an end (longer, because a wrong "ended" would stop a recording mid-meeting); a check takes under a third of a millisecond. The first version checked every two seconds and reacted 3 to 5 seconds late. Nothing records until the reminder is acknowledged, and a recording started by hand is never stopped automatically. It can be switched off in Settings.
+  - Test meetings on 1 Dec 2026 showed that no Teams process starts or exits with a meeting, so the watcher uses two other signs. Windows marks the Teams app as using the microphone from the pre-join screen until the meeting window closes, whether or not the user is muted. The pre-join window's title starts with "Meeting join", so a meeting counts as started once the microphone is in use and no window has that title.
+  - Not yet tested: a meeting with other people in it, an incoming call, and Teams in a language other than English (the pre-join title would not be recognised, so the offer would appear about 20 seconds early). Teams in a browser and other meeting apps are not noticed.
 - **Installers.** PyInstaller or Briefcase bundles, code signing on both systems, and a proper app bundle on Mac so the permission prompts name the app.
 - **Better engines.** Any new speech or diarization model is scored against the same references before it replaces the current one.
 

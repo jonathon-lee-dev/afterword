@@ -98,6 +98,7 @@ class RecordView(QWidget):
         self._started_at: str | None = None
         self._check_worker: _MicCheckWorker | None = None
         self._warning: str | None = None
+        self._detected = False
 
         self._modes = {mode: QRadioButton(label) for mode, label in MODE_LABELS.items()}
         self._modes[db.get_setting("mode", "own-laptop")].setChecked(True)
@@ -167,6 +168,11 @@ class RecordView(QWidget):
     def is_recording(self) -> bool:
         return self._recorder is not None
 
+    @property
+    def detected(self) -> bool:
+        """This recording was offered when a Teams meeting started, and stops when that meeting ends."""
+        return self._detected
+
     def refresh_devices(self) -> None:
         try:
             microphones = input_devices()
@@ -220,8 +226,9 @@ class RecordView(QWidget):
         else:
             self.start()
 
-    def start(self) -> None:
-        if not confirm_recording(self):
+    def start(self, detected: bool = False) -> None:
+        """Record, once the reminder is acknowledged. `detected`: offered because a Teams meeting started."""
+        if self.is_recording or not confirm_recording(self, detected):
             return
         mic_name, output_name = self._mic.currentData(), self._output.currentData()
         try:
@@ -243,7 +250,7 @@ class RecordView(QWidget):
             QMessageBox.critical(self, "Cannot record", str(error))
             return
 
-        self._recorder, self._folder = recorder, folder
+        self._recorder, self._folder, self._detected = recorder, folder, detected
         self._started_at = datetime.now().astimezone().isoformat(timespec="seconds")
         self._db.set_setting(f"mic_device.{self.mode}", mic.device_name)
         if system is not None:
@@ -261,6 +268,8 @@ class RecordView(QWidget):
         if self._recorder is None:
             return
         self._timer.stop()
+        # Cleared before the prompt below: the meeting ending while it is open must not stop this twice.
+        self._detected = False
         duration = self._recorder.stop()
         errors = self._recorder.errors()
         title, label = COUNT_PROMPTS[self.mode]
@@ -301,6 +310,8 @@ class RecordView(QWidget):
             self._meters[name].setValue(int(max(0.0, min(_METER_RANGE_DB, _METER_RANGE_DB + level))))
         seconds = int(recorder.elapsed())
         text = f"Recording  {seconds // 3600:d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+        if self._detected:
+            text += "\nStops by itself when the Teams meeting ends."
         if self._warning:
             text += f"\n{self._warning}"
         elif self.mode == "own-laptop" and recorder.silent_seconds("system") > _SILENT_WARNING_SECONDS:
