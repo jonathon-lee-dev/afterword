@@ -1,0 +1,116 @@
+# Installing and using Afterword
+
+Afterword records a meeting on your laptop and turns it into a transcript of who said what. Everything stays on the laptop: nothing joins the call and nothing is uploaded.
+
+This guide is for Windows 10 or 11. A Mac version exists but has not been tested yet; see [Mac](#mac-not-tested-yet) at the end.
+
+## What you need
+
+- A Windows laptop with about 6 GB of free disk space.
+- Internet for the setup only. It downloads about 3.5 GB once.
+- For Teams calls: a wired or USB headset. A Bluetooth headset works but sounds worse, because it switches to phone-call quality while its microphone is on.
+- For the board room: a table microphone or conference speakerphone in the middle of the table. A laptop's own microphone struggles with five people around a room.
+
+## Set it up (once)
+
+1. Unzip `Afterword` to a folder you will keep, for example `Documents\Afterword`. Do not run it from inside the zip.
+2. Open the `Afterword` folder, then the `scripts` folder, and double-click `install`.
+3. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**.
+4. A black window shows the progress. It takes 10 to 30 minutes, depending on your connection. Leave it open until it says **Setup is finished**, then press any key to close it.
+
+If setup stops part-way, double-click `install` again. It carries on from where it stopped.
+
+## Start the app
+
+Double-click **Start Afterword** in the `Afterword` folder.
+
+The first time, it asks for your name. That name is used for everything you say in online meetings.
+
+## Record a meeting
+
+![The record screen](images/record.png)
+
+1. Choose the meeting type:
+   - **Own laptop** for a Teams call you join from this laptop.
+   - **Board room** when everyone is in one room around one microphone.
+2. Choose the **Microphone**. In the board room, pick the table microphone here.
+3. Click **Check microphone** and talk for five seconds as you would in the meeting. It tells you if the sound is too quiet, too loud or too noisy.
+4. For a Teams call, check **Computer sound from**. It must be the device you hear Teams through. If you use a headset, pick the headset.
+5. Optional: type the attendees' names, one per line. They become one-click choices later.
+6. Click **Record**. A reminder asks you to tell everyone they are being recorded. Recording starts when you confirm.
+7. Leave the app running during the meeting. The two level bars should move when people talk.
+8. Click **Stop** at the end. In board-room mode it asks how many people spoke. Enter the number if you know it; it improves the result.
+
+## After you press Stop
+
+The app works through the recording by itself. This takes about as long as the meeting did, so an hour-long meeting needs about an hour. You can keep using the laptop, and you can record another meeting in the meantime.
+
+The transcript opens when it is ready.
+
+![The transcript screen](images/transcript.png)
+
+## Name the voices
+
+The panel on the right lists each voice in the meeting.
+
+- Click **Play clip** to hear a voice, type or pick the name, and click **Save name**. Every line by that voice updates.
+- A voice the app already knows is named for you and marked "named automatically". Click **Confirm** if it is right, or type the correct name if it is not.
+- If two entries are the same person, give both the same name.
+
+The app remembers each voice you name, so that person is named for you in later meetings.
+
+## Check the transcript
+
+The **Check** column shows the lines worth a second look.
+
+| It says | What it means | What to do |
+|---|---|---|
+| Sounds like Priya? | The voice on this line matches someone else better. | Play the line. Click **Accept suggestion** or **Speaker is right**. |
+| Talked over | Two people spoke at once. | Play the line and fix the words if needed. |
+| Unsure words | The highlighted words may be wrong. | Read them, and edit the line if needed. |
+
+- **Next flagged** jumps to the next line to check.
+- Double-click a line's **time** to hear it, its **speaker** to change who said it, or its **text** to edit it.
+- If one line holds two people, select it and click **Split line**. Click on the first word the second person says, then change the speaker of the new line.
+- **Export Word and text** saves the transcript as a Word file and a text file, and opens the folder they are in.
+
+## Settings
+
+Click **Settings** at the bottom left.
+
+- **Vocabulary.** If the app keeps writing a name or project name wrongly, add the wrong and right spellings here. It applies to the next meeting you process.
+- **Saved voices.** To make the app forget someone's voice, select them and click **Delete this person's voiceprints**.
+
+## Where your files are
+
+Recordings, transcripts and saved voices are in `%LOCALAPPDATA%\Afterword`. To open it, press the Windows key and R, paste that text and press Enter.
+
+Each meeting has its own folder under `meetings`. To delete a meeting completely, delete its folder.
+
+## If something goes wrong
+
+| Problem | What to try |
+|---|---|
+| Setup stops with a download error | Check the internet connection and run `install` again. On an office network that blocks downloads, ask IT to allow downloads from `astral.sh`, `github.com`, `pypi.org`, `files.pythonhosted.org` and `huggingface.co` (and the download servers they pass you on to) for the setup, or run the setup on another network. |
+| "Start Afterword" says it is not set up yet | Run `install` in the `scripts` folder first. |
+| The computer sound bar never moves in a Teams call | **Computer sound from** is the wrong device. Stop, pick the device you hear Teams through, and record again. |
+| Your microphone is not in the list | Plug it in, close the app and start it again. |
+| Remote people's words also appear under your name | The microphone is picking up the laptop speakers. The app removes most of this, but a headset avoids it. |
+| "Processing failed" | The recording is kept. Click the meeting in the list to try again. |
+| The app shows "Something went wrong" | The message names a log file. Send that file to whoever supports the app. |
+
+## Mac (not tested yet)
+
+The Mac scripts and the Mac sound capture were written on Windows and have not been run on a Mac. Treat this section as a first try, and expect to report problems.
+
+It needs macOS 14.2 or later on an Apple Silicon Mac.
+
+1. Unzip `Afterword` to a folder you will keep.
+2. Open the `scripts` folder and double-click `install.command`. macOS may refuse the first time because the file came from the internet. If it does, open **System Settings**, then **Privacy & Security**, and choose **Open Anyway** for it.
+3. Wait for **Setup is finished**.
+4. Start the app the same way with `Start Afterword.command` in the `Afterword` folder. A Terminal window stays open while the app runs.
+5. The first recording should make macOS ask for two permissions: the microphone, and recording system audio. Both requests name **Terminal**, because Terminal started the app. Allow both.
+
+If the computer sound bar never moves, the system-audio permission was probably refused; macOS then records silence without saying so. Open **System Settings**, then **Privacy & Security**, find the setting for recording system audio, allow Terminal, and start the app again.
+
+On a Mac, recordings and saved voices are in `~/Library/Application Support/Afterword`.

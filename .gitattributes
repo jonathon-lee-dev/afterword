@@ -1,0 +1,5 @@
+# Windows batch files need Windows line endings wherever they are checked out or zipped.
+*.bat text eol=crlf
+# Mac and shell scripts need Unix line endings, even when checked out on Windows.
+*.command text eol=lf
+*.sh text eol=lf

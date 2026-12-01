@@ -1,0 +1,213 @@
+"""The recorder: two sources, two FLAC files, one timeline (plan.md section 6, F1 and F3).
+
+Each source's callback only hands its frames to a queue. A writer thread per
+track mixes them down to mono and appends them to a FLAC file at the device's
+own sample rate. Nothing is resampled and no model runs while recording.
+"""
+
+import math
+import queue
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+from app.store.paths import TRACK_FILES
+
+from . import CaptureError, Source
+
+# A track is behind the clock when it is missing more than this much sound. The
+# gap is then filled with silence, so both files stay on one timeline. Windows
+# delivers no computer sound at all while nothing is playing.
+GAP_TOLERANCE_SECONDS = 0.2
+
+# With no data for this long, silence is written without waiting for sound to resume...
+IDLE_FILL_AFTER_SECONDS = 2.0
+# ...up to this far behind the clock, leaving room for a buffer still on its way.
+IDLE_FILL_MARGIN_SECONDS = 1.0
+
+FLUSH_EVERY_SECONDS = 5.0
+
+_SILENCE_FLOOR_DBFS = -120.0
+
+
+def silence_needed(frames_written: int, chunk_frames: int, arrival_seconds: float, sample_rate: int) -> int:
+    """How many frames of silence to write before a chunk that arrived at `arrival_seconds`.
+
+    The chunk's last frame was captured about when it arrived, so it should start
+    at `arrival * rate - chunk_frames`. If the file is further behind than the
+    tolerance, the difference is silence the device never delivered.
+    """
+    gap = round(arrival_seconds * sample_rate) - chunk_frames - frames_written
+    return gap if gap > GAP_TOLERANCE_SECONDS * sample_rate else 0
+
+
+class TrackWriter(threading.Thread):
+    """Writes one track to disk and keeps it level with the shared clock."""
+
+    def __init__(self, path: Path, sample_rate: int, started: float, clock: Callable[[], float] = time.monotonic):
+        super().__init__(daemon=True, name=f"writer-{path.stem}")
+        self.path = path
+        self.sample_rate = sample_rate
+        self.error: str | None = None
+        self._zero = started
+        self._clock = clock
+        self._queue: queue.Queue = queue.Queue()
+        self._file = sf.SoundFile(str(path), "w", samplerate=sample_rate, channels=1, format="FLAC", subtype="PCM_24")
+        self._frames = 0
+        self._peak = 0.0
+        self._last_sound = 0.0  # track time of the last frame that was not silent
+        self._lock = threading.Lock()
+
+    def push(self, frames: np.ndarray) -> None:
+        """Called from the sound system's thread."""
+        self._queue.put((self._clock() - self._zero, frames))
+
+    def finish(self) -> None:
+        """Stop after everything queued is written, padded to the moment of this call."""
+        self._queue.put((self._clock() - self._zero, None))
+        self.join()
+
+    def level_dbfs(self) -> float:
+        """The loudest sample since the last call, for the level meter."""
+        with self._lock:
+            peak, self._peak = self._peak, 0.0
+        return 20 * math.log10(peak) if peak > 0 else _SILENCE_FLOOR_DBFS
+
+    def silent_seconds(self) -> float:
+        """How long the track has held nothing but zeros."""
+        with self._lock:
+            return max(self._clock() - self._zero - self._last_sound, 0.0)
+
+    @property
+    def seconds_written(self) -> float:
+        return self._frames / self.sample_rate
+
+    def run(self) -> None:
+        last_flush = self._clock()
+        try:
+            while True:
+                try:
+                    arrival, frames = self._queue.get(timeout=0.5)
+                except queue.Empty:
+                    self._fill_while_idle()
+                    continue
+                if frames is None:
+                    self._write_silence(round(arrival * self.sample_rate) - self._frames)
+                    break
+                mono = frames if frames.ndim == 1 else frames.mean(axis=1)
+                self._write_silence(silence_needed(self._frames, len(mono), arrival, self.sample_rate))
+                self._file.write(mono)
+                self._frames += len(mono)
+                peak = float(np.abs(mono).max()) if len(mono) else 0.0
+                with self._lock:
+                    self._peak = max(self._peak, peak)
+                    if peak > 0:
+                        self._last_sound = self.seconds_written
+                if self._clock() - last_flush >= FLUSH_EVERY_SECONDS:
+                    self._file.flush()
+                    last_flush = self._clock()
+        except Exception as error:  # the UI reports it; the other track keeps recording
+            self.error = str(error)
+        finally:
+            self._file.close()
+
+    def _fill_while_idle(self) -> None:
+        behind = self._clock() - self._zero - self.seconds_written
+        if behind > IDLE_FILL_AFTER_SECONDS:
+            self._write_silence(round((behind - IDLE_FILL_MARGIN_SECONDS) * self.sample_rate))
+            self._file.flush()
+
+    def _write_silence(self, frames: int) -> None:
+        while frames > 0:
+            block = min(frames, self.sample_rate)
+            self._file.write(np.zeros(block, dtype=np.float32))
+            self._frames += block
+            frames -= block
+
+
+class Recorder:
+    """Records the microphone and, when available, the computer sound into a meeting folder."""
+
+    def __init__(self, folder: Path, mic: Source, system: Source | None):
+        self.folder = Path(folder)
+        self._sources: dict[str, Source] = {"mic": mic}
+        if system is not None:
+            self._sources["system"] = system
+        self._writers: dict[str, TrackWriter] = {}
+        self._started: float | None = None
+        self._awake = _KeepAwake()
+
+    @property
+    def devices(self) -> dict[str, str]:
+        return {name: source.device_name for name, source in self._sources.items()}
+
+    def start(self) -> None:
+        """Start both tracks from one clock reading. Raises CaptureError if a device will not open."""
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self._started = time.monotonic()
+        try:
+            for name, source in self._sources.items():
+                writer = TrackWriter(self.folder / TRACK_FILES[name], source.sample_rate, self._started)
+                self._writers[name] = writer
+                writer.start()
+                source.start(writer.push)
+        except CaptureError:
+            self.stop()
+            raise
+        self._awake.start()
+
+    def stop(self) -> float:
+        """Stop recording and close the files. Returns the length of the recording in seconds."""
+        self._awake.stop()
+        for source in self._sources.values():
+            source.stop()
+        for writer in self._writers.values():
+            writer.finish()
+        return self.elapsed()
+
+    def elapsed(self) -> float:
+        return 0.0 if self._started is None else time.monotonic() - self._started
+
+    def levels(self) -> dict[str, float]:
+        """Peak level of each track in dBFS since the last call."""
+        return {name: writer.level_dbfs() for name, writer in self._writers.items()}
+
+    def silent_seconds(self, track: str) -> float:
+        writer = self._writers.get(track)
+        return writer.silent_seconds() if writer else 0.0
+
+    def errors(self) -> dict[str, str]:
+        return {name: writer.error for name, writer in self._writers.items() if writer.error}
+
+
+class _KeepAwake:
+    """Stops the laptop sleeping during a recording (F1). The screen may still turn off."""
+
+    _ES_CONTINUOUS = 0x80000000
+    _ES_SYSTEM_REQUIRED = 0x00000001
+
+    def __init__(self):
+        self._process = None
+
+    def start(self) -> None:
+        if sys.platform == "win32":
+            import ctypes
+
+            ctypes.windll.kernel32.SetThreadExecutionState(self._ES_CONTINUOUS | self._ES_SYSTEM_REQUIRED)
+        elif sys.platform == "darwin":
+            self._process = subprocess.Popen(["caffeinate", "-i"])
+
+    def stop(self) -> None:
+        if sys.platform == "win32":
+            import ctypes
+
+            ctypes.windll.kernel32.SetThreadExecutionState(self._ES_CONTINUOUS)
+        elif self._process is not None:
+            self._process.terminate()
+            self._process = None

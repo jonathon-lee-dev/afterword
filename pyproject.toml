@@ -1,0 +1,30 @@
+[project]
+name = "afterword"
+version = "0.1.0"
+description = "Records a meeting on the laptop and produces a transcript of who said what, offline."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy",
+    "soundfile",
+    "soxr",
+    "onnx-asr[cpu,hub]",
+    "pyannote.audio>=4.0,<5",
+    "huggingface_hub",
+    "jiwer",
+    "whisper-normalizer",
+    "faster-whisper>=1.2.1",
+    "rapidfuzz>=3.14.6",
+    "python-docx>=1.2.0",
+    "sounddevice>=0.5.6",
+    "pyaudiowpatch>=0.2.12.9 ; sys_platform == 'win32'",
+    "pyside6>=6.12.0",
+    "catap>=0.6 ; sys_platform == 'darwin'",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -1,0 +1,143 @@
+import json
+
+import numpy as np
+import pytest
+from docx import Document
+
+from app.store.db import Database
+from app.store.transcript import MeetingTranscript
+
+
+def _turn(start, speaker, text, flags=(), suggested=None, track="system"):
+    words = [{"w": w, "start": start + i, "end": start + i + 1, "conf": 0.9} for i, w in enumerate(text.split())]
+    turn = {"start": start, "end": start + len(words), "speaker": speaker, "track": track, "text": text, "flags": list(flags), "words": words}
+    if suggested:
+        turn["suggested_speaker"] = suggested
+    return turn
+
+
+def _speaker(sid, track, name=None, person_id=None, auto=False, seconds=20.0):
+    return {"id": sid, "track": track, "person_id": person_id, "name": name, "auto_named": auto,
+            "clip": {"start": 0.0, "end": 8.0}, "voice_seconds": seconds, "flags": []}
+
+
+@pytest.fixture
+def db(tmp_path):
+    database = Database(tmp_path / "app.db")
+    yield database
+    database.close()
+
+
+@pytest.fixture
+def folder(tmp_path, db):
+    owner = db.set_owner("Alex")
+    folder = tmp_path / "meeting"
+    folder.mkdir()
+    transcript = {
+        "meta": {"mode": "own-laptop", "low_confidence_below": 0.7},
+        "speakers": [
+            _speaker("S1", "mic", "Alex", owner.id, auto=True),
+            _speaker("S2", "system"),
+            _speaker("S3", "system", seconds=1.0),
+        ],
+        "turns": [
+            _turn(0, "S1", "Morning everyone.", track="mic"),
+            _turn(5, "S2", "Yes loud in clear.", flags=["low-confidence"]),
+            _turn(10, "S2", "All good here.", flags=["speaker-doubt"], suggested="S3"),
+            _turn(15, "S3", "Which two?"),
+        ],
+    }
+    (folder / "transcript.json").write_text(json.dumps(transcript), encoding="utf-8")
+    (folder / "meeting.json").write_text(json.dumps({"mode": "own-laptop", "attendee_names": ["Priya", "Tom"]}), encoding="utf-8")
+    np.savez(folder / "embeddings.npz", S1=np.full(4, 1, "float32"), S2=np.full(4, 2, "float32"), S3=np.full(4, 3, "float32"))
+    return folder
+
+
+def _reload(folder):
+    return MeetingTranscript(folder)
+
+
+def test_editing_a_line_saves_it_and_clears_its_doubtful_word_flag(folder):
+    transcript = MeetingTranscript(folder)
+    transcript.set_text(1, "Yes, loud and  clear.")
+    saved = _reload(folder).turns[1]
+    assert saved["text"] == "Yes, loud and clear."
+    assert saved["flags"] == []
+    assert [w["w"] for w in saved["words"]] == ["Yes,", "loud", "and", "clear."]
+    assert (saved["words"][0]["start"], saved["words"][-1]["end"]) == (5, 9)
+
+
+def test_a_line_shared_by_two_people_can_be_split(folder):
+    transcript = MeetingTranscript(folder)
+    transcript.turns[1]["words"][3]["conf"] = 0.2  # "clear." is the doubtful word
+    assert transcript.split(1, 1) is True
+    reloaded = _reload(folder)
+    first, second = reloaded.turns[1], reloaded.turns[2]
+    assert (first["text"], first["start"], first["end"], first["flags"]) == ("Yes", 5, 6, [])
+    assert (second["text"], second["start"], second["end"], second["flags"]) == ("loud in clear.", 6, 9, ["low-confidence"])
+    assert first["speaker"] == second["speaker"] == "S2"
+    assert len(reloaded.turns) == 5
+    # Nothing to split before the first word or after the last.
+    assert transcript.split(1, 0) is False and transcript.split(2, 3) is False
+
+
+def test_accepting_a_suggestion_moves_the_line_and_clears_the_doubt(folder):
+    transcript = MeetingTranscript(folder)
+    assert transcript.flagged() == [1, 2]
+    assert transcript.accept_suggestion(2) is True
+    saved = _reload(folder).turns[2]
+    assert (saved["speaker"], saved["flags"]) == ("S3", [])
+    assert "suggested_speaker" not in saved
+    assert transcript.accept_suggestion(0) is False
+
+
+def test_keeping_the_speaker_also_clears_the_doubt(folder):
+    transcript = MeetingTranscript(folder)
+    transcript.keep_speaker(2)
+    assert (_reload(folder).turns[2]["speaker"], _reload(folder).turns[2]["flags"]) == ("S2", [])
+
+
+def test_a_line_can_go_to_a_brand_new_speaker(folder):
+    transcript = MeetingTranscript(folder)
+    assert transcript.add_speaker(3) == "S4"
+    reloaded = _reload(folder)
+    assert reloaded.turns[3]["speaker"] == "S4"
+    # S3 has no lines left, so the new voice is the second unnamed one to speak.
+    assert reloaded.names()["S4"] == "Speaker 2"
+
+
+def test_naming_a_speaker_names_every_line_and_keeps_the_voiceprint(folder, db):
+    transcript = MeetingTranscript(folder)
+    transcript.name_speaker("S2", " Priya ", db, meeting_id=1)
+    reloaded = _reload(folder)
+    assert reloaded.names() == {"S1": "Alex", "S2": "Priya", "S3": "Speaker 1"}
+    assert reloaded.speaker("S2")["auto_named"] is False
+    assert [(v.name, v.track_type, v.embedding[0]) for v in db.voiceprints()] == [("Priya", "system", 2.0)]
+
+
+def test_a_voice_heard_too_briefly_is_named_but_not_kept(folder, db):
+    MeetingTranscript(folder).name_speaker("S3", "Tom", db, meeting_id=1)
+    assert _reload(folder).names()["S3"] == "Tom"
+    assert db.voiceprints() == []
+
+
+def test_renaming_moves_the_voiceprint_to_the_right_person(folder, db):
+    transcript = MeetingTranscript(folder)
+    transcript.name_speaker("S2", "Mei", db, meeting_id=1)
+    transcript.name_speaker("S2", "Priya", db, meeting_id=1)
+    assert [v.name for v in db.voiceprints()] == ["Priya"]
+
+
+def test_owner_voiceprint_is_kept_without_asking_in_own_laptop_mode(folder, db):
+    MeetingTranscript(folder).keep_certain_voiceprints(db, meeting_id=1)
+    assert [(v.name, v.track_type) for v in db.voiceprints()] == [("Alex", "mic")]
+
+
+def test_export_matches_the_corrected_transcript(folder, db):
+    transcript = MeetingTranscript(folder)
+    transcript.name_speaker("S2", "Priya", db)
+    transcript.set_text(1, "Yes, loud and clear.")
+    text, word = transcript.export()
+    lines = text.read_text(encoding="utf-8").splitlines()
+    assert lines[1] == "[00:00:05] Priya: Yes, loud and clear."
+    assert [p.text for p in Document(str(word)).paragraphs] == lines
