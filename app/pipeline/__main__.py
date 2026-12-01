@@ -10,6 +10,7 @@ from pathlib import Path
 
 from app.store.paths import EXPORT_DIR, EXPORT_DOCX, EXPORT_TXT, MODELS_DIR, TRANSCRIPT_JSON
 
+from .offline import block_network
 from .run import MODES, PipelineError, run
 from .transcribe import ENGINES, ModelMissingError
 from .vocabulary import load_corrections
@@ -44,6 +45,8 @@ def main(argv: list[str] | None = None) -> int:
         corrections = load_corrections(args.vocabulary) if args.vocabulary else []
     except ValueError as error:
         parser.error(str(error))
+
+    block_network()  # this process has no business on the network (F10, N1)
 
     try:
         run(args.folder, args.mode, args.speakers, args.engine, args.models, corrections, args.db, progress=_emit)

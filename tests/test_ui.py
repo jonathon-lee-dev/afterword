@@ -13,10 +13,10 @@ from app.capture import Device
 from app.store.db import Meeting
 from app.ui import record_view as record_module
 from app.ui.main_window import MainWindow, meeting_label
-from app.ui.processing import describe
+from app.ui.processing import describe, pipeline_python
 from app.ui.record_view import parse_names, parse_speaker_count
 from app.ui.settings_dialog import SettingsDialog
-from app.ui.transcript_view import CHECK, SPEAKER, TEXT, check_text, turn_html
+from app.ui.transcript_view import CHECK, SPEAKER, TEXT, _SplitDialog, check_text, turn_html, words_before
 
 
 class _FakeSource:
@@ -97,6 +97,13 @@ def test_small_parsers():
     assert describe("a warning from a library") == (None, None)
 
 
+def test_pipeline_runs_with_the_console_python_beside_the_windowed_one(tmp_path):
+    (tmp_path / "python.exe").write_bytes(b"")
+    assert pipeline_python(str(tmp_path / "pythonw.exe")) == str(tmp_path / "python.exe")
+    assert pipeline_python(str(tmp_path / "python.exe")) == str(tmp_path / "python.exe")
+    assert pipeline_python(str(tmp_path / "elsewhere" / "pythonw.exe")) == str(tmp_path / "elsewhere" / "pythonw.exe")
+
+
 def test_meeting_label_reads_like_a_diary_entry(tmp_path):
     meeting = Meeting(1, str(tmp_path), "2026-12-01T09:30:00+11:00", "board-room", "recorded")
     assert meeting_label(meeting) == "Tue 01 Dec 2026, 09:30\nBoard room · not processed yet"
@@ -109,6 +116,14 @@ def test_doubtful_words_are_highlighted_and_text_is_escaped():
     assert check_text({"flags": ["speaker-doubt", "crosstalk"], "suggested_speaker": "S3"}, {"S3": "Tom"}) == "Sounds like Tom?\nTalked over"
 
 
+def test_split_point_is_the_start_of_the_word_under_the_cursor():
+    text = "It is fine. What about parking?"
+    assert words_before(text, text.index("What")) == 3
+    assert words_before(text, text.index("What") + 2) == 3  # cursor inside "What"
+    assert words_before(text, text.index("What") - 1) == 2  # cursor at the end of "fine."
+    assert (words_before(text, 0), words_before(text, len(text))) == (0, 5)  # the end is still inside "parking?"
+
+
 def test_record_view_lists_devices_and_remembers_the_microphone_per_mode(window):
     view = window.record_view
     assert [view._mic.itemText(i) for i in range(view._mic.count())] == ["Laptop mic (default)", "Table mic"]
@@ -118,6 +133,16 @@ def test_record_view_lists_devices_and_remembers_the_microphone_per_mode(window)
     assert view._mic.currentData() == "Table mic"
     view._modes["own-laptop"].setChecked(True)
     assert view._mic.currentData() == "Laptop mic"
+
+
+def test_the_reminder_shows_every_time_and_nothing_records_until_it_is_acknowledged(window, monkeypatch):
+    asked = []
+    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None: asked.append(1) and False)
+    for _ in range(5):
+        window.record_view.start()
+    assert len(asked) == 5
+    assert not window.record_view.is_recording
+    assert window.db.meetings() == []
 
 
 def test_record_then_stop_writes_the_meeting_folder_and_starts_processing(window, monkeypatch):
@@ -176,6 +201,26 @@ def test_review_actions_update_the_table_and_the_file(window, tmp_path):
     assert lines[1].startswith("[00:00:05] Priya:")
     saved = json.loads((folder / "transcript.json").read_text(encoding="utf-8"))
     assert saved["turns"][2]["speaker"] == "S3"
+
+
+def test_split_line_cuts_at_the_cursor_and_selects_the_second_half(window, tmp_path, monkeypatch):
+    folder = _meeting_folder(tmp_path, window.db.owner().id)
+    window.open_transcript(str(folder))
+    view = window.transcript_view
+
+    dialog = _SplitDialog("All good here.")
+    cursor = dialog._text.textCursor()
+    cursor.setPosition(len("All "))
+    dialog._text.setTextCursor(cursor)
+    assert dialog.word_count() == 1
+
+    monkeypatch.setattr(_SplitDialog, "exec", lambda self: True)
+    monkeypatch.setattr(_SplitDialog, "word_count", lambda self: 1)
+    view.select_row(2)
+    view.split_line()
+    assert view._table.rowCount() == 5
+    assert [t["text"] for t in view.transcript.turns[2:4]] == ["All", "good here."]
+    assert view.current_row() == 3
 
 
 def test_settings_save_owner_vocabulary_and_thresholds(window):

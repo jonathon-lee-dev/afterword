@@ -36,6 +36,7 @@ from .align import (
 from .audio import MODEL_SAMPLE_RATE, Track, load_track
 from .bleed import remove_bleed
 from .flags import LOW_CONFIDENCE_BELOW, flag_turns
+from .offline import blocked as network_attempts
 from .transcribe import Transcriber, create_transcriber
 from .types import SpeakerSegment, Turn, Word
 from .vocabulary import Correction, apply_corrections, prompt_terms
@@ -274,6 +275,8 @@ def run(
             "low_confidence_below": LOW_CONFIDENCE_BELOW,
             "vocabulary_corrections": corrected,
             "voiceprints": {"known_people": len({v.person_id for v in known}), "threshold": threshold, "margin": margin},
+            # Attempts to reach the network that were refused during this run (offline.py). Should be 0.
+            "network_attempts_blocked": len(network_attempts),
             "tracks": track_meta,
             "seconds": timings,
         },

@@ -26,6 +26,19 @@ STAGE_TEXT = {
 }
 
 
+def pipeline_python(executable: str | None = None) -> str:
+    """The Python to run the pipeline with.
+
+    The app itself is started with pythonw.exe on Windows, which has no console
+    and may have no output stream. The pipeline reports progress on its output,
+    so it runs with the python.exe beside it. Qt gives it no console window.
+    """
+    path = Path(executable or sys.executable)
+    if path.name.lower() == "pythonw.exe" and path.with_name("python.exe").is_file():
+        return str(path.with_name("python.exe"))
+    return str(path)
+
+
 def describe(line: str) -> tuple[str | None, str | None]:
     """Turn one line of pipeline output into (progress text, error message)."""
     try:
@@ -88,7 +101,7 @@ class ProcessingView(QWidget):
         environment.insert("PYTHONUTF8", "1")
         process.setProcessEnvironment(environment)
         process.setWorkingDirectory(str(REPO_ROOT))
-        process.setProgram(sys.executable)
+        process.setProgram(pipeline_python())
         process.setArguments(["-m", "app.pipeline", folder, "--db", str(db_path)])
         process.readyReadStandardOutput.connect(self._read)
         process.finished.connect(self._finished)

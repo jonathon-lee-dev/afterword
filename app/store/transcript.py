@@ -82,6 +82,27 @@ class MeetingTranscript:
         turn.pop("suggested_speaker", None)
         self.save()
 
+    def split(self, index: int, word_count: int) -> bool:
+        """Cut a line in two after its first `word_count` words, when two people share it.
+
+        Both halves keep the speaker; the reviewer then changes one of them.
+        """
+        turn = self.turns[index]
+        words = turn["words"]
+        if not 0 < word_count < len(words):
+            return False
+        threshold = self.low_confidence_below()
+        halves = []
+        for part in (words[:word_count], words[word_count:]):
+            half = {**turn, "start": part[0]["start"], "end": part[-1]["end"], "words": part}
+            half["text"] = " ".join(word["w"] for word in part)
+            doubtful = any(word.get("conf") is not None and word["conf"] < threshold for word in part)
+            half["flags"] = [f for f in turn.get("flags", []) if f != LOW_CONFIDENCE or doubtful]
+            halves.append(half)
+        self.turns[index : index + 1] = halves
+        self.save()
+        return True
+
     def keep_speaker(self, index: int) -> None:
         """The reviewer checked a doubted line and its speaker is right."""
         self.set_speaker(index, self.turns[index]["speaker"])

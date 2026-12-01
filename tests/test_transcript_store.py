@@ -67,6 +67,20 @@ def test_editing_a_line_saves_it_and_clears_its_doubtful_word_flag(folder):
     assert (saved["words"][0]["start"], saved["words"][-1]["end"]) == (5, 9)
 
 
+def test_a_line_shared_by_two_people_can_be_split(folder):
+    transcript = MeetingTranscript(folder)
+    transcript.turns[1]["words"][3]["conf"] = 0.2  # "clear." is the doubtful word
+    assert transcript.split(1, 1) is True
+    reloaded = _reload(folder)
+    first, second = reloaded.turns[1], reloaded.turns[2]
+    assert (first["text"], first["start"], first["end"], first["flags"]) == ("Yes", 5, 6, [])
+    assert (second["text"], second["start"], second["end"], second["flags"]) == ("loud in clear.", 6, 9, ["low-confidence"])
+    assert first["speaker"] == second["speaker"] == "S2"
+    assert len(reloaded.turns) == 5
+    # Nothing to split before the first word or after the last.
+    assert transcript.split(1, 0) is False and transcript.split(2, 3) is False
+
+
 def test_accepting_a_suggestion_moves_the_line_and_clears_the_doubt(folder):
     transcript = MeetingTranscript(folder)
     assert transcript.flagged() == [1, 2]

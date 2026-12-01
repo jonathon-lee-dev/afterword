@@ -65,7 +65,7 @@ The transcript view doubles as a correction tool:
 - Click any line to hear it.
 - Edit a line's text.
 - Change one line's speaker, or split a line at the cursor and give each half a speaker.
-- Merge two speakers that are really one person.
+- Merge two speakers that are really one person. As built: give both the same name in the naming panel.
 - "Next flagged" button to jump through the doubtful passages from 3.2.
 
 Corrections to a speaker's lines feed the voiceprints, so the next meeting starts better.
@@ -193,7 +193,7 @@ The pipeline runs as a child process (`python -m app.pipeline <meeting folder>`)
 - **Microphone check.** Section 3.2, lever 1.
 - **Consent reminder (F2).** Pressing Record opens a dialog reminding the user to tell attendees the meeting is being recorded. Recording starts when it is acknowledged. The reminder text lives in one place so Phase 2 can add the video wording (V7).
 - **Two tracks (F3).** Each stream's callback only pushes raw frames onto a queue. A writer thread per track downmixes to mono and appends to a FLAC file at the device's native sample rate. No resampling or model work happens while recording.
-- **Shared timeline.** Both files start at the same instant. Take one monotonic clock reading at start, and pad each track with silence up to its first buffer.
+- **Shared timeline.** Both files start at the same instant. Take one monotonic clock reading at start, and pad each track with silence up to its first buffer. As built, each track is also checked against that clock for the whole recording: when a track falls more than 0.2 seconds behind, the gap is filled with silence. A device whose own clock runs fast is not corrected, because that would mean throwing sound away; in a 40-minute test with a clock 0.01% fast the track ended 0.18 seconds ahead.
 - **Windows loopback gaps.** WASAPI loopback delivers no data while nothing is playing. The writer must insert silence for the missing time, otherwise track 2 drifts ahead of track 1 and the transcript order breaks.
 - **Which output device (Windows).** Teams can play through a different device from the Windows default, for example a headset. Default to the system default output, let the user change it, and remember the choice.
 - **Level meters.** Show a live meter for each track. On Mac a denied permission produces silence rather than an error, so also warn if the system track has been all zeros for 30 seconds while the meeting is running.
@@ -223,7 +223,7 @@ Details:
 7. **Flags.** Mark low-confidence words, crosstalk turns and speaker-doubt turns (section 3.2). A word is low-confidence when the speech engine gave it a probability under 0.6 (a starting value, to be calibrated on real recordings; 0.7 marked a word in most lines); punctuation is left out of that, because the engine is often unsure between a comma and a full stop after a word it heard perfectly. A turn is crosstalk when another speaker on the same track talks over it for a quarter of a second or more.
 8. **Vocabulary.** Apply the corrections list; when the Whisper engine is in use, also pass the attendee names and the corrected spellings as its prompt. From the command line the list is a JSON file of `{"wrong": ..., "right": ...}` pairs given with `--vocabulary`; the app will pass the `vocabulary` table.
 
-Offline (F10): all models load from a local `models/` folder. Set `HF_HUB_OFFLINE=1` in the pipeline process so nothing tries to reach the internet.
+Offline (F10): all models load from a local `models/` folder. Set `HF_HUB_OFFLINE=1` in the pipeline process so nothing tries to reach the internet. As built, the pipeline process also refuses every connection that would leave the laptop and counts the attempts (`app/pipeline/offline.py`); the count is written to the transcript's `meta` block and should be zero. This guards Python's own sockets and is not a firewall, so the Wi-Fi-off run in section 10 is still the proof.
 
 ## 8. Speaker naming and voiceprints (F6, F7, F8)
 
@@ -292,13 +292,13 @@ Tables: `people(id, name, is_owner)`, `voiceprints(id, person_id, embedding, tra
 
 ```
 app/
-  main.py
+  main.py     starts the app; unexpected errors go to afterword.log in the data folder
   ui/         main_window.py, record_view.py, processing.py, transcript_view.py (with the naming panel), settings_dialog.py, consent.py
   capture/    recorder.py, mic.py, system_win.py, system_mac.py (not built yet), mic_check.py
-  pipeline/   __main__.py, run.py, audio.py, transcribe.py, diarize.py, align.py, bleed.py, voiceprints.py, flags.py, vocabulary.py
+  pipeline/   __main__.py, run.py, audio.py, transcribe.py, diarize.py, align.py, bleed.py, voiceprints.py, flags.py, vocabulary.py, offline.py
   store/      db.py, paths.py, transcript.py (corrections to a meeting's transcript)
   export/     docx.py, txt.py
-scripts/      setup_models.py, bench.py, score.py, install.bat, install.command
+scripts/      setup_models.py, bench.py, score.py, install.bat, package.ps1 (install.command to come with the Mac build)
 models/       downloaded at setup, not in git
 tests/
 docs/INSTALL.md
@@ -352,6 +352,7 @@ Signed installers are a later phase. For the MVP, ship a zip containing the sour
 - The install script installs `uv`, creates the environment from a locked dependency file, and downloads the speech model. This one-time step needs internet; nothing after it does.
 - The community-1 diarization pipeline is gated on Hugging Face (account, accepted terms, token). The developer downloads it once and includes the folder in the zip, so the person installing needs no account. Its CC-BY-4.0 licence permits this with attribution.
 - A "Start" script (`.bat` on Windows, `.command` on Mac) launches the app.
+- As built for Windows: `scripts\install.bat` does the setup, `Start Afterword.bat` in the top folder launches the app, and `scripts\package.ps1` builds the zip from the committed source plus the diarization model folder. `NOTICE.md` carries the licence attributions. The Mac scripts wait for the Mac capture work.
 - On Mac, the first recording triggers two permission prompts: microphone and system audio recording. When the app is started from a script, macOS attributes the permission to the program that launched it. `INSTALL.md` needs screenshots of both prompts and of where to re-enable them in System Settings.
 - `INSTALL.md` also carries the capture advice from section 3.2: headset for Teams, table microphone for the board room.
 
@@ -363,7 +364,7 @@ Signed installers are a later phase. For the MVP, ship a zip containing the sour
 | People talk over each other | Words lost and speakers confused in those passages, with any engine | Crosstalk flag sends the reviewer straight to them |
 | Wrong automatic name | A line is attributed to the wrong person in meeting notes | Conservative threshold with a margin; mark auto-named speakers; speaker-doubt flags; one-click correction |
 | Mac system-sound capture is silent because of a missing permission | Track 2 empty, no remote speakers | Level meter and all-zeros warning during recording; permission steps in the guide |
-| Processing a 60-minute meeting on CPU takes long | Slow turnaround; accepted as the price of accuracy within reason. Measured on the build PC (six-core desktop processor, no usable graphics card): speaker separation takes about 0.8 times the length of each track it runs on, and Parakeet about 0.1 times, so a 60-minute meeting needs about 55 minutes. Whisper large-v3 on the same PC takes 3 to 4 times the recording length. | Benchmark on day 1; show progress and let the user keep working; report the time at the demo (N3). A coarser speaker-separation window was tried and rejected: twice the step halved the time at best but raised both error scores. A graphics-card PC (D3) is the real fix. |
+| Processing a 60-minute meeting on CPU takes long | Slow turnaround; accepted as the price of accuracy within reason. Measured on the build PC (six-core desktop processor, no usable graphics card): speaker separation takes about 0.8 times the length of each track it runs on, and Parakeet about 0.1 times, so a 60-minute meeting needs about 55 minutes. Measured with `scripts/bench.py` on a 62-minute synthetic board-room recording: 54.9 minutes in total (speaker separation 49.5, speech to text 4.3), peak memory 3.1 GB, no network activity. Whisper large-v3 on the same PC takes 3 to 4 times the recording length. | Benchmark on day 1; show progress and let the user keep working; report the time at the demo (N3). A coarser speaker-separation window was tried and rejected: twice the step halved the time at best but raised both error scores. A graphics-card PC (D3) is the real fix. |
 | Dependency install fails on an office laptop (`pyannote.audio` 4 needs ffmpeg through `torchcodec`; proxies block downloads) | N5 fails | Feed audio to the pipeline from memory instead of from files; lock dependency versions; test the install on a clean machine on day 2, not at the demo |
 | Recording used without attendees being told | Legal and trust exposure | F2 reminder every time; decision D6 |
 

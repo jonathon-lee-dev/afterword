@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QRadioButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -95,6 +96,7 @@ class RecordView(QWidget):
         self._check_button = QPushButton("Check microphone")
         self._check_button.clicked.connect(self._check_microphone)
         self._check_result = QLabel("Use a wired or USB headset for Teams calls, and a table microphone in the board room.")
+        self._check_result.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         mic_row = QHBoxLayout()
         mic_row.addWidget(self._mic, 1)
         mic_row.addWidget(self._check_button)
@@ -125,7 +127,7 @@ class RecordView(QWidget):
         layout.addLayout(form)
         layout.addWidget(self._button)
         layout.addWidget(self._status)
-        layout.addStretch()
+        layout.addStretch(1)
 
         self._timer = QTimer(self)
         self._timer.setInterval(100)

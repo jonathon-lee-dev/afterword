@@ -18,6 +18,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.store.paths import DIARIZATION_DIR, MODELS_DIR, PARAKEET_DIR, SILERO_VAD_DIR, WHISPER_DIR  # noqa: E402
 
 DIARIZATION_REPO = "pyannote/speaker-diarization-community-1"
+DIARIZATION_FILES = (
+    "config.yaml",
+    "segmentation/pytorch_model.bin",
+    "embedding/pytorch_model.bin",
+    "plda/plda.npz",
+    "plda/xvec_transform.npz",
+)
 
 
 def download_speech_models() -> None:
@@ -35,6 +42,10 @@ def download_diarization_model() -> bool:
 
     target = MODELS_DIR / DIARIZATION_DIR
     print(f"Speaker-separation model (pyannote community-1) -> {target}", flush=True)
+    if all((target / part).is_file() for part in DIARIZATION_FILES):
+        # Shipped with the app (docs/INSTALL.md), so the person installing needs no account.
+        print("  already here, nothing to download.", flush=True)
+        return True
     try:
         snapshot_download(DIARIZATION_REPO, local_dir=target, token=os.environ.get("HF_TOKEN") or None)
     except (GatedRepoError, HfHubHTTPError) as error:

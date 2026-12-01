@@ -9,11 +9,14 @@ from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
     QLabel,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSplitter,
@@ -69,6 +72,39 @@ def check_text(turn: dict, names: dict[str, str]) -> str:
     if LOW_CONFIDENCE in flags:
         notes.append("Unsure words")
     return "\n".join(notes)
+
+
+def words_before(text: str, position: int) -> int:
+    """How many whole words come before the word the cursor is in or in front of."""
+    position = max(0, min(position, len(text)))
+    while position > 0 and not text[position - 1].isspace():
+        position -= 1
+    return len(text[:position].split())
+
+
+class _SplitDialog(QDialog):
+    """Asks where a line shared by two people should be cut."""
+
+    def __init__(self, text: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle("Split line")
+        self.resize(560, 220)
+        self._text = QPlainTextEdit(text)
+        # Not editable, but the cursor can still be placed.
+        self._text.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Split here")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Click on the first word the second person says, then choose Split here."))
+        layout.addWidget(self._text)
+        layout.addWidget(buttons)
+
+    def word_count(self) -> int:
+        return words_before(self._text.toPlainText(), self._text.textCursor().position())
 
 
 class _HtmlDelegate(QStyledItemDelegate):
@@ -183,6 +219,7 @@ class TranscriptView(QWidget):
             ("stop", "Stop", self._player.stop),
             ("edit", "Edit text", self.edit_text),
             ("speaker", "Change speaker", self.change_speaker),
+            ("split", "Split line", self.split_line),
             ("export", "Export Word and text", self.export),
         )
         flag_tools = (
@@ -327,6 +364,7 @@ class TranscriptView(QWidget):
         has_row = transcript is not None and 0 <= row < len(transcript.turns)
         for key in ("play", "edit", "speaker"):
             self._buttons[key].setEnabled(has_row)
+        self._buttons["split"].setEnabled(has_row and len(transcript.turns[row]["words"]) > 1)
         doubted = has_row and SPEAKER_DOUBT in transcript.turns[row].get("flags", [])
         self._buttons["accept"].setEnabled(bool(doubted and transcript.turns[row].get("suggested_speaker")))
         self._buttons["keep"].setEnabled(bool(doubted))
@@ -385,6 +423,13 @@ class TranscriptView(QWidget):
         else:
             self._transcript.set_speaker(row, ids[labels.index(choice)])
         self.refresh()
+
+    def split_line(self) -> None:
+        row = self.current_row()
+        dialog = _SplitDialog(self._transcript.turns[row]["text"], self)
+        if dialog.exec() and self._transcript.split(row, dialog.word_count()):
+            self.refresh()
+            self.select_row(row + 1)  # the second half: usually the one whose speaker needs changing
 
     def next_flagged(self) -> None:
         flagged = self._transcript.flagged()

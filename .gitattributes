@@ -1,0 +1,2 @@
+# Windows batch files need Windows line endings wherever they are checked out or zipped.
+*.bat text eol=crlf
