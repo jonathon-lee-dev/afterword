@@ -3,16 +3,15 @@
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAbstractTextDocumentLayout, QColor, QDesktopServices, QPalette, QTextDocument
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAbstractTextDocumentLayout, QColor, QDesktopServices, QFont, QFontMetrics, QPalette, QPen, QTextDocument
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QGroupBox,
-    QHBoxLayout,
+    QFrame,
     QHeaderView,
     QInputDialog,
     QLabel,
@@ -34,12 +33,17 @@ from app.pipeline.flags import CROSSTALK, LOW_CONFIDENCE, SPEAKER_DOUBT
 from app.store.db import Database
 from app.store.transcript import MeetingTranscript
 
+from . import theme
+from .widgets import FlowLayout
+
 TIME, SPEAKER, TEXT, CHECK = range(4)
 NEW_SPEAKER = "New speaker…"
 
-_DOUBT_COLOUR = QColor(214, 69, 65)
-_CROSSTALK_COLOUR = QColor(230, 145, 56)
-_WORD_COLOUR = QColor(241, 196, 15)
+_PAD_X, _PAD_Y = 10, 8  # space around the words in every cell
+_ACTIONS = Qt.ItemDataRole.UserRole + 1  # set on a Check cell whose note is drawn by its buttons' widget
+# Below this width the naming panel moves under the transcript, and the words keep at least this much room.
+_STACK_BELOW = 820
+_TEXT_MIN_WIDTH = 240
 
 
 def _tint(base: QColor, accent: QColor, share: float) -> QColor:
@@ -99,7 +103,9 @@ class _SplitDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Click on the first word the second person says, then choose Split here."))
+        prompt = QLabel("Click on the first word the second person says, then choose Split here.")
+        prompt.setWordWrap(True)
+        layout.addWidget(prompt)
         layout.addWidget(self._text)
         layout.addWidget(buttons)
 
@@ -107,40 +113,77 @@ class _SplitDialog(QDialog):
         return words_before(self._text.toPlainText(), self._text.textCursor().position())
 
 
-class _HtmlDelegate(QStyledItemDelegate):
-    """Draws the text column as wrapped rich text."""
+class _CellDelegate(QStyledItemDelegate):
+    """Draws a cell: its tint, its words, a line under the row, and an outline around the selected row.
 
-    def _document(self, option: QStyleOptionViewItem, index, width: int) -> QTextDocument:
-        document = QTextDocument()
-        document.setDefaultFont(option.font)
-        document.setDocumentMargin(4)
-        document.setHtml(index.data(Qt.ItemDataRole.UserRole) or "")
-        document.setTextWidth(max(width, 50))
-        return document
+    The selected row is outlined, not filled, so a flagged line keeps its tint while it is being checked.
+    """
 
-    def paint(self, painter, option, index) -> None:
+    def _option(self, option, index) -> QStyleOptionViewItem:
         options = QStyleOptionViewItem(option)
         self.initStyleOption(options, index)
-        options.text = ""
-        style = options.widget.style() if options.widget else None
-        if style:
-            style.drawControl(QStyle.ControlElement.CE_ItemViewItem, options, painter, options.widget)
+        return options
+
+    def paint(self, painter, option, index) -> None:
+        options = self._option(option, index)
+        painter.save()
+        background = index.data(Qt.ItemDataRole.BackgroundRole)
+        if background is not None:
+            painter.fillRect(option.rect, background)
+        self._draw_words(painter, options, index)
+        rect = option.rect
+        painter.setPen(QPen(theme.colour("line_soft"), 1))
+        painter.drawLine(rect.bottomLeft(), rect.bottomRight())
+        if option.state & QStyle.StateFlag.State_Selected:
+            painter.setPen(QPen(theme.colour("accent"), 2))
+            painter.drawLine(rect.left(), rect.top() + 1, rect.right(), rect.top() + 1)
+            painter.drawLine(rect.left(), rect.bottom() - 1, rect.right(), rect.bottom() - 1)
+            if index.column() == 0:
+                painter.drawLine(rect.left() + 1, rect.top(), rect.left() + 1, rect.bottom())
+            if index.column() == index.model().columnCount() - 1:
+                painter.drawLine(rect.right() - 1, rect.top(), rect.right() - 1, rect.bottom())
+        painter.restore()
+
+    def _draw_words(self, painter, options, index) -> None:
+        if index.data(_ACTIONS):
+            return  # the cell's widget shows the note, above its buttons
+        painter.setFont(options.font)
+        painter.setPen(options.palette.color(QPalette.ColorRole.Text))
+        inside = options.rect.adjusted(_PAD_X, _PAD_Y, -_PAD_X, -_PAD_Y)
+        painter.drawText(inside, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap, options.text)
+
+    def sizeHint(self, option, index) -> QSize:
+        options = self._option(option, index)
+        words = QFontMetrics(options.font).boundingRect(QRect(0, 0, 4000, 4000), Qt.AlignmentFlag.AlignLeft, options.text)
+        return QSize(words.width() + 2 * _PAD_X + 2, words.height() + 2 * _PAD_Y)
+
+
+class _HtmlDelegate(_CellDelegate):
+    """Draws the text column as wrapped rich text."""
+
+    def _document(self, options: QStyleOptionViewItem, index, width: int) -> QTextDocument:
+        document = QTextDocument()
+        document.setDefaultFont(options.font)
+        document.setDocumentMargin(0)
+        document.setHtml(index.data(Qt.ItemDataRole.UserRole) or "")
+        document.setTextWidth(max(width - 2 * _PAD_X, 50))
+        return document
+
+    def _draw_words(self, painter, options, index) -> None:
         document = self._document(options, index, options.rect.width())
         # Take the text colour from the theme, so the words stay readable in dark mode.
-        selected = bool(options.state & QStyle.StateFlag.State_Selected)
-        role = QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Text
         context = QAbstractTextDocumentLayout.PaintContext()
-        context.palette.setColor(QPalette.ColorRole.Text, options.palette.color(role))
-        painter.save()
-        painter.translate(options.rect.topLeft())
-        painter.setClipRect(0, 0, options.rect.width(), options.rect.height())
+        context.palette.setColor(QPalette.ColorRole.Text, options.palette.color(QPalette.ColorRole.Text))
+        painter.translate(options.rect.left() + _PAD_X, options.rect.top() + _PAD_Y)
+        painter.setClipRect(0, 0, options.rect.width() - 2 * _PAD_X, options.rect.height() - _PAD_Y)
         document.documentLayout().draw(painter, context)
-        painter.restore()
+        painter.setClipping(False)
+        painter.translate(-options.rect.left() - _PAD_X, -options.rect.top() - _PAD_Y)
 
     def sizeHint(self, option, index) -> QSize:
         width = self.parent().columnWidth(index.column())
-        document = self._document(option, index, width)
-        return QSize(width, int(document.size().height()))
+        document = self._document(self._option(option, index), index, width)
+        return QSize(width, int(document.size().height()) + 2 * _PAD_Y)
 
 
 class ClipPlayer:
@@ -199,74 +242,145 @@ class TranscriptView(QWidget):
         self._player = ClipPlayer(self)
 
         self._table = QTableWidget(0, 4)
-        self._table.setHorizontalHeaderLabels(["Time", "Speaker", "What was said", "Check"])
+        self._table.setHorizontalHeaderLabels(["TIME", "SPEAKER", "WHAT WAS SAID", "CHECK"])
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self._table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self._table.setShowGrid(False)
         self._table.setWordWrap(True)
         self._table.verticalHeader().setVisible(False)
         header = self._table.horizontalHeader()
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        header.setHighlightSections(False)
         header.setSectionResizeMode(TIME, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(SPEAKER, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(TEXT, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(CHECK, QHeaderView.ResizeMode.ResizeToContents)
         header.sectionResized.connect(lambda *_: self._table.resizeRowsToContents())
+        self._table.setItemDelegate(_CellDelegate(self._table))
         self._table.setItemDelegateForColumn(TEXT, _HtmlDelegate(self._table))
         self._table.cellDoubleClicked.connect(self._double_clicked)
         self._table.itemSelectionChanged.connect(self._update_buttons)
+        self._fitting = False
+        self._table.viewport().installEventFilter(self)
 
+        # Two bars of tools that wrap in a narrow window: one for the selected line, one for the flags.
         self._buttons: dict[str, QPushButton] = {}
         line_tools = (
-            ("play", "Play line", self.play_line),
-            ("stop", "Stop", self._player.stop),
-            ("edit", "Edit text", self.edit_text),
-            ("speaker", "Change speaker", self.change_speaker),
-            ("split", "Split line", self.split_line),
-            ("delete", "Delete line", self.delete_line),
-            ("export", "Export Word and text", self.export),
+            ("play", "Play line", self.play_line, None),
+            ("stop", "Stop", self._player.stop, None),
+            ("edit", "Edit text", self.edit_text, None),
+            ("speaker", "Change speaker", self.change_speaker, None),
+            ("split", "Split line", self.split_line, None),
+            ("delete", "Delete line", self.delete_line, "danger"),
+            ("export", "Export Word and text", self.export, "primary"),
         )
         flag_tools = (
-            ("next", "Next flagged", self.next_flagged),
-            ("accept", "Accept suggestion", self.accept_suggestion),
-            ("keep", "Speaker is right", self.keep_speaker),
-            ("accept_all", "Accept all suggestions", self.accept_all_suggestions),
-            ("again", "Process again", self.process_again),
+            ("next", "Next flagged", self.next_flagged, "accent"),
+            ("accept_all", "Accept all suggestions", self.accept_all_suggestions, None),
+            ("again", "Process again", self.process_again, None),
         )
+        self._flag_count = QLabel()
+        self._flag_count.setProperty("role", "strong")
+        bars = []
+        for name, tools in (("bar", line_tools), ("flagbar", flag_tools)):
+            bar = QFrame()
+            bar.setObjectName(name)
+            flow = FlowLayout(bar)
+            flow.setContentsMargins(16, 10, 16, 10)
+            if tools is flag_tools:
+                flow.addWidget(self._flag_count)
+            for key, label, action, kind in tools:
+                button = QPushButton(label)
+                if kind:
+                    button.setProperty("kind", kind)
+                button.clicked.connect(lambda _=False, run=action: run())
+                self._buttons[key] = button
+                flow.addWidget(button)
+            bars.append(bar)
+
+        self._summary = QLabel()
+        self._summary.setObjectName("summary")
+        self._summary.setWordWrap(True)
+
         left = QWidget()
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
-        for tools in (line_tools, flag_tools):
-            toolbar = QHBoxLayout()
-            for key, label, action in tools:
-                button = QPushButton(label)
-                button.clicked.connect(lambda _=False, run=action: run())
-                self._buttons[key] = button
-                if key == "export":
-                    toolbar.addStretch()
-                toolbar.addWidget(button)
-            if tools is flag_tools:
-                toolbar.addStretch()
-            left_layout.addLayout(toolbar)
-        self._summary = QLabel()
-        self._summary.setWordWrap(True)
-        left_layout.addWidget(self._table)
+        left_layout.setSpacing(0)
+        for bar in bars:
+            left_layout.addWidget(bar)
+        left_layout.addWidget(self._table, 1)
         left_layout.addWidget(self._summary)
 
+        caption = QLabel("WHO IS WHO")
+        caption.setProperty("role", "caption")
         self._naming = QVBoxLayout()
-        naming_box = QGroupBox("Who is who")
-        naming_box.setLayout(self._naming)
+        self._naming.setSpacing(10)
+        naming_box = QWidget()
+        naming_layout = QVBoxLayout(naming_box)
+        naming_layout.setContentsMargins(14, 14, 14, 14)
+        naming_layout.setSpacing(10)
+        naming_layout.addWidget(caption)
+        naming_layout.addLayout(self._naming)
+        naming_layout.addStretch()
         scroll = QScrollArea()
+        scroll.setObjectName("naming")
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(naming_box)
-        scroll.setMinimumWidth(300)
+        scroll.setMinimumWidth(240)
 
-        splitter = QSplitter()
-        splitter.addWidget(left)
-        splitter.addWidget(scroll)
-        splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 1)
+        # Side by side in a wide window; in a narrow one the naming panel sits under the transcript.
+        self._splitter = QSplitter()
+        self._splitter.setHandleWidth(1)
+        self._splitter.setChildrenCollapsible(False)
+        self._splitter.addWidget(left)
+        self._splitter.addWidget(scroll)
+        self._splitter.setStretchFactor(0, 3)
+        self._splitter.setStretchFactor(1, 1)
         layout = QVBoxLayout(self)
-        layout.addWidget(splitter)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._splitter)
+
+    # Fitting the window
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        stacked = self.width() < _STACK_BELOW
+        orientation = Qt.Orientation.Vertical if stacked else Qt.Orientation.Horizontal
+        if self._splitter.orientation() != orientation:
+            self._splitter.setOrientation(orientation)
+            if stacked:
+                self._splitter.setSizes([self.height() * 7 // 10, self.height() * 3 // 10])
+            else:
+                self._splitter.setSizes([self.width() - 300, 300])
+
+    def eventFilter(self, watched, event) -> bool:
+        # The table's own width is what matters, and it changes after this view's: with the splitter, or a scroll bar.
+        if watched is self._table.viewport() and event.type() == QEvent.Type.Resize:
+            self._fit_columns()
+        return super().eventFilter(watched, event)
+
+    def _fit_columns(self) -> None:
+        """Give the words the room that is left, but never so little that they cannot be read: then the table scrolls sideways."""
+        if self._fitting:
+            QTimer.singleShot(0, self._fit_columns)  # the fit itself changed the table's width: fit once more, afterwards
+            return
+        self._fitting = True
+        try:
+            header = self._table.horizontalHeader()
+            others = sum(header.sectionSize(column) for column in (TIME, SPEAKER, CHECK))
+            room = self._table.viewport().width() - others
+            if room >= _TEXT_MIN_WIDTH:
+                header.setSectionResizeMode(TEXT, QHeaderView.ResizeMode.Stretch)
+            else:
+                header.setSectionResizeMode(TEXT, QHeaderView.ResizeMode.Fixed)
+                self._table.setColumnWidth(TEXT, _TEXT_MIN_WIDTH)
+            self._table.resizeRowsToContents()
+        finally:
+            self._fitting = False
 
     # Loading and drawing
 
@@ -280,45 +394,98 @@ class TranscriptView(QWidget):
         self._meeting_id = meeting_id
         self.refresh()
 
+    def _speaker_colours(self) -> dict[str, QColor]:
+        return {speaker["id"]: theme.speaker_colour(i) for i, speaker in enumerate(self._transcript.speakers)}
+
     def refresh(self) -> None:
         transcript = self._transcript
         row = self.current_row()
         names = transcript.names()
-        base = self.palette().base().color()
-        highlight = _tint(base, _WORD_COLOUR, 0.55).name()
+        colours = self._speaker_colours()
+        highlight = _tint(theme.colour("field"), theme.colour("word"), 0.55).name()
         threshold = transcript.low_confidence_below()
+        strong = QFont(self._table.font())
+        strong.setWeight(QFont.Weight.DemiBold)
+        fixed = QFont(self._table.font())
+        fixed.setFamilies(["Cascadia Mono", "Consolas", "Menlo", "monospace"])
 
         self._table.setRowCount(len(transcript.turns))
         for i, turn in enumerate(transcript.turns):
             flags = turn.get("flags", [])
-            cells = [hhmmss(turn["start"]), names[turn["speaker"]], "", check_text(turn, names)]
-            colour = None
+            note = check_text(turn, names)
+            cells = [hhmmss(turn["start"]), names[turn["speaker"]], "", note]
+            background, note_colour = None, theme.colour("unsure_ink")
             if SPEAKER_DOUBT in flags:
-                colour = _tint(base, _DOUBT_COLOUR, 0.22)
+                background, note_colour = theme.colour("doubt_bg"), theme.colour("doubt_ink")
             elif CROSSTALK in flags:
-                colour = _tint(base, _CROSSTALK_COLOUR, 0.22)
+                background, note_colour = theme.colour("cross_bg"), theme.colour("cross_ink")
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-                if column == TEXT:
+                if column == TIME:
+                    item.setFont(fixed)
+                    item.setForeground(theme.colour("ink_2" if background else "muted"))
+                elif column == SPEAKER:
+                    item.setFont(strong)
+                    item.setForeground(colours.get(turn["speaker"], theme.colour("ink")))
+                elif column == TEXT:
                     item.setData(Qt.ItemDataRole.UserRole, turn_html(turn, threshold, highlight))
                     item.setToolTip("Double-click to edit")
-                if colour:
-                    item.setBackground(colour)
+                else:
+                    item.setFont(strong)
+                    item.setForeground(note_colour)
+                if background:
+                    item.setBackground(background)
                 self._table.setItem(i, column, item)
-        self._table.resizeRowsToContents()
+            # A line whose speaker is in doubt carries its own two answers, so nobody hunts through a toolbar.
+            old = self._table.cellWidget(i, CHECK)
+            if old is not None:
+                old.hide()  # Qt deletes it a moment later; until then it must not show through
+            if SPEAKER_DOUBT in flags:
+                self._table.item(i, CHECK).setData(_ACTIONS, True)
+                self._table.setCellWidget(i, CHECK, self._flag_actions(i, note, bool(turn.get("suggested_speaker"))))
+            else:
+                self._table.removeCellWidget(i, CHECK)
+        self._fit_columns()
         if 0 <= row < self._table.rowCount():
             self._table.selectRow(row)
 
         flagged = len(transcript.flagged())
+        self._flag_count.setText(f"{flagged} flagged for checking")
         self._summary.setText(
             f"{len(transcript.turns)} lines, {flagged} flagged for checking. "
             "Double-click a line's time to hear it, its speaker to change it, or its text to edit it."
         )
-        self._draw_naming(names)
+        self._draw_naming(names, colours)
         self._update_buttons()
 
-    def _draw_naming(self, names: dict[str, str]) -> None:
+    def _flag_actions(self, row: int, note: str, suggested: bool) -> QWidget:
+        """The Check cell of a line whose speaker is in doubt: the note, then Accept suggestion and Speaker is right."""
+        box = QWidget()
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(_PAD_X, _PAD_Y, _PAD_X, _PAD_Y)
+        layout.setSpacing(4)
+        label = QLabel(note)
+        label.setProperty("role", "doubt")
+        layout.addWidget(label)
+        answers = [("Speaker is right", self.keep_speaker, None)]
+        if suggested:
+            answers.insert(0, ("Accept suggestion", self.accept_suggestion, "primary"))
+        for text, action, kind in answers:
+            button = QPushButton(text)
+            button.setProperty("small", "true")
+            if kind:
+                button.setProperty("kind", kind)
+            button.clicked.connect(lambda _=False, run=action: self._answer(row, run))
+            layout.addWidget(button)
+        layout.addStretch()
+        return box
+
+    def _answer(self, row: int, action) -> None:
+        self.select_row(row)
+        action()
+
+    def _draw_naming(self, names: dict[str, str], colours: dict[str, QColor]) -> None:
         while self._naming.count():
             item = self._naming.takeAt(0)
             widget = item.widget()
@@ -331,48 +498,53 @@ class TranscriptView(QWidget):
         for speaker in transcript.speakers:
             if speaker["id"] not in spoken:
                 continue
-            row = QWidget()
-            layout = QVBoxLayout(row)
-            layout.setContentsMargins(0, 0, 0, 8)
-            label = names[speaker["id"]]
-            if speaker.get("name") and speaker.get("auto_named"):
-                label += "  (named automatically)"
-            title = QLabel(label)
-            title.setStyleSheet("font-weight: bold")
+            card = QFrame()
+            card.setObjectName("card")
+            layout = QVBoxLayout(card)
+            layout.setContentsMargins(10, 10, 10, 10)
+            layout.setSpacing(6)
+            confirmed_by_app = bool(speaker.get("name") and speaker.get("auto_named"))
+            title = QLabel(names[speaker["id"]])
+            title.setStyleSheet(f"font-weight: 700; color: {colours[speaker['id']].name()}")
             layout.addWidget(title)
+            if confirmed_by_app:
+                automatic = QLabel("(named automatically)")
+                automatic.setProperty("role", "muted")
+                layout.addWidget(automatic)
             if "same-person" in speaker.get("flags", []):
                 warning = QLabel("Another voice in this meeting matched the same person. Check both.")
+                warning.setProperty("role", "warn")
                 warning.setWordWrap(True)
                 layout.addWidget(warning)
 
             name_box = QComboBox()
             name_box.setEditable(True)
+            name_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            name_box.setMinimumContentsLength(10)
             name_box.addItems(choices)
             name_box.setCurrentText(speaker.get("name") or "")
             name_box.lineEdit().setPlaceholderText("Type a name or pick one")
             play = QPushButton("Play clip")
             play.clicked.connect(lambda _=False, s=speaker: self.play_clip(s["id"]))
-            save = QPushButton("Confirm" if speaker.get("auto_named") and speaker.get("name") else "Save name")
+            save = QPushButton("Confirm" if confirmed_by_app else "Save name")
+            if confirmed_by_app:
+                save.setProperty("kind", "primary")
             save.clicked.connect(lambda _=False, s=speaker, box=name_box: self.name_speaker(s["id"], box.currentText()))
             layout.addWidget(name_box)
-            controls = QHBoxLayout()
+            controls = FlowLayout()
             controls.addWidget(play)
             controls.addWidget(save)
-            controls.addStretch()
             layout.addLayout(controls)
-            self._naming.addWidget(row)
-        self._naming.addStretch()
+            self._naming.addWidget(card)
 
     def _update_buttons(self) -> None:
         transcript, row = self._transcript, self.current_row()
         has_row = transcript is not None and 0 <= row < len(transcript.turns)
         for key in ("play", "edit", "speaker", "delete"):
             self._buttons[key].setEnabled(has_row)
-        self._buttons["again"].setEnabled(transcript is not None)
+        for key in ("again", "export"):
+            self._buttons[key].setEnabled(transcript is not None)
         self._buttons["split"].setEnabled(has_row and len(transcript.turns[row]["words"]) > 1)
-        doubted = has_row and SPEAKER_DOUBT in transcript.turns[row].get("flags", [])
-        self._buttons["accept"].setEnabled(bool(doubted and transcript.turns[row].get("suggested_speaker")))
-        self._buttons["keep"].setEnabled(bool(doubted))
         any_suggestion = transcript is not None and any(t.get("suggested_speaker") for t in transcript.turns)
         self._buttons["accept_all"].setEnabled(any_suggestion)
         self._buttons["next"].setEnabled(transcript is not None and bool(transcript.flagged()))

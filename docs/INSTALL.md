@@ -40,7 +40,7 @@ The first time, it asks for your name. That name is used for everything you say 
 4. For a Teams call, check **Computer sound from**. It must be the device you hear Teams through. If you use a headset, pick the headset.
 5. Optional: type the attendees' names, one per line. They become one-click choices later.
 6. Click **Record**. A reminder asks you to tell everyone they are being recorded. Recording starts when you confirm.
-7. Leave the app running during the meeting. The two level bars should move when people talk.
+7. Leave the app running during the meeting. The clock counts up, and the two level traces above it should move when people talk.
 8. Click **Stop** at the end. It asks how many people spoke: everyone in the room for a board-room meeting, or the other people on the call (not you) for a Teams call. Enter the number if you know it. Without it, the app sometimes splits one person into two or three voices. A call with one other person is also processed much faster when you say so.
 
 ### Teams meetings are noticed for you
@@ -57,9 +57,9 @@ This works with the Teams app on Windows. It does not notice Teams in a web brow
 
 ## After you press Stop
 
-The app works through the recording by itself. This takes about as long as the meeting did, so an hour-long meeting needs about an hour. You can keep using the laptop, and you can record another meeting in the meantime.
+The app works through the recording by itself. This takes about as long as the meeting did, so an hour-long meeting needs about an hour. You can keep using the laptop, and you can record another meeting or check an earlier transcript in the meantime.
 
-The transcript opens when it is ready.
+A **Processing** panel under the list of meetings shows which step it is on and which meetings are waiting. The transcript opens when it is ready.
 
 ![The transcript screen](images/transcript.png)
 
@@ -79,7 +79,7 @@ The **Check** column shows the lines worth a second look.
 
 | It says | What it means | What to do |
 |---|---|---|
-| Sounds like Priya? | The voice on this line matches someone else better. | Play the line. Click **Accept suggestion** or **Speaker is right**. |
+| Sounds like Priya? | The voice on this line matches someone else better. | Play the line. Click **Accept suggestion** or **Speaker is right**, which sit on that line. |
 | Talked over | Two people spoke at once. | Play the line and fix the words if needed. |
 | Unsure words | The highlighted words may be wrong. | Read them, and edit the line if needed. |
 
@@ -97,6 +97,11 @@ Click **Settings** at the bottom left.
 - **Teams meetings.** Untick the box if you do not want the app to offer to record when a Teams meeting starts.
 - **Vocabulary.** If the app keeps writing a name or project name wrongly, add the wrong and right spellings here. It applies to the next meeting you process.
 - **Saved voices.** To make the app forget someone's voice, select them and click **Delete this person's voiceprints**.
+
+## Light or dark, and small windows
+
+- **Light** and **Dark** at the top left switch the look. The app starts with whatever your computer is set to, and remembers your choice.
+- The window can be made as small as you like. When it is narrow, the list of meetings and the screen you picked take turns: click **Meetings** at the top to go back to the list. Buttons wrap onto a second line, and the panel of voices moves under the transcript.
 
 ## Where your files are
 

@@ -66,7 +66,7 @@ The transcript view doubles as a correction tool:
 - Edit a line's text.
 - Change one line's speaker, or split a line at the cursor and give each half a speaker.
 - Merge two speakers that are really one person. As built: give both the same name in the naming panel.
-- "Next flagged" button to jump through the doubtful passages from 3.2.
+- "Next flagged" button to jump through the doubtful passages from 3.2. As built: a line whose speaker is in doubt carries its own "Accept suggestion" and "Speaker is right" buttons in the Check column.
 
 Corrections to a speaker's lines feed the voiceprints, so the next meeting starts better.
 
@@ -196,7 +196,7 @@ The pipeline runs as a child process (`python -m app.pipeline <meeting folder>`)
 - **Shared timeline.** Both files start at the same instant. Take one monotonic clock reading at start, and pad each track with silence up to its first buffer. As built, each track is also checked against that clock for the whole recording: when a track falls more than 0.2 seconds behind, the gap is filled with silence. A device whose own clock runs fast is not corrected, because that would mean throwing sound away; in a 40-minute test with a clock 0.01% fast the track ended 0.18 seconds ahead.
 - **Windows loopback gaps.** WASAPI loopback delivers no data while nothing is playing. The writer must insert silence for the missing time, otherwise track 2 drifts ahead of track 1 and the transcript order breaks.
 - **Which output device (Windows).** Teams can play through a different device from the Windows default, for example a headset. Default to the system default output, let the user change it, and remember the choice.
-- **Level meters.** Show a live meter for each track. On Mac a denied permission produces silence rather than an error, so also warn if the system track has been all zeros for 30 seconds while the meeting is running.
+- **Level meters.** Show a live meter for each track. As built, each meter is a trace of the last few seconds, so a track that is being heard is obvious at a glance. On Mac a denied permission produces silence rather than an error, so also warn if the system track has been all zeros for 30 seconds while the meeting is running.
 - **A full hour (F1).** Write to disk continuously, flush every few seconds, and stop the laptop sleeping while recording (`SetThreadExecutionState` on Windows, a `caffeinate` child process on Mac). If the app crashes, the partial files remain and can be processed.
 - **Attendee names (D4).** A text box on the recording screen takes names, one per line, saved to `meeting.json`.
 - **Speaker count (F4).** On Stop in board-room mode, a small prompt asks how many people spoke. It can be left blank. As built, the prompt also appears in own-device mode, asking how many other people spoke on the call. The first real test call showed why: with no count, one remote person came back as three voices.
@@ -253,6 +253,7 @@ Offline (F10): all models load from a local `models/` folder. Set `HF_HUB_OFFLIN
 - Review tools: section 3.3.
 - Export writes two files from the same in-memory transcript, so they always match the screen: `.docx` and `.txt`, one line per turn in the form `[hh:mm:ss] Name: words`. Flags are not exported.
 - Corrections are saved to `transcript.json`; the original engine output is kept beside it so scoring always measures the engines, not the edits.
+- Look and fit, as built. The app has a light and a dark look (`ui/theme.py`): it starts with the computer's own setting, and a switch at the top left of the sidebar picks one and remembers it. Processing progress shows in a panel in the sidebar, with the meetings waiting behind it, so it stays in view while another meeting is recorded or reviewed. The window fits any size: it opens no larger than the screen, and below 720 pixels wide the sidebar and the chosen view take turns, the record view stacks, the toolbars wrap, and the naming panel moves under the transcript.
 
 ## 10. Privacy and consent (N1, F2)
 
@@ -299,7 +300,7 @@ Tables: `people(id, name, is_owner)`, `voiceprints(id, person_id, embedding, tra
 app/
   main.py     starts the app and sets its icon; unexpected errors go to afterword.log in the data folder
   assets/     afterword.ico, the app icon, drawn by scripts/make_icon.py
-  ui/         main_window.py, record_view.py, processing.py, transcript_view.py (with the naming panel), settings_dialog.py, consent.py
+  ui/         main_window.py, record_view.py, processing.py, transcript_view.py (with the naming panel), settings_dialog.py, consent.py, theme.py (light and dark looks), widgets.py (level trace, Record button, wrapping row)
   capture/    recorder.py, mic.py, system_win.py, system_mac.py (written, not yet run on a Mac), mic_check.py, teams.py (notices Teams meetings, Windows)
   pipeline/   __main__.py, run.py, audio.py, transcribe.py, diarize.py, align.py, bleed.py, voiceprints.py, flags.py, vocabulary.py, offline.py
   store/      db.py, paths.py, transcript.py (corrections to a meeting's transcript)

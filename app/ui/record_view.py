@@ -1,23 +1,24 @@
-"""The record view: mode, devices, attendee names, level meters, Record and Stop (plan.md section 6)."""
+"""The record view: mode, devices, attendee names, level traces, Record and Stop (plan.md section 6)."""
 
 import json
 import sys
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QThread, QTimer, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
+    QBoxLayout,
+    QButtonGroup,
     QComboBox,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
     QMessageBox,
     QPlainTextEdit,
-    QProgressBar,
     QPushButton,
-    QRadioButton,
-    QSizePolicy,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -29,7 +30,9 @@ from app.capture.recorder import Recorder
 from app.store.db import Database
 from app.store.paths import MEETING_JSON, MEETINGS_DIR, app_data_dir
 
+from . import theme
 from .consent import confirm_recording
+from .widgets import LevelTrace, RecordButton
 
 if sys.platform == "win32":
     from app.capture import system_win as system_capture
@@ -55,10 +58,14 @@ COUNT_PROMPTS = {
     ),
 }
 
-# The meters show this many decibels below full scale.
+# The level traces show this many decibels below full scale.
 _METER_RANGE_DB = 60
 # In an online meeting, this long with no computer sound at all deserves a warning.
 _SILENT_WARNING_SECONDS = 30.0
+# Below these widths the view stacks: the stage above the form, then each label above its field.
+_STACK_BELOW = 760
+_WRAP_BELOW = 520
+_CLOCK_AT_REST = "0:00:00"
 
 
 def parse_names(text: str) -> list[str]:
@@ -99,51 +106,121 @@ class RecordView(QWidget):
         self._check_worker: _MicCheckWorker | None = None
         self._warning: str | None = None
         self._detected = False
+        self._stacked: bool | None = None
 
-        self._modes = {mode: QRadioButton(label) for mode, label in MODE_LABELS.items()}
+        title = QLabel("New recording")
+        title.setProperty("role", "title")
+        self._pill = QLabel("Ready")
+        self._pill.setProperty("role", "pill")
+        header = QFrame()
+        header.setObjectName("bar")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(20, 12, 20, 12)
+        header_layout.addWidget(title)
+        header_layout.addStretch()
+        header_layout.addWidget(self._pill)
+
+        # The setup form
+        self._modes = {mode: QPushButton(label) for mode, label in MODE_LABELS.items()}
+        choice = QButtonGroup(self)
+        mode_box = QVBoxLayout()
+        mode_box.setSpacing(0)
+        for (mode, button), edge in zip(self._modes.items(), ("top", "bottom")):
+            button.setCheckable(True)
+            button.setProperty("segmented", "true")
+            button.setProperty("seg", edge)
+            choice.addButton(button)
+            mode_box.addWidget(button)
         self._modes[db.get_setting("mode", "own-laptop")].setChecked(True)
-        mode_row = QHBoxLayout()
         for mode, button in self._modes.items():
             button.toggled.connect(lambda checked, m=mode: checked and self._mode_changed(m))
-            mode_row.addWidget(button)
-        mode_row.addStretch()
 
-        self._mic = QComboBox()
+        self._mic = self._device_box()
         self._check_button = QPushButton("Check microphone")
+        self._check_button.setProperty("kind", "accent")
         self._check_button.clicked.connect(self._check_microphone)
         self._check_result = QLabel("Use a wired or USB headset for Teams calls, and a table microphone in the board room.")
-        self._check_result.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        mic_row = QHBoxLayout()
-        mic_row.addWidget(self._mic, 1)
-        mic_row.addWidget(self._check_button)
+        self._check_result.setProperty("role", "muted")
+        self._check_result.setWordWrap(True)
+        self._mic_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._mic_row.addWidget(self._mic, 1)
+        self._mic_row.addWidget(self._check_button)
 
-        self._output = QComboBox()
+        self._output = self._device_box()
         self._names = QPlainTextEdit()
         self._names.setPlaceholderText("One name per line. After the meeting these become one-click choices when naming each voice.")
-        self._names.setMaximumHeight(120)
+        self._names.setMinimumHeight(96)
+        self._names.setMaximumHeight(160)
 
-        form = QFormLayout()
-        form.addRow("Meeting type", mode_row)
-        form.addRow("Microphone", mic_row)
-        form.addRow("", self._check_result)
-        form.addRow("Computer sound from", self._output)
-        form.addRow("Attendees", self._names)
+        self._form = QFormLayout()
+        self._form.setContentsMargins(20, 20, 20, 20)
+        self._form.setHorizontalSpacing(16)
+        self._form.setVerticalSpacing(14)
+        self._form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self._form.addRow("Meeting type", mode_box)
+        self._form.addRow("Microphone", self._mic_row)
+        self._form.addRow("", self._check_result)
+        self._form.addRow("Computer sound from", self._output)
+        self._form.addRow("Attendees", self._names)
+        self._form_side = QWidget()
+        form_layout = QVBoxLayout(self._form_side)
+        form_layout.setContentsMargins(0, 0, 0, 0)
+        form_layout.addLayout(self._form)
+        form_layout.addStretch(1)  # spare height goes under the form, not between its rows
 
-        self._meters = {"mic": self._meter(), "system": self._meter()}
-        form.addRow("Microphone level", self._meters["mic"])
-        form.addRow("Computer sound level", self._meters["system"])
-
-        self._button = QPushButton("Record")
-        self._button.setMinimumHeight(44)
-        self._button.clicked.connect(self._toggle)
+        # The stage: a live trace for each track, the clock, and the round Record and Stop button
+        self._meters = {
+            "mic": LevelTrace("wave_mic", _METER_RANGE_DB),
+            "system": LevelTrace("wave_sys", _METER_RANGE_DB),
+        }
+        self._clock = QLabel(_CLOCK_AT_REST)
+        self._clock.setProperty("role", "clock")
+        self._clock.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._status = QLabel("Ready.")
+        self._status.setProperty("role", "muted")
+        self._status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._status.setWordWrap(True)
+        self._button = RecordButton("Record")
+        self._button.clicked.connect(self._toggle)
+        self._button_label = QLabel("Record")
+        self._button_label.setProperty("role", "strong")
+        self._button_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self._stage = QFrame()
+        self._stage.setObjectName("stage")
+        stage_layout = QVBoxLayout(self._stage)
+        stage_layout.setContentsMargins(24, 20, 24, 20)
+        stage_layout.setSpacing(8)
+        for name, text in (("mic", "Microphone level"), ("system", "Computer sound level")):
+            label = QLabel(text)
+            label.setProperty("role", "strong")
+            self._meters[name].setAccessibleName(text)
+            stage_layout.addWidget(label)
+            stage_layout.addWidget(self._meters[name])
+            stage_layout.addSpacing(6)
+        stage_layout.addWidget(self._clock)
+        stage_layout.addWidget(self._status)
+        stage_layout.addSpacing(6)
+        stage_layout.addWidget(self._button, 0, Qt.AlignmentFlag.AlignHCenter)
+        stage_layout.addWidget(self._button_label)
+        stage_layout.addStretch(1)
+
+        # Side by side in a wide window, stacked in a narrow one; it scrolls when the window is short.
+        self._body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._body.setContentsMargins(0, 0, 0, 0)
+        self._body.setSpacing(0)
+        inside = QWidget()
+        inside.setLayout(self._body)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(inside)
 
         layout = QVBoxLayout(self)
-        layout.addLayout(form)
-        layout.addWidget(self._button)
-        layout.addWidget(self._status)
-        layout.addStretch(1)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(header)
+        layout.addWidget(scroll, 1)
+        self._arrange()
 
         self._timer = QTimer(self)
         self._timer.setInterval(100)
@@ -152,11 +229,39 @@ class RecordView(QWidget):
         self.refresh_devices()
 
     @staticmethod
-    def _meter() -> QProgressBar:
-        meter = QProgressBar()
-        meter.setRange(0, _METER_RANGE_DB)
-        meter.setTextVisible(False)
-        return meter
+    def _device_box() -> QComboBox:
+        box = QComboBox()
+        # A long device name is cut short rather than forcing the window wider.
+        box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        box.setMinimumContentsLength(14)
+        return box
+
+    # Fitting the window
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._arrange()
+
+    def _arrange(self) -> None:
+        stacked = self.width() < _STACK_BELOW
+        wrap = self.width() < _WRAP_BELOW
+        self._form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows if wrap else QFormLayout.RowWrapPolicy.DontWrapRows)
+        self._mic_row.setDirection(QBoxLayout.Direction.TopToBottom if wrap else QBoxLayout.Direction.LeftToRight)
+        if stacked == self._stacked:
+            return
+        self._stacked = stacked
+        for side in (self._form_side, self._stage):
+            self._body.removeWidget(side)
+        if stacked:
+            # The clock and Record come first: the devices are remembered from last time.
+            self._body.setDirection(QBoxLayout.Direction.TopToBottom)
+            self._body.addWidget(self._stage)
+            self._body.addWidget(self._form_side, 1)
+        else:
+            self._body.setDirection(QBoxLayout.Direction.LeftToRight)
+            self._body.addWidget(self._form_side, 3)
+            self._body.addWidget(self._stage, 2)
+        self._stage.setMinimumWidth(0 if stacked else 320)
 
     # Devices and mode
 
@@ -226,6 +331,13 @@ class RecordView(QWidget):
         else:
             self.start()
 
+    def _show_state(self, recording: bool) -> None:
+        word = "Stop" if recording else "Record"
+        self._button.setText(word)
+        self._button_label.setText(word)
+        self._pill.setText("Recording" if recording else "Ready")
+        theme.restyle(self._pill, state="recording" if recording else "")
+
     def start(self, detected: bool = False) -> None:
         """Record, once the reminder is acknowledged. `detected`: offered because a Teams meeting started."""
         if self.is_recording or not confirm_recording(self, detected):
@@ -258,7 +370,7 @@ class RecordView(QWidget):
         # Written now as well as at Stop, so a recording survives a crash and can still be processed.
         self._write_meeting(speaker_count=None, duration=None)
         self._set_controls_enabled(False)
-        self._button.setText("Stop")
+        self._show_state(recording=True)
         self._status.setText(warning or "Recording.")
         self._warning = warning
         self._timer.start()
@@ -278,9 +390,10 @@ class RecordView(QWidget):
         self._write_meeting(speaker_count, round(duration, 1))
         folder, self._recorder = self._folder, None
         self._set_controls_enabled(True)
-        self._button.setText("Record")
+        self._show_state(recording=False)
         for meter in self._meters.values():
-            meter.setValue(0)
+            meter.clear()
+        self._clock.setText(_CLOCK_AT_REST)
         self._status.setText("; ".join(f"Problem writing the {name} track: {e}" for name, e in errors.items()) or "Ready.")
         self.recorded.emit(str(folder))
 
@@ -309,14 +422,15 @@ class RecordView(QWidget):
         for name, level in recorder.levels().items():
             self._meters[name].setValue(int(max(0.0, min(_METER_RANGE_DB, _METER_RANGE_DB + level))))
         seconds = int(recorder.elapsed())
-        text = f"Recording  {seconds // 3600:d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+        self._clock.setText(f"{seconds // 3600:d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}")
+        notes = []
         if self._detected:
-            text += "\nStops by itself when the Teams meeting ends."
+            notes.append("Stops by itself when the Teams meeting ends.")
         if self._warning:
-            text += f"\n{self._warning}"
+            notes.append(self._warning)
         elif self.mode == "own-laptop" and recorder.silent_seconds("system") > _SILENT_WARNING_SECONDS:
-            text += (
-                "\nNo computer sound for a while. If people are talking in the call, check that "
+            notes.append(
+                "No computer sound for a while. If people are talking in the call, check that "
                 "\"Computer sound from\" is the device Teams plays through."
             )
-        self._status.setText(text)
+        self._status.setText("\n".join(notes) or "Recording.")

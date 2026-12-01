@@ -1,6 +1,7 @@
 """Settings: the owner's name, Teams meeting detection, the vocabulary list, saved voices, and the naming thresholds."""
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -81,6 +83,7 @@ class SettingsDialog(QDialog):
         self._threshold = self._spin(float(db.get_setting("match_threshold", MATCH_THRESHOLD)))
         self._margin = self._spin(float(db.get_setting("match_margin", MATCH_MARGIN)))
         naming_form = QFormLayout()
+        naming_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         naming_form.addRow("Name a voice automatically when its match is at least", self._threshold)
         naming_form.addRow("and ahead of the next person by", self._margin)
         naming_box = QGroupBox("Automatic naming")
@@ -101,13 +104,25 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
 
+        # The settings scroll when the screen is too short to show them all; Save and Cancel stay in view.
+        inside = QWidget()
+        content = QVBoxLayout(inside)
+        content.addLayout(owner_form)
+        content.addWidget(detect_box)
+        content.addWidget(vocabulary_box)
+        content.addWidget(voices_box)
+        content.addWidget(naming_box)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(inside)
         layout = QVBoxLayout(self)
-        layout.addLayout(owner_form)
-        layout.addWidget(detect_box)
-        layout.addWidget(vocabulary_box)
-        layout.addWidget(voices_box)
-        layout.addWidget(naming_box)
+        layout.addWidget(scroll, 1)
         layout.addWidget(buttons)
+
+        screen = QGuiApplication.primaryScreen()
+        if screen:
+            room = screen.availableGeometry().size()
+            self.resize(min(620, room.width() - 40), min(700, room.height() - 80))
 
     @staticmethod
     def _spin(value: float) -> QDoubleSpinBox:
