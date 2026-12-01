@@ -147,11 +147,15 @@ QHeaderView::section {
     background: $bg; color: $muted; border: 0; border-bottom: 1px solid $line;
     padding: 9px 10px; font-size: 8.25pt; font-weight: 600;
 }
-QGroupBox QListWidget, QGroupBox QTableWidget { background: $field; border: 1px solid $line; border-radius: 6px; }
-QGroupBox QListWidget { padding: 4px; }
-QGroupBox QHeaderView, QGroupBox QHeaderView::section { background: $field; }
-QGroupBox { border: 1px solid $line; border-radius: 8px; margin-top: 12px; padding: 14px 10px 10px 10px; }
-QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; color: $muted; }
+QDialog#settings { background: $panel; }
+QFrame#footer { border: 0; border-top: 1px solid $line; }
+QFrame#card QListWidget, QFrame#card QTableWidget { background: $field; border: 1px solid $line; border-radius: 6px; outline: 0; }
+QFrame#card QListWidget { padding: 4px; }
+QFrame#card QListWidget::item { padding: 6px 8px; border-radius: 4px; }
+QFrame#card QTableWidget::item { padding: 0 10px; border-bottom: 1px solid $line_soft; }
+QFrame#card QListWidget::item:selected, QFrame#card QTableWidget::item:selected { background: $accent_soft; color: $ink; }
+QFrame#card QHeaderView, QFrame#card QHeaderView::section { background: $field; }
+QFrame#card QTableWidget QLineEdit { border: 1px solid $accent; border-radius: 0; padding: 0 9px; min-height: 0; }
 
 QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
 QScrollBar:horizontal { background: transparent; height: 10px; margin: 0; }
