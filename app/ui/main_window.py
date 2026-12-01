@@ -242,14 +242,14 @@ class MainWindow(QMainWindow):
         splitter.addWidget(self._content)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([SIDEBAR_WIDTH, 1200 - SIDEBAR_WIDTH])
+        splitter.setSizes([SIDEBAR_WIDTH, 1280 - SIDEBAR_WIDTH])
         self.setCentralWidget(splitter)
 
         # Fit the screen it opens on: a small laptop or a tablet gets a smaller window, never one that hangs off the edge.
         self.setMinimumSize(360, 480)
         screen = QGuiApplication.primaryScreen()
-        room = screen.availableGeometry().size() if screen else QSize(1200, 760)
-        self.resize(min(1200, room.width() - 40), min(760, room.height() - 60))
+        room = screen.availableGeometry().size() if screen else QSize(1320, 860)
+        self.resize(min(1280, room.width() - 40), min(800, room.height() - 60))
 
         self._refresh_icons()
         self._apply_layout()

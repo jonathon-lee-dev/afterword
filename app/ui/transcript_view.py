@@ -44,6 +44,7 @@ _ACTIONS = Qt.ItemDataRole.UserRole + 1  # set on a Check cell whose note is dra
 # Below this width the naming panel moves under the transcript, and the words keep at least this much room.
 _STACK_BELOW = 820
 _TEXT_MIN_WIDTH = 240
+_NAMING_WIDTH = 280
 
 
 def _tint(base: QColor, accent: QColor, share: float) -> QColor:
@@ -258,7 +259,13 @@ class TranscriptView(QWidget):
         header.setSectionResizeMode(SPEAKER, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(TEXT, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(CHECK, QHeaderView.ResizeMode.ResizeToContents)
-        header.sectionResized.connect(lambda *_: self._table.resizeRowsToContents())
+        # Row heights follow the column widths, once the columns have all settled: several change in one go,
+        # and a height worked out between two of those changes would be for a width that no longer holds.
+        self._row_fit = QTimer(self)
+        self._row_fit.setSingleShot(True)
+        self._row_fit.setInterval(0)
+        self._row_fit.timeout.connect(self._table.resizeRowsToContents)
+        header.sectionResized.connect(lambda *_: self._row_fit.start())
         self._table.setItemDelegate(_CellDelegate(self._table))
         self._table.setItemDelegateForColumn(TEXT, _HtmlDelegate(self._table))
         self._table.cellDoubleClicked.connect(self._double_clicked)
@@ -289,7 +296,7 @@ class TranscriptView(QWidget):
             bar = QFrame()
             bar.setObjectName(name)
             flow = FlowLayout(bar)
-            flow.setContentsMargins(16, 10, 16, 10)
+            flow.setContentsMargins(12, 10, 12, 10)
             if tools is flag_tools:
                 flow.addWidget(self._flag_count)
             for key, label, action, kind in tools:
@@ -330,7 +337,7 @@ class TranscriptView(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(naming_box)
-        scroll.setMinimumWidth(240)
+        scroll.setMinimumWidth(260)
 
         # Side by side in a wide window; in a narrow one the naming panel sits under the transcript.
         self._splitter = QSplitter()
@@ -338,8 +345,9 @@ class TranscriptView(QWidget):
         self._splitter.setChildrenCollapsible(False)
         self._splitter.addWidget(left)
         self._splitter.addWidget(scroll)
-        self._splitter.setStretchFactor(0, 3)
-        self._splitter.setStretchFactor(1, 1)
+        self._splitter.setStretchFactor(0, 1)  # the transcript takes the spare width; the naming panel keeps its own
+        self._splitter.setStretchFactor(1, 0)
+        self._splitter.setSizes([10_000, _NAMING_WIDTH])
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._splitter)
@@ -355,7 +363,7 @@ class TranscriptView(QWidget):
             if stacked:
                 self._splitter.setSizes([self.height() * 7 // 10, self.height() * 3 // 10])
             else:
-                self._splitter.setSizes([self.width() - 300, 300])
+                self._splitter.setSizes([self.width() - _NAMING_WIDTH, _NAMING_WIDTH])
 
     def eventFilter(self, watched, event) -> bool:
         # The table's own width is what matters, and it changes after this view's: with the splitter, or a scroll bar.
@@ -379,6 +387,7 @@ class TranscriptView(QWidget):
                 header.setSectionResizeMode(TEXT, QHeaderView.ResizeMode.Fixed)
                 self._table.setColumnWidth(TEXT, _TEXT_MIN_WIDTH)
             self._table.resizeRowsToContents()
+            self._row_fit.start()
         finally:
             self._fitting = False
 
@@ -406,8 +415,7 @@ class TranscriptView(QWidget):
         threshold = transcript.low_confidence_below()
         strong = QFont(self._table.font())
         strong.setWeight(QFont.Weight.DemiBold)
-        fixed = QFont(self._table.font())
-        fixed.setFamilies(["Cascadia Mono", "Consolas", "Menlo", "monospace"])
+        fixed = theme.numerals(self._table.font())  # every digit the same width, so the times line up
 
         self._table.setRowCount(len(transcript.turns))
         for i, turn in enumerate(transcript.turns):

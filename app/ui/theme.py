@@ -1,7 +1,10 @@
-"""The app's two looks, light and dark: the colours, the Qt palette and the stylesheet built from them.
+"""The app's two looks, light and dark: the typeface, the colours, the Qt palette and the stylesheet built from them.
 
 The window follows the computer's own light or dark setting until the user picks
 one with the switch at the top left; the choice is then kept in the settings.
+
+Every control is drawn from the one stylesheet here, so buttons, drop-downs and
+text boxes share a height, a corner and a border.
 """
 
 import tempfile
@@ -9,17 +12,21 @@ from pathlib import Path
 from string import Template
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
+
+from app.store.paths import FONTS_DIR
 
 THEME_SETTING = "theme"
 DARK, LIGHT = "dark", "light"
+FONT_FAMILY = "Inter"  # the files are in app/assets/fonts, under the SIL Open Font License
+FONT_POINTS = 9.75  # 13 pixels on a screen at normal scaling
 
 THEMES: dict[str, dict[str, str]] = {
     DARK: {
         "bg": "#0F1318", "panel": "#161B22", "raised": "#1D232C", "field": "#0F1318",
         "line": "#2A323D", "line_soft": "#1D232C",
-        "ink": "#E6EAF0", "ink_2": "#C7CEDA", "muted": "#9AA5B4",
+        "ink": "#E6EAF0", "ink_2": "#C7CEDA", "muted": "#9AA5B4", "faint": "#6B7685",
         "accent": "#3DD68C", "on_accent": "#06281A", "accent_ink": "#7BE7B3",
         "accent_soft": "#17261F", "accent_line": "#2F6B50",
         "doubt_bg": "#3A1F22", "doubt_ink": "#FF9A91",
@@ -32,7 +39,7 @@ THEMES: dict[str, dict[str, str]] = {
     LIGHT: {
         "bg": "#F4F6F9", "panel": "#FFFFFF", "raised": "#EEF1F5", "field": "#FFFFFF",
         "line": "#D5DAE2", "line_soft": "#E6EAF0",
-        "ink": "#151A21", "ink_2": "#3A4350", "muted": "#566170",
+        "ink": "#151A21", "ink_2": "#3A4350", "muted": "#566170", "faint": "#9AA3AF",
         "accent": "#0E7A4B", "on_accent": "#FFFFFF", "accent_ink": "#0B6B41",
         "accent_soft": "#E3F4EB", "accent_line": "#8CCDAB",
         "doubt_bg": "#FBE6E4", "doubt_ink": "#A3231C",
@@ -50,71 +57,96 @@ SPEAKER_COLOURS = {
     LIGHT: ["#174EA6", "#6A2FB0", "#0B6B41", "#8A4B00", "#A8235F", "#0F6B78"],
 }
 
+# Two surfaces: the page ($bg) holds the content, and the bars and side panels ($panel) sit around it.
+# Every control is 34 pixels high with an 8 pixel corner and a 1 pixel $line border.
 _QSS = Template("""
 QMainWindow, QDialog { background: $bg; }
-QToolTip { background: $raised; color: $ink; border: 1px solid $line; padding: 4px 6px; }
+QToolTip { background: $raised; color: $ink; border: 1px solid $line; border-radius: 6px; padding: 5px 8px; }
 QSplitter::handle { background: $line; }
 QScrollArea { background: transparent; border: 0; }
 QScrollArea > QWidget > QWidget { background: transparent; }
 
-QFrame#sidebar, QFrame#stage, QFrame#flagbar, QScrollArea#naming { background: $panel; }
+QFrame#sidebar, QFrame#stage, QFrame#bar, QFrame#flagbar, QScrollArea#naming { background: $panel; }
 QFrame#bar, QFrame#flagbar { border: 0; border-bottom: 1px solid $line; }
-QFrame#card { background: $raised; border: 1px solid $line; border-radius: 8px; }
+QFrame#card { background: $raised; border: 1px solid $line; border-radius: 10px; }
 
-QLabel#summary { color: $muted; padding: 8px 16px; border-top: 1px solid $line; }
-QLabel[role="appname"] { font-size: 11pt; font-weight: 700; }
+QLabel#summary { background: $panel; color: $muted; padding: 9px 16px; border-top: 1px solid $line; }
+QLabel[role="appname"] { font-size: 12pt; font-weight: 700; }
 QLabel[role="title"] { font-size: 12pt; font-weight: 700; }
 QLabel[role="caption"] { color: $muted; font-size: 8pt; font-weight: 700; }
 QLabel[role="strong"] { font-weight: 600; }
 QLabel[role="muted"] { color: $muted; }
 QLabel[role="warn"] { color: $cross_ink; }
 QLabel[role="doubt"] { color: $doubt_ink; font-weight: 600; }
-QLabel[role="clock"] { font-family: "Cascadia Mono", "Consolas", "Menlo", monospace; font-size: 34pt; font-weight: 600; }
 QLabel[role="pill"] { color: $muted; font-weight: 600; }
 QLabel[role="pill"][state="recording"] { color: $doubt_ink; }
 
 QPushButton {
-    background: $raised; color: $ink; border: 1px solid $line; border-radius: 6px;
-    padding: 6px 12px; min-height: 20px;
+    background: $raised; color: $ink; border: 1px solid $line; border-radius: 8px;
+    padding: 7px 10px; min-height: 18px; font-weight: 500;
 }
 QPushButton:hover { border-color: $muted; }
 QPushButton:pressed { background: $line; }
 QPushButton:focus { border-color: $accent; }
-QPushButton:disabled { color: $muted; background: transparent; }
-QPushButton[kind="primary"] { background: $accent; color: $on_accent; border-color: $accent; font-weight: 700; }
-QPushButton[kind="primary"]:disabled { background: $line; color: $muted; border-color: $line; }
-QPushButton[kind="accent"] { background: $accent_soft; color: $accent_ink; border-color: $accent; font-weight: 600; }
-QPushButton[kind="accent"]:disabled { background: transparent; color: $muted; border-color: $line; }
+QPushButton:disabled { color: $faint; }
+QFrame#card QPushButton { background: $panel; }
+QPushButton[kind="primary"], QFrame#card QPushButton[kind="primary"] {
+    background: $accent; color: $on_accent; border-color: $accent; font-weight: 600;
+}
+QPushButton[kind="primary"]:disabled { background: $line; color: $faint; border-color: $line; }
+QPushButton[kind="accent"] { background: $accent_soft; color: $accent_ink; border-color: $accent_line; font-weight: 600; }
+QPushButton[kind="accent"]:hover { border-color: $accent; }
+QPushButton[kind="accent"]:disabled { background: $raised; color: $faint; border-color: $line; }
 QPushButton[kind="danger"] { color: $doubt_ink; }
-QPushButton[kind="danger"]:disabled { color: $muted; }
+QPushButton[kind="danger"]:disabled { color: $faint; }
 QPushButton[kind="ghost"] { background: transparent; }
-QPushButton[small="true"] { padding: 3px 8px; min-height: 18px; }
+QPushButton[small="true"] { padding: 4px 10px; min-height: 18px; border-radius: 6px; }
 
-QPushButton[segmented="true"] { background: transparent; color: $ink_2; }
-QPushButton[segmented="true"]:checked { background: $accent_soft; color: $accent_ink; font-weight: 600; }
+QPushButton[segmented="true"] { background: $field; color: $ink_2; }
+QPushButton[segmented="true"]:checked { background: $accent_soft; color: $accent_ink; border-color: $accent_line; font-weight: 600; }
+QPushButton[segmented="true"]:disabled { color: $faint; }
+QPushButton[segmented="true"]:checked:disabled { color: $accent_ink; }
 QPushButton[seg="left"] { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 QPushButton[seg="right"] { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 0; }
 QPushButton[seg="top"] { border-bottom-left-radius: 0; border-bottom-right-radius: 0; text-align: left; }
 QPushButton[seg="bottom"] { border-top-left-radius: 0; border-top-right-radius: 0; border-top: 0; text-align: left; }
 
-QLineEdit, QPlainTextEdit {
-    background: $field; color: $ink; border: 1px solid $line; border-radius: 6px; padding: 6px 8px;
+QLineEdit, QPlainTextEdit, QComboBox, QDoubleSpinBox {
+    background: $field; color: $ink; border: 1px solid $line; border-radius: 8px;
     selection-background-color: $accent; selection-color: $on_accent;
 }
-QLineEdit:focus, QPlainTextEdit:focus { border-color: $accent; }
-QComboBox QLineEdit { background: transparent; border: 0; padding: 0; }
-QComboBox, QDoubleSpinBox { min-height: 30px; }
+QLineEdit, QComboBox, QDoubleSpinBox { padding: 7px 10px; min-height: 18px; }
+QPlainTextEdit { padding: 6px 8px; }
+QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QComboBox:on, QDoubleSpinBox:focus { border-color: $accent; }
+QComboBox:disabled, QLineEdit:disabled, QDoubleSpinBox:disabled { color: $faint; background: $raised; }
+QComboBox QLineEdit { background: transparent; border: 0; padding: 0; min-height: 0; }
+QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 30px; border: 0; }
+QComboBox::down-arrow { image: url($down); width: 12px; height: 12px; }
+QComboBox QAbstractItemView {
+    background: $panel; color: $ink; border: 1px solid $line; outline: 0; padding: 4px;
+    selection-background-color: $accent_soft; selection-color: $ink;
+}
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { border: 0; background: transparent; width: 22px; }
+QDoubleSpinBox::up-arrow { image: url($up); width: 10px; height: 10px; }
+QDoubleSpinBox::down-arrow { image: url($down); width: 10px; height: 10px; }
+
+QCheckBox { spacing: 8px; }
+QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid $muted; border-radius: 5px; background: $field; }
+QCheckBox::indicator:checked { background: $accent; border-color: $accent; image: url($tick); }
 
 QFrame#sidebar QListWidget { background: transparent; border: 0; outline: 0; }
-QGroupBox QListWidget, QGroupBox QTableWidget { border: 1px solid $line; border-radius: 6px; }
-QCheckBox { spacing: 8px; }
-QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid $muted; border-radius: 4px; background: $field; }
-QCheckBox::indicator:checked { background: $accent; border-color: $accent; image: url($check); }
-QTableWidget { background: $field; border: 0; outline: 0; }
+QTableWidget { background: $bg; border: 0; outline: 0; }
+QHeaderView { background: $bg; }
 QHeaderView::section {
-    background: $field; color: $muted; border: 0; border-bottom: 1px solid $line;
-    padding: 8px 10px; font-size: 8pt; font-weight: 700;
+    background: $bg; color: $muted; border: 0; border-bottom: 1px solid $line;
+    padding: 9px 10px; font-size: 8pt; font-weight: 700;
 }
+QGroupBox QListWidget, QGroupBox QTableWidget { background: $field; border: 1px solid $line; border-radius: 8px; }
+QGroupBox QListWidget { padding: 4px; }
+QGroupBox QHeaderView, QGroupBox QHeaderView::section { background: $field; }
+QGroupBox { border: 1px solid $line; border-radius: 10px; margin-top: 12px; padding: 14px 10px 10px 10px; }
+QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; color: $muted; }
+
 QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
 QScrollBar:horizontal { background: transparent; height: 10px; margin: 0; }
 QScrollBar::handle { background: $line; border-radius: 4px; margin: 1px; }
@@ -123,12 +155,10 @@ QScrollBar::handle:horizontal { min-width: 28px; }
 QScrollBar::handle:hover { background: $muted; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
-QGroupBox { border: 1px solid $line; border-radius: 8px; margin-top: 12px; padding: 12px 8px 8px 8px; }
-QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: $muted; }
 """)
 
 _current = DARK
-_fusion = False
+_prepared = False
 
 
 def current() -> str:
@@ -155,8 +185,19 @@ def system_theme() -> str:
     return LIGHT if scheme == Qt.ColorScheme.Light else DARK
 
 
+def numerals(base: QFont | None = None, points: float | None = None, weight: QFont.Weight | None = None) -> QFont:
+    """The app's typeface with every digit the same width, so times line up and a running clock does not jitter."""
+    font = QFont(base) if base is not None else QFont(QApplication.font())
+    if points:
+        font.setPointSizeF(points)
+    if weight:
+        font.setWeight(weight)
+    font.setFeature(QFont.Tag("tnum"), 1)
+    return font
+
+
 def _palette(t: dict[str, str]) -> QPalette:
-    """The standard controls (lists, drop-downs, tick boxes, dialogs) take their colours from this."""
+    """What the stylesheet does not reach (dialog text, placeholders, links) takes its colours from this."""
     role = QPalette.ColorRole
     palette = QPalette()
     for which, name in (
@@ -168,26 +209,43 @@ def _palette(t: dict[str, str]) -> QPalette:
     ):
         palette.setColor(which, QColor(t[name]))
     for which in (role.WindowText, role.Text, role.ButtonText):
-        palette.setColor(QPalette.ColorGroup.Disabled, which, QColor(t["muted"]))
+        palette.setColor(QPalette.ColorGroup.Disabled, which, QColor(t["faint"]))
     return palette
+
+
+def _prepare(application: QApplication) -> None:
+    """Once per run: Qt's own cross-platform style, and the app's typeface."""
+    # Fusion draws the same controls on Windows and Mac, coloured by the palette and the stylesheet.
+    application.setStyle("Fusion")
+    families: set[str] = set()
+    for file in sorted(FONTS_DIR.glob("*.ttf")):
+        families.update(QFontDatabase.applicationFontFamilies(QFontDatabase.addApplicationFont(str(file))))
+    font = QFont(application.font())
+    if FONT_FAMILY in families:  # without the files, the computer's own font is used
+        font.setFamily(FONT_FAMILY)
+    font.setPointSizeF(FONT_POINTS)
+    # Draw the letters as designed, smoothed, not snapped to the pixel grid: snapping makes small text look uneven.
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
+    application.setFont(font)
 
 
 def apply(application: QApplication, name: str) -> None:
     """Switch the whole app to the light or the dark look."""
-    global _current, _fusion
+    global _current, _prepared
     _current = name if name in THEMES else DARK
-    if not _fusion:
-        # Qt's own cross-platform style: the same controls on Windows and Mac, coloured by the palette.
-        application.setStyle("Fusion")
-        _fusion = True
+    if not _prepared:
+        _prepare(application)
+        _prepared = True
     application.setPalette(_palette(tokens()))
-    application.setStyleSheet(_QSS.substitute(tokens(), check=_tick_file()))
+    pictures = {name: _picture_file(name, colour_name) for name, colour_name in (("tick", "on_accent"), ("down", "muted"), ("up", "muted"))}
+    application.setStyleSheet(_QSS.substitute(tokens(), **pictures))
 
 
-def _tick_file() -> str:
-    """The tick drawn inside a ticked box. A stylesheet can only take it from a file, so it is kept in the temp folder."""
-    path = Path(tempfile.gettempdir()) / f"afterword-tick-{_current}.png"
-    _draw("tick", "on_accent", 16, scale=1).save(str(path))
+def _picture_file(name: str, colour_name: str) -> str:
+    """A tick or an arrow for the stylesheet, which can only take a picture from a file: kept in the temp folder."""
+    path = Path(tempfile.gettempdir()) / f"afterword-{name}-{_current}.png"
+    _draw(name, colour_name, 16, scale=2).save(str(path))
     return path.as_posix()
 
 
@@ -234,6 +292,10 @@ def _draw(name: str, colour_name: str, size: int, scale: int = 3) -> QPixmap:
         painter.drawEllipse(QPointF(6, 11), 1.8, 1.8)
     elif name == "back":
         lines(10, 3, 5, 8, 5, 8, 10, 13)
+    elif name == "down":
+        lines(4, 6, 8, 10, 8, 10, 12, 6)
+    elif name == "up":
+        lines(4, 10, 8, 6, 8, 6, 12, 10)
     elif name == "tick":
         pen.setWidthF(2.0)
         painter.setPen(pen)
