@@ -24,7 +24,8 @@ def test_two_words_become_one_spanning_both():
     turn.words[1].conf, turn.words[2].conf = 0.4, 0.8
     assert apply_corrections([turn], [Correction("harbor line", "Harbourline")]) == 1
     assert turn.text == "The Harbourline launches soon."
-    assert (turn.words[1].start, turn.words[1].end, turn.words[1].conf) == (1.0, 3.0, 0.4)
+    # The corrected word is the user's own spelling, so it is no longer doubtful.
+    assert (turn.words[1].start, turn.words[1].end, turn.words[1].conf) == (1.0, 3.0, None)
 
 
 def test_one_word_can_become_two():

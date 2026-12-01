@@ -18,6 +18,9 @@ class SpeakerSegment:
     start: float
     end: float
     speaker: str
+    # Another speaker whose voice matches this stretch better than its own label
+    # (voiceprints.py). The label is kept; the stretch is flagged for review.
+    suggested: str | None = None
 
 
 @dataclass
@@ -28,6 +31,7 @@ class Turn:
     track: str
     words: list[Word] = field(default_factory=list)
     flags: list[str] = field(default_factory=list)
+    suggested: str | None = None
 
     @property
     def text(self) -> str:

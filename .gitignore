@@ -230,4 +230,5 @@ meetings/
 *.m4a
 app.db
 transcript*.json
+embeddings.npz
 test-data/

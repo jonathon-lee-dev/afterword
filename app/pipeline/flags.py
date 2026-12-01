@@ -8,11 +8,13 @@ from .types import SpeakerSegment, Turn
 
 LOW_CONFIDENCE = "low-confidence"
 CROSSTALK = "crosstalk"
+SPEAKER_DOUBT = "speaker-doubt"
 
 # A word the speech model gave less than this probability counts as doubtful.
-# A starting value: on the synthetic test recordings it marks about one word in
-# twenty and catches about half of the wrong ones. Calibrate on real recordings.
-LOW_CONFIDENCE_BELOW = 0.7
+# A starting value: on the synthetic test recordings it marks about three words
+# in a hundred, and roughly a third of those are wrong. At 0.7 it marked a word
+# in most lines, which is too many to review. Calibrate on real recordings.
+LOW_CONFIDENCE_BELOW = 0.6
 
 # Another speaker must talk over a turn for at least this long to flag it.
 CROSSTALK_MIN_SECONDS = 0.25
@@ -34,6 +36,9 @@ def flag_turns(
             flags.append(LOW_CONFIDENCE)
         if _talked_over(turn, diarization.get(turn.track, [])):
             flags.append(CROSSTALK)
+        if turn.suggested:
+            # The voice matches another speaker of the meeting better (voiceprints.py).
+            flags.append(SPEAKER_DOUBT)
         turn.flags = flags
 
 

@@ -1,0 +1,225 @@
+"""The app's SQLite database: people, voiceprints, meetings, vocabulary, settings (plan.md section 11).
+
+The app writes it; the pipeline only reads it. Voiceprints identify people and
+never leave this file.
+"""
+
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+
+# A person keeps this many voiceprints. The same voice sounds different through
+# a laptop microphone, a table microphone and Teams, so several are kept and
+# the best one is matched; the oldest goes when the limit is passed.
+MAX_VOICEPRINTS_PER_PERSON = 10
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS people (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    is_owner INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS voiceprints (
+    id INTEGER PRIMARY KEY,
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    embedding BLOB NOT NULL,
+    track_type TEXT,
+    meeting_id INTEGER,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meetings (
+    id INTEGER PRIMARY KEY,
+    folder TEXT NOT NULL UNIQUE,
+    started_at TEXT,
+    mode TEXT,
+    status TEXT
+);
+CREATE TABLE IF NOT EXISTS vocabulary (
+    id INTEGER PRIMARY KEY,
+    wrong TEXT NOT NULL,
+    right TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+
+@dataclass(frozen=True)
+class Person:
+    id: int
+    name: str
+    is_owner: bool
+
+
+@dataclass(frozen=True)
+class Voiceprint:
+    id: int
+    person_id: int
+    name: str
+    embedding: np.ndarray
+    track_type: str | None
+
+
+@dataclass(frozen=True)
+class Meeting:
+    id: int
+    folder: str
+    started_at: str | None
+    mode: str | None
+    status: str | None
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class Database:
+    def __init__(self, path: Path):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(str(path))
+        self._db.execute("PRAGMA foreign_keys = ON")
+        self._db.executescript(_SCHEMA)
+        self._db.commit()
+
+    def close(self) -> None:
+        self._db.close()
+
+    # People
+
+    def people(self) -> list[Person]:
+        rows = self._db.execute("SELECT id, name, is_owner FROM people ORDER BY name COLLATE NOCASE")
+        return [Person(id, name, bool(is_owner)) for id, name, is_owner in rows]
+
+    def person(self, person_id: int) -> Person | None:
+        row = self._db.execute("SELECT id, name, is_owner FROM people WHERE id = ?", (person_id,)).fetchone()
+        return Person(row[0], row[1], bool(row[2])) if row else None
+
+    def owner(self) -> Person | None:
+        row = self._db.execute("SELECT id, name, is_owner FROM people WHERE is_owner = 1").fetchone()
+        return Person(row[0], row[1], True) if row else None
+
+    def set_owner(self, name: str) -> Person:
+        """Name the laptop's owner. An existing person of that name becomes the owner."""
+        name = name.strip()
+        current = self.owner()
+        existing = self.person_named(name)
+        with self._db:
+            if existing and (current is None or existing.id != current.id):
+                self._db.execute("UPDATE people SET is_owner = 0")
+                self._db.execute("UPDATE people SET is_owner = 1 WHERE id = ?", (existing.id,))
+            elif current:
+                self._db.execute("UPDATE people SET name = ? WHERE id = ?", (name, current.id))
+            else:
+                self._db.execute("INSERT INTO people (name, is_owner) VALUES (?, 1)", (name,))
+        return self.owner()
+
+    def person_named(self, name: str) -> Person | None:
+        row = self._db.execute(
+            "SELECT id, name, is_owner FROM people WHERE name = ? COLLATE NOCASE", (name.strip(),)
+        ).fetchone()
+        return Person(row[0], row[1], bool(row[2])) if row else None
+
+    def get_or_add_person(self, name: str) -> Person:
+        found = self.person_named(name)
+        if found:
+            return found
+        with self._db:
+            cursor = self._db.execute("INSERT INTO people (name) VALUES (?)", (name.strip(),))
+        return Person(cursor.lastrowid, name.strip(), False)
+
+    # Voiceprints
+
+    def voiceprints(self) -> list[Voiceprint]:
+        rows = self._db.execute(
+            "SELECT v.id, v.person_id, p.name, v.embedding, v.track_type "
+            "FROM voiceprints v JOIN people p ON p.id = v.person_id ORDER BY v.id"
+        )
+        return [
+            Voiceprint(id, person_id, name, np.frombuffer(blob, dtype=np.float32).copy(), track_type)
+            for id, person_id, name, blob, track_type in rows
+        ]
+
+    def voiceprint_counts(self) -> dict[int, int]:
+        return dict(self._db.execute("SELECT person_id, COUNT(*) FROM voiceprints GROUP BY person_id"))
+
+    def save_voiceprint(
+        self, person_id: int, embedding: np.ndarray, track_type: str | None, meeting_id: int | None = None
+    ) -> None:
+        """Save a speaker's voiceprint under a person.
+
+        If this same voiceprint was saved under someone else (an automatic name
+        that turned out wrong), it moves to the right person.
+        """
+        blob = np.asarray(embedding, dtype=np.float32).tobytes()
+        with self._db:
+            moved = self._db.execute(
+                "UPDATE voiceprints SET person_id = ? WHERE embedding = ? AND meeting_id IS ?",
+                (person_id, blob, meeting_id),
+            ).rowcount
+            if not moved:
+                self._db.execute(
+                    "INSERT INTO voiceprints (person_id, embedding, track_type, meeting_id, created_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (person_id, blob, track_type, meeting_id, _now()),
+                )
+            self._db.execute(
+                "DELETE FROM voiceprints WHERE person_id = ? AND id NOT IN "
+                "(SELECT id FROM voiceprints WHERE person_id = ? ORDER BY id DESC LIMIT ?)",
+                (person_id, person_id, MAX_VOICEPRINTS_PER_PERSON),
+            )
+
+    def delete_voiceprints(self, person_id: int) -> int:
+        """Forget a person's voice (plan.md section 10). Returns how many were deleted."""
+        with self._db:
+            return self._db.execute("DELETE FROM voiceprints WHERE person_id = ?", (person_id,)).rowcount
+
+    # Meetings
+
+    def add_meeting(self, folder: Path, started_at: str | None, mode: str | None, status: str) -> int:
+        with self._db:
+            self._db.execute(
+                "INSERT INTO meetings (folder, started_at, mode, status) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(folder) DO UPDATE SET started_at = excluded.started_at, mode = excluded.mode, "
+                "status = excluded.status",
+                (str(folder), started_at, mode, status),
+            )
+        return self._db.execute("SELECT id FROM meetings WHERE folder = ?", (str(folder),)).fetchone()[0]
+
+    def set_meeting_status(self, meeting_id: int, status: str) -> None:
+        with self._db:
+            self._db.execute("UPDATE meetings SET status = ? WHERE id = ?", (status, meeting_id))
+
+    def meetings(self) -> list[Meeting]:
+        rows = self._db.execute("SELECT id, folder, started_at, mode, status FROM meetings ORDER BY started_at DESC, id DESC")
+        return [Meeting(*row) for row in rows]
+
+    # Vocabulary
+
+    def vocabulary(self) -> list[tuple[str, str]]:
+        return list(self._db.execute("SELECT wrong, right FROM vocabulary ORDER BY id"))
+
+    def replace_vocabulary(self, pairs: list[tuple[str, str]]) -> None:
+        with self._db:
+            self._db.execute("DELETE FROM vocabulary")
+            self._db.executemany(
+                "INSERT INTO vocabulary (wrong, right) VALUES (?, ?)",
+                [(wrong.strip(), right.strip()) for wrong, right in pairs if wrong.strip() and right.strip()],
+            )
+
+    # Settings
+
+    def get_setting(self, key: str, default: str | None = None) -> str | None:
+        row = self._db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self._db:
+            self._db.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, str(value)),
+            )

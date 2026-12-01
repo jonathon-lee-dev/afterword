@@ -45,8 +45,9 @@ def apply_corrections(turns: list[Turn], corrections: list[Correction]) -> int:
     """Rewrite every occurrence of a `wrong` phrase as its `right` one. Returns how many.
 
     Matching ignores case and punctuation and only matches whole words. The
-    corrected words keep the time span, punctuation and lowest confidence of the
-    words they replace.
+    corrected words keep the time span and punctuation of the words they
+    replace. They carry no confidence: the spelling is now the user's own, so it
+    is not flagged as doubtful.
     """
     rules = [([_key(part) for part in c.wrong.split()], c.right.split()) for c in corrections]
     # Longest phrase first, so "harbor line" wins over a rule for "harbor" alone.
@@ -85,12 +86,8 @@ def _replace(old: list[Word], right: list[str]) -> list[Word]:
     lead = _PARTS.match(old[0].text).group(1)
     tail = _PARTS.match(old[-1].text).group(3)
     start, end = old[0].start, old[-1].end
-    confs = [w.conf for w in old if w.conf is not None]
-    conf = min(confs) if confs else None
     step = (end - start) / len(right)
-    words = [
-        Word(text, round(start + i * step, 2), round(start + (i + 1) * step, 2), conf) for i, text in enumerate(right)
-    ]
+    words = [Word(text, round(start + i * step, 2), round(start + (i + 1) * step, 2)) for i, text in enumerate(right)]
     words[0].text = lead + words[0].text
     words[-1].text += tail
     words[0].start, words[-1].end = start, end

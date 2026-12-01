@@ -33,6 +33,7 @@ from app.export.txt import display_names  # noqa: E402
 from app.store.paths import TRANSCRIPT_JSON, TRANSCRIPT_RAW_JSON  # noqa: E402
 
 REFERENCE_JSON = "reference.json"
+SPEAKER_DOUBT = "speaker-doubt"
 
 # Reference turn times are allowed to be this far out when deciding who was talking.
 COLLAR_SECONDS = 0.25
@@ -110,22 +111,33 @@ def speaker_errors(reference: dict, transcript: dict) -> dict:
         nearest = min(pool, key=lambda t: max(t["start"] - time, time - t["end"]))
         return {nearest["speaker"]}
 
-    words = []  # (detected speaker, reference speakers talking, word, start time)
+    words = []  # (detected speaker, reference speakers talking, word, start time, turn is flagged)
     for turn in transcript["turns"]:
+        doubted = SPEAKER_DOUBT in turn.get("flags", [])
         for word in turn["words"]:
             middle = (word["start"] + word["end"]) / 2
-            words.append((turn["speaker"], talking(middle, turn["track"]), word["w"], word["start"]))
+            words.append((turn["speaker"], talking(middle, turn["track"]), word["w"], word["start"], doubted))
 
     overlap: dict[str, Counter] = defaultdict(Counter)
-    for detected, actual, _, _ in words:
+    for detected, actual, *_ in words:
         overlap[detected].update(actual)
     mapping = {detected: counts.most_common(1)[0][0] for detected, counts in overlap.items()}
 
-    wrong = [(start, text, mapping[detected], actual) for detected, actual, text, start in words if mapping[detected] not in actual]
+    wrong = [
+        (start, text, mapping[detected], actual)
+        for detected, actual, text, start, _ in words
+        if mapping[detected] not in actual
+    ]
     return {
         "wrong_speaker_share": len(wrong) / len(words) if words else None,
         "wrong_words": len(wrong),
         "words": len(words),
+        # How well the speaker-doubt flag points the reviewer at the wrong words.
+        "doubt_turns": sum(SPEAKER_DOUBT in turn.get("flags", []) for turn in transcript["turns"]),
+        "doubt_words": sum(doubted for *_, doubted in words),
+        "wrong_words_in_doubt_turns": sum(
+            doubted for detected, actual, _, _, doubted in words if mapping[detected] not in actual
+        ),
         "mapping": mapping,
         "detected_speakers": len(mapping),
         "reference_speakers": len({t["speaker"] for t in ref_turns}),
@@ -133,10 +145,20 @@ def speaker_errors(reference: dict, transcript: dict) -> dict:
     }
 
 
-def score_folder(folder: Path, edited: bool = False) -> dict:
+def score_folder(folder: Path, edited: bool = False, accept_suggestions: bool = False) -> dict:
+    """Score one meeting folder.
+
+    `accept_suggestions` scores the transcript as it would be if every
+    speaker-doubt turn were moved to the speaker the pipeline suggested. The
+    pipeline never does that itself; this shows what a reviewer who accepted
+    them all would end up with.
+    """
     reference = json.loads((folder / REFERENCE_JSON).read_text(encoding="utf-8"))
     transcript_file = TRANSCRIPT_JSON if edited else TRANSCRIPT_RAW_JSON
     transcript = json.loads((folder / transcript_file).read_text(encoding="utf-8"))
+    if accept_suggestions:
+        for turn in transcript["turns"]:
+            turn["speaker"] = turn.get("suggested_speaker", turn["speaker"])
     return {
         "folder": str(folder),
         "transcript": transcript_file,
@@ -163,6 +185,11 @@ def print_report(score: dict, details: bool) -> None:
         f"  Wrong-speaker share:  {_percent(s['wrong_speaker_share'])}  "
         f"({s['wrong_words']} of {s['words']} transcribed words)"
     )
+    if s["doubt_turns"]:
+        print(
+            f"  Speaker-doubt flag:   {s['doubt_turns']} turns ({s['doubt_words']} words) flagged, "
+            f"holding {s['wrong_words_in_doubt_turns']} of the {s['wrong_words']} wrongly placed words"
+        )
     print(f"  Speakers:             {s['detected_speakers']} detected, {s['reference_speakers']} in the reference")
     for detected, actual in s["mapping"].items():
         print(f"    {score['names'].get(detected, detected)} = {actual}")
@@ -181,9 +208,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--edited", action="store_true", help="score transcript.json (with corrections) instead of the raw engine output")
     parser.add_argument("--details", action="store_true", help="list every word difference and every wrongly attributed word")
     parser.add_argument("--json", action="store_true", help="print the scores as JSON")
+    parser.add_argument(
+        "--accept-suggestions",
+        action="store_true",
+        help="score as if every speaker-doubt turn were moved to the suggested speaker",
+    )
     args = parser.parse_args(argv)
 
-    scores = [score_folder(folder, args.edited) for folder in args.folders]
+    scores = [score_folder(folder, args.edited, args.accept_suggestions) for folder in args.folders]
     if args.json:
         for score in scores:
             score["speakers"]["wrong"] = [(a, b, c, sorted(d)) for a, b, c, d in score["speakers"]["wrong"]]

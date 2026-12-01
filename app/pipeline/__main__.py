@@ -32,6 +32,9 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help='JSON list of {"wrong": ..., "right": ...} pairs: phrases the engine gets wrong and what to write instead',
     )
+    parser.add_argument(
+        "--db", type=Path, help="the app's database: its vocabulary is applied and its saved voiceprints name speakers"
+    )
     parser.add_argument("--models", type=Path, default=MODELS_DIR, help="folder holding the models")
     args = parser.parse_args(argv)
     if args.speakers is not None and args.speakers < 1:
@@ -43,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(error))
 
     try:
-        run(args.folder, args.mode, args.speakers, args.engine, args.models, corrections, progress=_emit)
+        run(args.folder, args.mode, args.speakers, args.engine, args.models, corrections, args.db, progress=_emit)
     except (PipelineError, ModelMissingError) as error:
         _emit(stage="error", message=str(error))
         return 1

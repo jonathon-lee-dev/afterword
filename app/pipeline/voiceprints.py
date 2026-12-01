@@ -1,0 +1,190 @@
+"""Voiceprints: recognise known voices, and double-check the diarizer (plan.md sections 3.2 and 8).
+
+A voiceprint is an embedding: a list of numbers that is close for two clips of
+the same voice and far apart for different voices. It comes from the embedding
+model inside the diarization pipeline, so one model is shipped and prints are
+comparable across meetings.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from app.store.paths import DIARIZATION_DIR
+
+from .transcribe import ModelMissingError
+from .types import SpeakerSegment
+
+# A speaker's voiceprint is made from up to this much of their cleanest audio.
+PRINT_SECONDS = 30.0
+
+# Pieces shorter than this are not used for a voiceprint while longer ones exist.
+MIN_PIECE_SECONDS = 1.0
+
+# A voiceprint made from less audio than this is too weak to name anyone or to keep.
+MIN_PRINT_SECONDS = 3.0
+
+# Second pass: a diarizer segment at least this long is compared with the
+# meeting's speakers. The plan said two seconds; one second is used because the
+# turns the diarizer gets wrong are mostly shorter than two. Flags only.
+MIN_CHECK_SECONDS = 1.0
+
+# ...and is flagged when another speaker's voiceprint is closer than its own by this much.
+DOUBT_MARGIN = 0.1
+
+# Naming from saved voiceprints: the best person must score at least the
+# threshold and beat the next person by the margin. On the synthetic test
+# recordings the same person scored 0.95 to 0.97 across two meetings and
+# different people at most 0.37. Real voices will sit closer together, so
+# calibrate both on real recordings; the app keeps them in its settings.
+MATCH_THRESHOLD = 0.7
+MATCH_MARGIN = 0.15
+
+_SAMPLE_RATE = 16_000
+
+
+class Embedder:
+    """The speaker-embedding model from the diarization pipeline (WeSpeaker ResNet34)."""
+
+    def __init__(self, models_dir: Path):
+        model_dir = models_dir / DIARIZATION_DIR / "embedding"
+        if not model_dir.is_dir():
+            raise ModelMissingError(f"Voiceprint model folder not found: {model_dir}. Run scripts/setup_models.py.")
+
+        from pyannote.audio import Model
+
+        self._model = Model.from_pretrained(str(model_dir))
+        self._model.eval()
+
+    def embed(self, samples: np.ndarray) -> np.ndarray | None:
+        """The voiceprint of 16 kHz mono audio, scaled to length one. None if there is too little."""
+        import torch
+
+        if len(samples) < _SAMPLE_RATE // 2:
+            return None
+        with torch.inference_mode():
+            vector = self._model(torch.from_numpy(np.ascontiguousarray(samples))[None, None, :])[0].numpy()
+        norm = float(np.linalg.norm(vector))
+        if not np.isfinite(norm) or norm == 0.0:
+            return None
+        return (vector / norm).astype(np.float32)
+
+
+def clean_intervals(segments: list[SpeakerSegment], speaker: str) -> list[tuple[float, float]]:
+    """The times when `speaker` talks and nobody else does, longest first."""
+    others = sorted((s.start, s.end) for s in segments if s.speaker != speaker)
+    result = []
+    for segment in segments:
+        if segment.speaker != speaker:
+            continue
+        position = segment.start
+        for start, end in others:
+            if end <= position or start >= segment.end:
+                continue
+            if start > position:
+                result.append((position, start))
+            position = max(position, end)
+        if position < segment.end:
+            result.append((position, segment.end))
+    return sorted(result, key=lambda interval: interval[0] - interval[1])
+
+
+def choose_audio(
+    intervals: list[tuple[float, float]], seconds: float = PRINT_SECONDS, min_piece: float = MIN_PIECE_SECONDS
+) -> list[tuple[float, float]]:
+    """Pick the longest intervals, up to `seconds` in total, for a voiceprint."""
+    usable = [i for i in intervals if i[1] - i[0] >= min_piece] or intervals
+    chosen, total = [], 0.0
+    for start, end in sorted(usable, key=lambda interval: interval[0] - interval[1]):
+        if total >= seconds:
+            break
+        end = min(end, start + seconds - total)
+        chosen.append((start, end))
+        total += end - start
+    return chosen
+
+
+@dataclass
+class SpeakerPrint:
+    embedding: np.ndarray
+    seconds: float  # how much audio it was made from
+
+
+def speaker_print(embedder, samples: np.ndarray, intervals: list[tuple[float, float]]) -> SpeakerPrint | None:
+    """One voiceprint from the chosen intervals of a track."""
+    chosen = choose_audio(intervals)
+    if not chosen:
+        return None
+    audio = np.concatenate([samples[int(start * _SAMPLE_RATE) : int(end * _SAMPLE_RATE)] for start, end in chosen])
+    embedding = embedder.embed(audio)
+    if embedding is None:
+        return None
+    return SpeakerPrint(embedding, round(len(audio) / _SAMPLE_RATE, 1))
+
+
+def check_segments(
+    embedder,
+    samples: np.ndarray,
+    segments: list[SpeakerSegment],
+    prints: dict[str, SpeakerPrint],
+    min_seconds: float = MIN_CHECK_SECONDS,
+    margin: float = DOUBT_MARGIN,
+) -> int:
+    """Second pass over one track: does each segment sound like the speaker it was given?
+
+    Sets `suggested` on the segments where another speaker of the meeting is a
+    clearly better match. Nothing is relabelled. Returns how many were flagged.
+    """
+    if len(prints) < 2:
+        return 0
+    labels = list(prints)
+    matrix = np.stack([prints[label].embedding for label in labels])
+    flagged = 0
+    for segment in segments:
+        if segment.end - segment.start < min_seconds or segment.speaker not in prints:
+            continue
+        embedding = embedder.embed(samples[int(segment.start * _SAMPLE_RATE) : int(segment.end * _SAMPLE_RATE)])
+        if embedding is None:
+            continue
+        scores = matrix @ embedding
+        best = int(scores.argmax())
+        own = float(scores[labels.index(segment.speaker)])
+        if labels[best] != segment.speaker and float(scores[best]) - own >= margin:
+            segment.suggested = labels[best]
+            flagged += 1
+    return flagged
+
+
+@dataclass
+class Match:
+    person_id: int
+    name: str
+    score: float
+    next_score: float | None  # the best score of any other person
+
+
+def match_people(
+    embedding: np.ndarray,
+    known: list,
+    threshold: float = MATCH_THRESHOLD,
+    margin: float = MATCH_MARGIN,
+) -> Match | None:
+    """Name a voice from the saved voiceprints, or return None when unsure.
+
+    `known` holds saved voiceprints (anything with person_id, name and
+    embedding). A person is scored by their best print.
+    """
+    best: dict[int, tuple[float, str]] = {}
+    for item in known:
+        score = float(np.dot(item.embedding, embedding))
+        if item.person_id not in best or score > best[item.person_id][0]:
+            best[item.person_id] = (score, item.name)
+    if not best:
+        return None
+    ranked = sorted(best.items(), key=lambda entry: -entry[1][0])
+    person_id, (score, name) = ranked[0]
+    next_score = ranked[1][1][0] if len(ranked) > 1 else None
+    if score < threshold or (next_score is not None and score - next_score < margin):
+        return None
+    return Match(person_id, name, round(score, 3), None if next_score is None else round(next_score, 3))

@@ -219,8 +219,8 @@ Details:
 3. **Turns.** The words of each stretch form a turn. Join neighbouring turns by the same speaker; start a new turn after a gap of about 1.5 seconds or a change of speaker.
 4. **Bleed removal.** When the user is on laptop speakers rather than a headset, the microphone also hears the remote attendees, which would repeat their lines under the owner's name. Line up each computer-sound turn with the microphone words heard during it. Where a run of microphone words repeats the turn's words at the same moment (within about half a second), remove the run. This works on words rather than whole turns, because a microphone turn often holds the owner's question and then the remote answer it triggered. The removed words are kept in the raw output, so a wrong removal can be found.
 5. **Merge.** Interleave the turns from both tracks by start time into one transcript.
-6. **Voiceprint match.** See section 8.
-7. **Flags.** Mark low-confidence words, crosstalk turns and speaker-doubt turns (section 3.2). A word is low-confidence when the speech engine gave it a probability under 0.7 (a starting value, to be calibrated on real recordings); punctuation is left out of that, because the engine is often unsure between a comma and a full stop after a word it heard perfectly. A turn is crosstalk when another speaker on the same track talks over it for a quarter of a second or more.
+6. **Voiceprint match.** See section 8. The voiceprints are computed straight after speaker separation, because the second pass of section 3.2 (lever 3) runs there: each diarizer segment of one second or longer is compared with the meeting's speakers, and a segment that sounds clearly more like another speaker is kept as a line of its own and flagged with that speaker as a suggestion. Nothing is moved automatically; the reviewer accepts or rejects each suggestion, or all at once. The plan first said two seconds; one second is used because the lines the diarizer gets wrong are mostly shorter than two. On the synthetic test recordings the flagged lines held 36 of the 55 wrongly placed words, with no false flags; accepting them took the wrong-speaker share from 9.4% to 1.9% (Teams call) and from 8.0% to 4.2% (board room).
+7. **Flags.** Mark low-confidence words, crosstalk turns and speaker-doubt turns (section 3.2). A word is low-confidence when the speech engine gave it a probability under 0.6 (a starting value, to be calibrated on real recordings; 0.7 marked a word in most lines); punctuation is left out of that, because the engine is often unsure between a comma and a full stop after a word it heard perfectly. A turn is crosstalk when another speaker on the same track talks over it for a quarter of a second or more.
 8. **Vocabulary.** Apply the corrections list; when the Whisper engine is in use, also pass the attendee names and the corrected spellings as its prompt. From the command line the list is a JSON file of `{"wrong": ..., "right": ...}` pairs given with `--vocabulary`; the app will pass the `vocabulary` table.
 
 Offline (F10): all models load from a local `models/` folder. Set `HF_HUB_OFFLINE=1` in the pipeline process so nothing tries to reach the internet.
@@ -230,12 +230,13 @@ Offline (F10): all models load from a local `models/` folder. Set `HF_HUB_OFFLIN
 **The owner is recognised automatically in both modes.**
 
 - Own laptop: the microphone track is the owner by definition.
-- Board room: on first run the app asks for the owner's name and a 20 to 30 second voice sample, and saves it as the first voiceprint. In the room, the owner is matched like any other known voice.
+- Board room: in the room, the owner is matched like any other known voice. On first run the app asks for the owner's name. As built, there is no separate voice-sample step: the owner's voiceprint is saved automatically from their microphone track after the first online meeting, or by naming themselves once in the first board-room meeting, like anyone else.
 
 **Voiceprints.**
 
 - For each separated speaker, compute an embedding from their cleanest 20 to 30 seconds of single-speaker audio (longest turns, no overlap). If the installed pipeline version exposes per-speaker embeddings on its output, use those instead.
-- Compare with every saved voiceprint by cosine similarity. Name the speaker automatically when the best match clears a threshold and beats the second-best person by a margin. Do not assume a threshold. On the synthetic test recordings, measured with a WeSpeaker ResNet34 embedding model, the same person scored 0.86 to 0.98 across two meetings and a different person scored up to 0.75, so start near 0.8 and calibrate on real recordings; keep both numbers in settings.
+- Compare with every saved voiceprint by cosine similarity. Name the speaker automatically when the best match clears a threshold and beats the second-best person by a margin. Do not assume a threshold. On the synthetic test recordings, measured with the pipeline's own embedding model on the pipeline's own speaker separation, the same person scored 0.89 to 0.97 across two meetings and a different person at most 0.36. The build starts with a threshold of 0.7 and a margin of 0.15; real voices will sit closer together, so calibrate on real recordings. Both numbers are in Settings. A voiceprint needs at least three seconds of the speaker talking alone; with less, the speaker can be named but no voiceprint is kept.
+- Voiceprints are saved when the user names a speaker or confirms an automatic name, and for the owner's own microphone track. A voice the app named by itself is not added to that person's voiceprints until confirmed, so one wrong match cannot spread.
 - A person keeps several voiceprints (up to about ten), matched on the best one. The same voice sounds different through a laptop microphone, a table microphone and Teams audio, so one averaged print per person matches worse.
 - Never merge two separated speakers silently. If two speakers match the same person, name both and flag it.
 
@@ -292,10 +293,10 @@ Tables: `people(id, name, is_owner)`, `voiceprints(id, person_id, embedding, tra
 ```
 app/
   main.py
-  ui/         main window, record view, transcript and review view, naming panel, consent dialog
-  capture/    recorder.py, mic.py, system_win.py, system_mac.py, mic_check.py
+  ui/         main_window.py, record_view.py, processing.py, transcript_view.py (with the naming panel), settings_dialog.py, consent.py
+  capture/    recorder.py, mic.py, system_win.py, system_mac.py (not built yet), mic_check.py
   pipeline/   __main__.py, run.py, audio.py, transcribe.py, diarize.py, align.py, bleed.py, voiceprints.py, flags.py, vocabulary.py
-  store/      db.py, paths.py
+  store/      db.py, paths.py, transcript.py (corrections to a meeting's transcript)
   export/     docx.py, txt.py
 scripts/      setup_models.py, bench.py, score.py, install.bat, install.command
 models/       downloaded at setup, not in git

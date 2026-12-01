@@ -75,6 +75,9 @@ def speaker_stretches(
     Segments shorter than `min_segment` are ignored. The diarizer emits slivers a
     few hundredths of a second long where speakers change; no word fits in one,
     and the speech model invents a filler ("Mm-hmm") when given one.
+
+    A segment whose voice matches another speaker better (`suggested`) is kept
+    apart from its neighbours, so the reviewer can move it on its own.
     """
     ordered = sorted((s for s in segments if s.end - s.start >= min_segment), key=lambda s: (s.start, s.end))
     stretches: list[SpeakerSegment] = []
@@ -87,10 +90,10 @@ def speaker_stretches(
                 other.speaker != segment.speaker and other.start < segment.start and other.end > current.end
                 for other in ordered
             )
-            if pause < gap and not interrupted:
+            if pause < gap and not interrupted and segment.suggested == current.suggested:
                 current.end = max(current.end, segment.end)
                 continue
-        current = SpeakerSegment(segment.start, segment.end, segment.speaker)
+        current = SpeakerSegment(segment.start, segment.end, segment.speaker, segment.suggested)
         open_stretch[segment.speaker] = current
         stretches.append(current)
     return sorted(stretches, key=lambda s: (s.start, s.end))
@@ -114,7 +117,8 @@ def coalesce_turns(turns: list[Turn], gap: float = TURN_GAP_SECONDS) -> list[Tur
     result: list[Turn] = []
     for turn in sorted(turns, key=lambda t: (t.start, t.end)):
         last = result[-1] if result else None
-        if last and last.speaker == turn.speaker and turn.start - last.end < gap:
+        same = last and last.speaker == turn.speaker and last.suggested == turn.suggested
+        if same and turn.start - last.end < gap:
             last.words.extend(turn.words)
             last.end = max(last.end, turn.end)
         else:
