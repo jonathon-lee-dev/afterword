@@ -31,6 +31,32 @@ class ModelMissingError(RuntimeError):
     """A model folder is not in models/. scripts/setup_models.py downloads them."""
 
 
+class SpeechDetector:
+    """Where in a track somebody is actually speaking (Silero voice activity detection).
+
+    The speaker-separation model also reacts to sounds that are not speech: a
+    ringing phone was once returned as a "speaker" with 45 short turns. This is
+    the second opinion that keeps such sounds out of the transcript.
+    """
+
+    def __init__(self, models_dir: Path):
+        vad_dir = models_dir / SILERO_VAD_DIR
+        if not vad_dir.is_dir():
+            raise ModelMissingError(f"Voice activity model folder not found: {vad_dir}. Run scripts/setup_models.py.")
+
+        import onnx_asr
+
+        self._vad = onnx_asr.load_vad("silero", vad_dir)
+
+    def speech(self, samples: np.ndarray, sample_rate: int) -> list[tuple[float, float]]:
+        """The stretches of speech in `samples` (mono float32), as (start, end) in seconds."""
+        if not len(samples):
+            return []
+        lengths = np.array([len(samples)], dtype=np.int64)
+        found = next(iter(self._vad.segment_batch(samples[None, :], lengths, sample_rate)))
+        return [(start / sample_rate, end / sample_rate) for start, end in found]
+
+
 class Transcriber(Protocol):
     name: str
 

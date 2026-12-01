@@ -3,7 +3,7 @@
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAbstractTextDocumentLayout, QColor, QDesktopServices, QPalette, QTextDocument
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
@@ -189,6 +189,8 @@ class ClipPlayer:
 
 
 class TranscriptView(QWidget):
+    reprocess_requested = Signal(str)  # meeting folder
+
     def __init__(self, db: Database, parent: QWidget | None = None):
         super().__init__(parent)
         self._db = db
@@ -220,6 +222,7 @@ class TranscriptView(QWidget):
             ("edit", "Edit text", self.edit_text),
             ("speaker", "Change speaker", self.change_speaker),
             ("split", "Split line", self.split_line),
+            ("delete", "Delete line", self.delete_line),
             ("export", "Export Word and text", self.export),
         )
         flag_tools = (
@@ -227,6 +230,7 @@ class TranscriptView(QWidget):
             ("accept", "Accept suggestion", self.accept_suggestion),
             ("keep", "Speaker is right", self.keep_speaker),
             ("accept_all", "Accept all suggestions", self.accept_all_suggestions),
+            ("again", "Process again", self.process_again),
         )
         left = QWidget()
         left_layout = QVBoxLayout(left)
@@ -362,8 +366,9 @@ class TranscriptView(QWidget):
     def _update_buttons(self) -> None:
         transcript, row = self._transcript, self.current_row()
         has_row = transcript is not None and 0 <= row < len(transcript.turns)
-        for key in ("play", "edit", "speaker"):
+        for key in ("play", "edit", "speaker", "delete"):
             self._buttons[key].setEnabled(has_row)
+        self._buttons["again"].setEnabled(transcript is not None)
         self._buttons["split"].setEnabled(has_row and len(transcript.turns[row]["words"]) > 1)
         doubted = has_row and SPEAKER_DOUBT in transcript.turns[row].get("flags", [])
         self._buttons["accept"].setEnabled(bool(doubted and transcript.turns[row].get("suggested_speaker")))
@@ -430,6 +435,18 @@ class TranscriptView(QWidget):
         if dialog.exec() and self._transcript.split(row, dialog.word_count()):
             self.refresh()
             self.select_row(row + 1)  # the second half: usually the one whose speaker needs changing
+
+    def delete_line(self) -> None:
+        row = self.current_row()
+        self._player.stop()
+        self._transcript.delete(row)
+        self.refresh()
+        if self._transcript.turns:
+            self.select_row(min(row, len(self._transcript.turns) - 1))
+
+    def process_again(self) -> None:
+        self._player.stop()
+        self.reprocess_requested.emit(str(self._transcript.folder))
 
     def next_flagged(self) -> None:
         flagged = self._transcript.flagged()

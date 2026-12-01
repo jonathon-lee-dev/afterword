@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 import soundfile as sf
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QInputDialog
 
 from app.capture import Device
 from app.store.db import Meeting
@@ -52,6 +52,8 @@ def window(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(record_module, "system_capture", _FakeSystem)
     monkeypatch.setattr(record_module, "MicSource", _FakeSource)
     monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None: True)
+    # Every "how many people spoke?" prompt is answered with 1.
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *args, **kwargs: ("1", True)))
     main = MainWindow()
     main.db.set_owner("Alex")
     yield main
@@ -160,6 +162,7 @@ def test_record_then_stop_writes_the_meeting_folder_and_starts_processing(window
     assert folder == window.db.meetings()[0].folder
     meeting = json.loads(Path(folder, "meeting.json").read_text(encoding="utf-8"))
     assert meeting["mode"] == "own-laptop"
+    assert meeting["speaker_count"] == 1  # asked on Stop in both modes
     assert meeting["attendee_names"] == ["Priya", "Tom"]
     assert meeting["owner"] == "Alex"
     assert meeting["devices"] == {"mic": "Laptop mic", "system": "Speakers"}
@@ -221,6 +224,33 @@ def test_split_line_cuts_at_the_cursor_and_selects_the_second_half(window, tmp_p
     assert view._table.rowCount() == 5
     assert [t["text"] for t in view.transcript.turns[2:4]] == ["All", "good here."]
     assert view.current_row() == 3
+
+
+def test_delete_line_removes_a_line_that_is_not_speech(window, tmp_path):
+    folder = _meeting_folder(tmp_path, window.db.owner().id)
+    window.open_transcript(str(folder))
+    view = window.transcript_view
+    view.select_row(3)
+    view.delete_line()
+    assert view._table.rowCount() == 3
+    assert [t["text"] for t in json.loads((folder / "transcript.json").read_text(encoding="utf-8"))["turns"]][-1] == "All good here."
+    assert view.current_row() == 2
+
+
+def test_process_again_saves_the_count_and_starts_processing(window, tmp_path, monkeypatch):
+    folder = _meeting_folder(tmp_path, window.db.owner().id)
+    window.open_transcript(str(folder))
+    processed = []
+    monkeypatch.setattr(window, "process", processed.append)
+    window.transcript_view.process_again()
+    assert processed == [str(folder)]
+    assert json.loads((folder / "meeting.json").read_text(encoding="utf-8"))["speaker_count"] == 1
+
+    # Cancelling the prompt changes nothing.
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *args, **kwargs: ("3", False)))
+    window.transcript_view.process_again()
+    assert processed == [str(folder)]
+    assert json.loads((folder / "meeting.json").read_text(encoding="utf-8"))["speaker_count"] == 1
 
 
 def test_settings_save_owner_vocabulary_and_thresholds(window):

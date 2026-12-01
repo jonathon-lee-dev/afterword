@@ -40,6 +40,21 @@ else:
 
 MODE_LABELS = {"own-laptop": "Own laptop (Teams call)", "board-room": "Board room (everyone in one room)"}
 
+# Asked on Stop (F4). The count tells the speaker separation how many voices to
+# look for; without it, one person is sometimes split into two or three.
+COUNT_PROMPTS = {
+    "own-laptop": (
+        "How many other people spoke?",
+        "Not counting you. Entering the number improves the result, and a call with\n"
+        "one other person is processed much faster. Leave it blank if you are not sure.",
+    ),
+    "board-room": (
+        "How many people spoke?",
+        "Everyone in the room, including you. Entering the number improves the result.\n"
+        "Leave it blank if you are not sure.",
+    ),
+}
+
 # The meters show this many decibels below full scale.
 _METER_RANGE_DB = 60
 # In an online meeting, this long with no computer sound at all deserves a warning.
@@ -248,12 +263,9 @@ class RecordView(QWidget):
         self._timer.stop()
         duration = self._recorder.stop()
         errors = self._recorder.errors()
-        speaker_count = None
-        if self.mode == "board-room":
-            text, ok = QInputDialog.getText(
-                self, "How many people spoke?", "Entering the number improves the result. Leave it blank if you are not sure."
-            )
-            speaker_count = parse_speaker_count(text) if ok else None
+        title, label = COUNT_PROMPTS[self.mode]
+        text, ok = QInputDialog.getText(self, title, label)
+        speaker_count = parse_speaker_count(text) if ok else None
         self._write_meeting(speaker_count, round(duration, 1))
         folder, self._recorder = self._folder, None
         self._set_controls_enabled(True)

@@ -39,7 +39,7 @@ The first time, it asks for your name. That name is used for everything you say 
 5. Optional: type the attendees' names, one per line. They become one-click choices later.
 6. Click **Record**. A reminder asks you to tell everyone they are being recorded. Recording starts when you confirm.
 7. Leave the app running during the meeting. The two level bars should move when people talk.
-8. Click **Stop** at the end. In board-room mode it asks how many people spoke. Enter the number if you know it; it improves the result.
+8. Click **Stop** at the end. It asks how many people spoke: everyone in the room for a board-room meeting, or the other people on the call (not you) for a Teams call. Enter the number if you know it. Without it, the app sometimes splits one person into two or three voices. A call with one other person is also processed much faster when you say so.
 
 ## After you press Stop
 
@@ -72,6 +72,8 @@ The **Check** column shows the lines worth a second look.
 - **Next flagged** jumps to the next line to check.
 - Double-click a line's **time** to hear it, its **speaker** to change who said it, or its **text** to edit it.
 - If one line holds two people, select it and click **Split line**. Click on the first word the second person says, then change the speaker of the new line.
+- **Delete line** removes a line that is not speech, such as a sound the app wrote down as "Mm."
+- **Process again** redoes the whole transcript, for example after you add vocabulary or realise the number of speakers was wrong. It replaces your corrections and names for that meeting; the recording is kept.
 - **Export Word and text** saves the transcript as a Word file and a text file, and opens the folder they are in.
 
 ## Settings
@@ -96,6 +98,7 @@ Each meeting has its own folder under `meetings`. To delete a meeting completely
 | The computer sound bar never moves in a Teams call | **Computer sound from** is the wrong device. Stop, pick the device you hear Teams through, and record again. |
 | Your microphone is not in the list | Plug it in, close the app and start it again. |
 | Remote people's words also appear under your name | The microphone is picking up the laptop speakers. The app removes most of this, but a headset avoids it. |
+| One person shows up as two or three voices | Click **Accept all suggestions** if the extra voices are flagged "Sounds like …?". Otherwise give them the same name, or click **Process again** and enter the number of speakers. |
 | "Processing failed" | The recording is kept. Click the meeting in the list to try again. |
 | The app shows "Something went wrong" | The message names a log file. Send that file to whoever supports the app. |
 

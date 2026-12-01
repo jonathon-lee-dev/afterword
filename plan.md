@@ -199,7 +199,7 @@ The pipeline runs as a child process (`python -m app.pipeline <meeting folder>`)
 - **Level meters.** Show a live meter for each track. On Mac a denied permission produces silence rather than an error, so also warn if the system track has been all zeros for 30 seconds while the meeting is running.
 - **A full hour (F1).** Write to disk continuously, flush every few seconds, and stop the laptop sleeping while recording (`SetThreadExecutionState` on Windows, a `caffeinate` child process on Mac). If the app crashes, the partial files remain and can be processed.
 - **Attendee names (D4).** A text box on the recording screen takes names, one per line, saved to `meeting.json`.
-- **Speaker count (F4).** On Stop in board-room mode, a small prompt asks how many people spoke. It can be left blank.
+- **Speaker count (F4).** On Stop in board-room mode, a small prompt asks how many people spoke. It can be left blank. As built, the prompt also appears in own-laptop mode, asking how many other people spoke on the call. The first real test call showed why: with no count, one remote person came back as three voices.
 
 ## 7. Processing pipeline (F4, F5, F6, F10)
 
@@ -212,7 +212,12 @@ Processing starts as soon as Stop is pressed (and after the F4 prompt in board-r
 
 Details:
 
-1. **Speaker separation (F6).** Run the diarization pipeline on the whole track, before any speech to text. Pass `num_speakers` when the user gave a count; otherwise pass the number of attendee names as an upper bound, when names were entered. Keep both outputs. The full one (overlapping speech kept) decides where the audio is cut and later finds crosstalk; the exclusive one (one speaker at a time) is saved with the raw output. Ignore segments shorter than a quarter of a second: they are too short to hold a word, and the speech model invents a filler when given one.
+1. **Speaker separation (F6).** Run the diarization pipeline on the whole track, before any speech to text. Pass `num_speakers` when the user gave a count; otherwise pass the number of attendee names as an upper bound, when names were entered. Three additions came out of the first real test call, where the Teams ringing sound and two short early lines each became a "speaker":
+   - A track known to hold one person (a count of one, or one attendee name besides the owner) is not separated at all. Processing then took 37 seconds instead of 199 for a four-minute call.
+   - Segments in which the voice activity detector hears no speech are dropped, so a ring tone or notification sound cannot become a speaker or a line of "Mm."
+   - A voice heard for under three seconds in total is flagged, with the closest established voice as the suggestion (see step 6).
+
+   The rest of this step is unchanged. Keep both outputs. The full one (overlapping speech kept) decides where the audio is cut and later finds crosstalk; the exclusive one (one speaker at a time) is saved with the raw output. Ignore segments shorter than a quarter of a second: they are too short to hold a word, and the speech model invents a filler when given one.
 2. **Speech to text, one speaker stretch at a time (F5).** Join each speaker's neighbouring segments into a stretch when the pause between them is under about 1.5 seconds and nobody else speaks in it. Transcribe each stretch on its own, so every word in it belongs to that speaker. Token timestamps are merged into words with start time, end time and confidence. Audio the diarizer left out is transcribed as well, cut by voice activity detection, and any words found go to the speaker nearest in time. A track that is not separated (the owner's microphone in own-laptop mode) is cut by voice activity detection and transcribed whole.
 
    This order replaces "transcribe the whole track, then give each word to a speaker". When one piece of audio held the end of one person and the start of the next with no pause, the speech model dropped the second person's short turn. On the synthetic test recordings the change took word error from 6.1% to 3.6% (Teams call) and from 9.5% to 3.8% (board room), with the share of words under the wrong speaker roughly unchanged.

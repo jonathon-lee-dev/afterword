@@ -76,6 +76,19 @@ def test_segment_that_sounds_like_another_speaker_is_marked_and_kept_apart():
     ]
 
 
+def test_a_voice_heard_only_briefly_is_flagged_as_the_closest_established_voice():
+    # The diarizer split one early line of B off as a third "speaker".
+    samples = _audio((6, 1), (1.2, 2), (6, 2))
+    segments = [SpeakerSegment(0.0, 6.0, "A"), SpeakerSegment(6.0, 7.2, "EXTRA"), SpeakerSegment(7.2, 13.2, "B")]
+    prints = {
+        "A": SpeakerPrint(np.array([0, 1, 0, 0], dtype="float32"), 6.0),
+        "EXTRA": SpeakerPrint(np.array([0, 0.3, 0.95, 0], dtype="float32"), 1.2),
+        "B": SpeakerPrint(np.array([0, 0, 1, 0], dtype="float32"), 6.0),
+    }
+    assert check_segments(_FakeEmbedder(), samples, segments, prints) == 1
+    assert [s.suggested for s in segments] == [None, "B", None]
+
+
 def test_short_segments_are_not_second_guessed():
     samples = _audio((4, 1), (0.8, 2), (4, 2))
     segments = [SpeakerSegment(0.0, 4.0, "A"), SpeakerSegment(4.0, 4.8, "A"), SpeakerSegment(4.8, 8.8, "B")]

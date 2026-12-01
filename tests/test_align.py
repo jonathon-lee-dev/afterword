@@ -4,6 +4,7 @@ from app.pipeline.align import (
     coalesce_turns,
     merge_tracks,
     speaker_stretches,
+    spoken_segments,
     uncovered,
 )
 from app.pipeline.types import SpeakerSegment, Turn, Word
@@ -32,6 +33,20 @@ def test_an_interruption_that_overlaps_gets_its_own_stretch():
 def test_slivers_too_short_to_hold_a_word_are_ignored():
     segments = [SpeakerSegment(0.0, 2.0, "A"), SpeakerSegment(2.0, 2.05, "B"), SpeakerSegment(2.05, 4.0, "A")]
     assert _spans(speaker_stretches(segments)) == [("A", 0.0, 4.0)]
+
+
+def test_segments_with_no_speech_in_them_are_dropped():
+    # A ring tone the diarizer took for a speaker, then real speech.
+    segments = [
+        SpeakerSegment(2.0, 2.5, "RING"),
+        SpeakerSegment(4.0, 4.4, "RING"),
+        SpeakerSegment(10.0, 11.0, "RING"),  # "Hello?" really is speech
+        SpeakerSegment(12.0, 20.0, "A"),
+        SpeakerSegment(20.0, 20.1, "A"),  # too short to hold a word
+        SpeakerSegment(30.0, 30.3, "A"),  # a quick "Yes."
+    ]
+    speech = [(10.1, 10.9), (12.0, 19.8), (30.05, 30.3)]
+    assert [(s.speaker, s.start) for s in spoken_segments(segments, speech)] == [("RING", 10.0), ("A", 12.0), ("A", 30.0)]
 
 
 def test_uncovered_lists_the_audio_no_stretch_covers():

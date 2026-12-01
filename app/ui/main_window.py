@@ -1,5 +1,6 @@
 """The main window: the list of meetings, and the record, progress and transcript views."""
 
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -19,11 +20,11 @@ from PySide6.QtWidgets import (
 )
 
 from app.store.db import Database, Meeting
-from app.store.paths import DB_FILE, TRANSCRIPT_JSON, app_data_dir
+from app.store.paths import DB_FILE, MEETING_JSON, TRANSCRIPT_JSON, app_data_dir
 from app.store.transcript import MeetingTranscript
 
 from .processing import ProcessingView
-from .record_view import MODE_LABELS, RecordView
+from .record_view import COUNT_PROMPTS, MODE_LABELS, RecordView, parse_speaker_count
 from .settings_dialog import SettingsDialog
 from .transcript_view import TranscriptView
 
@@ -76,6 +77,7 @@ class MainWindow(QMainWindow):
         self.processing_view = ProcessingView()
         self.processing_view.finished.connect(self._processing_finished)
         self.transcript_view = TranscriptView(self.db)
+        self.transcript_view.reprocess_requested.connect(self.reprocess)
         self._stack = QStackedWidget()
         for view in (self.record_view, self.processing_view, self.transcript_view):
             self._stack.addWidget(view)
@@ -154,6 +156,24 @@ class MainWindow(QMainWindow):
         meeting = self._meeting_for(folder)
         if meeting:
             self.db.set_meeting_status(meeting.id, "recorded")
+        self.process(folder)
+
+    def reprocess(self, folder: str) -> None:
+        """Process a meeting again, for example with the number of speakers now known."""
+        path = Path(folder) / MEETING_JSON
+        meeting = json.loads(path.read_text(encoding="utf-8"))
+        title, question = COUNT_PROMPTS.get(meeting.get("mode"), COUNT_PROMPTS["board-room"])
+        text, ok = QInputDialog.getText(
+            self,
+            "Process again",
+            f"{title}\n{question}\n\nProcessing again replaces this transcript, including your corrections "
+            "and the names you gave. The recording is kept.",
+            text=str(meeting.get("speaker_count") or ""),
+        )
+        if not ok:
+            return
+        meeting["speaker_count"] = parse_speaker_count(text)
+        path.write_text(json.dumps(meeting, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         self.process(folder)
 
     def process(self, folder: str) -> None:
