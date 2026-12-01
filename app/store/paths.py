@@ -7,6 +7,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MODELS_DIR = REPO_ROOT / "models"
 ICON_FILE = REPO_ROOT / "app" / "assets" / "afterword.ico"  # drawn by scripts/make_icon.py
+FONTS_DIR = REPO_ROOT / "app" / "assets" / "fonts"  # Inter, the typeface the whole app is set in
 
 # Inside the app's data folder.
 DB_FILE = "app.db"

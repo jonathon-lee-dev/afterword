@@ -253,7 +253,7 @@ Offline (F10): all models load from a local `models/` folder. Set `HF_HUB_OFFLIN
 - Review tools: section 3.3.
 - Export writes two files from the same in-memory transcript, so they always match the screen: `.docx` and `.txt`, one line per turn in the form `[hh:mm:ss] Name: words`. Flags are not exported.
 - Corrections are saved to `transcript.json`; the original engine output is kept beside it so scoring always measures the engines, not the edits.
-- Look and fit, as built. The app has a light and a dark look (`ui/theme.py`): it starts with the computer's own setting, and a switch at the top left of the sidebar picks one and remembers it. Processing progress shows in a panel in the sidebar, with the meetings waiting behind it, so it stays in view while another meeting is recorded or reviewed. The window fits any size: it opens no larger than the screen, and below 720 pixels wide the sidebar and the chosen view take turns, the record view stacks, the toolbars wrap, and the naming panel moves under the transcript.
+- Look and fit, as built. The app has a light and a dark look (`ui/theme.py`): it starts with the computer's own setting, and a switch at the top left of the sidebar picks one and remembers it. All text is set in Inter, which ships with the app in `app/assets/fonts`, and every button, drop-down and text box is drawn from one stylesheet so they share a height, a corner and a border. Processing progress shows in a panel in the sidebar, with the meetings waiting behind it, so it stays in view while another meeting is recorded or reviewed. The window fits any size: it opens no larger than the screen, and below 720 pixels wide the sidebar and the chosen view take turns, the record view stacks, the toolbars wrap, and the naming panel moves under the transcript.
 
 ## 10. Privacy and consent (N1, F2)
 
@@ -299,7 +299,7 @@ Tables: `people(id, name, is_owner)`, `voiceprints(id, person_id, embedding, tra
 ```
 app/
   main.py     starts the app and sets its icon; unexpected errors go to afterword.log in the data folder
-  assets/     afterword.ico, the app icon, drawn by scripts/make_icon.py
+  assets/     afterword.ico, the app icon, drawn by scripts/make_icon.py; fonts/, the Inter typeface and its licence
   ui/         main_window.py, record_view.py, processing.py, transcript_view.py (with the naming panel), settings_dialog.py, consent.py, theme.py (light and dark looks), widgets.py (level trace, Record button, wrapping row)
   capture/    recorder.py, mic.py, system_win.py, system_mac.py (written, not yet run on a Mac), mic_check.py, teams.py (notices Teams meetings, Windows)
   pipeline/   __main__.py, run.py, audio.py, transcribe.py, diarize.py, align.py, bleed.py, voiceprints.py, flags.py, vocabulary.py, offline.py

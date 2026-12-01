@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QBoxLayout,
     QButtonGroup,
@@ -143,6 +144,7 @@ class RecordView(QWidget):
         self._check_result.setProperty("role", "muted")
         self._check_result.setWordWrap(True)
         self._mic_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._mic_row.setSpacing(8)
         self._mic_row.addWidget(self._mic, 1)
         self._mic_row.addWidget(self._check_button)
 
@@ -174,7 +176,7 @@ class RecordView(QWidget):
             "system": LevelTrace("wave_sys", _METER_RANGE_DB),
         }
         self._clock = QLabel(_CLOCK_AT_REST)
-        self._clock.setProperty("role", "clock")
+        self._clock.setFont(theme.numerals(points=34, weight=QFont.Weight.DemiBold))
         self._clock.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._status = QLabel("Ready.")
         self._status.setProperty("role", "muted")

@@ -352,6 +352,11 @@ def test_a_doubted_line_carries_its_own_answers(window, tmp_path):
     assert view._table.cellWidget(2, CHECK) is None  # answered, so the buttons are gone
 
 
+def test_the_app_is_set_in_its_own_typeface(window, qapp):
+    assert qapp.font().family() == theme.FONT_FAMILY  # loaded from app/assets/fonts, not installed on the computer
+    assert theme.numerals().featureTags()  # digits of one width, for the clock and the times
+
+
 def test_the_look_switch_changes_the_look_and_remembers_it(window, qapp):
     assert window.db.get_setting(theme.THEME_SETTING) is None  # follows the computer until one is picked
     window._theme_buttons[theme.LIGHT].click()
