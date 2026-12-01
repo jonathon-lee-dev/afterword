@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 import soundfile as sf
-from PySide6.QtWidgets import QApplication, QBoxLayout, QInputDialog, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QBoxLayout, QInputDialog, QLabel, QPushButton, QWidget
 
 from app.capture import Device
 from app.main import use_own_icon
@@ -411,6 +411,15 @@ def test_processing_shows_in_the_sidebar_only_while_it_runs(window):
     assert panel._waiting.text() == "Waiting: Thu 26 Nov 2026, 16:15" and not panel._waiting.isHidden()
     panel.set_waiting([])
     assert panel._waiting.isHidden()
+
+
+def test_settings_fit_a_narrow_window_and_the_teams_wording_ticks_its_box(window, qapp):
+    dialog = SettingsDialog(window.db)
+    assert dialog.minimumWidth() <= 360  # nothing in it forces the window wide; long wording wraps
+    wording = next(label for label in dialog.findChildren(QLabel) if label.text().startswith("When a Teams meeting starts"))
+    assert wording.wordWrap() and dialog._detect.isChecked()
+    wording.mousePressEvent(None)  # clicking the words is clicking the box
+    assert not dialog._detect.isChecked()
 
 
 def test_settings_save_owner_vocabulary_and_thresholds(window):
