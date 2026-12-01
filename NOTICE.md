@@ -23,7 +23,8 @@ The speaker-separation model is included in the install zip unchanged. The other
 | onnx-asr, ONNX Runtime | MIT |
 | faster-whisper, CTranslate2 | MIT |
 | sounddevice | MIT |
-| PyAudioWPatch | Apache-2.0 (as declared by the package) |
+| PyAudioWPatch (Windows only) | Apache-2.0 (as declared by the package) |
+| catap, PyObjC (Mac only) | MIT |
 | soundfile | BSD-3-Clause |
 | soxr | LGPL-2.1-or-later |
 | python-docx | MIT |

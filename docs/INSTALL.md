@@ -2,7 +2,7 @@
 
 Afterword records a meeting on your laptop and turns it into a transcript of who said what. Everything stays on the laptop: nothing joins the call and nothing is uploaded.
 
-This guide is for Windows 10 or 11. The Mac version is not ready yet.
+This guide is for Windows 10 or 11. A Mac version exists but has not been tested yet; see [Mac](#mac-not-tested-yet) at the end.
 
 ## What you need
 
@@ -98,3 +98,19 @@ Each meeting has its own folder under `meetings`. To delete a meeting completely
 | Remote people's words also appear under your name | The microphone is picking up the laptop speakers. The app removes most of this, but a headset avoids it. |
 | "Processing failed" | The recording is kept. Click the meeting in the list to try again. |
 | The app shows "Something went wrong" | The message names a log file. Send that file to whoever supports the app. |
+
+## Mac (not tested yet)
+
+The Mac scripts and the Mac sound capture were written on Windows and have not been run on a Mac. Treat this section as a first try, and expect to report problems.
+
+It needs macOS 14.2 or later on an Apple Silicon Mac.
+
+1. Unzip `Afterword` to a folder you will keep.
+2. Open the `scripts` folder and double-click `install.command`. macOS may refuse the first time because the file came from the internet. If it does, open **System Settings**, then **Privacy & Security**, and choose **Open Anyway** for it.
+3. Wait for **Setup is finished**.
+4. Start the app the same way with `Start Afterword.command` in the `Afterword` folder. A Terminal window stays open while the app runs.
+5. The first recording should make macOS ask for two permissions: the microphone, and recording system audio. Both requests name **Terminal**, because Terminal started the app. Allow both.
+
+If the computer sound bar never moves, the system-audio permission was probably refused; macOS then records silence without saying so. Open **System Settings**, then **Privacy & Security**, find the setting for recording system audio, allow Terminal, and start the app again.
+
+On a Mac, recordings and saved voices are in `~/Library/Application Support/Afterword`.

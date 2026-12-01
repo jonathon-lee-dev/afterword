@@ -294,11 +294,11 @@ Tables: `people(id, name, is_owner)`, `voiceprints(id, person_id, embedding, tra
 app/
   main.py     starts the app; unexpected errors go to afterword.log in the data folder
   ui/         main_window.py, record_view.py, processing.py, transcript_view.py (with the naming panel), settings_dialog.py, consent.py
-  capture/    recorder.py, mic.py, system_win.py, system_mac.py (not built yet), mic_check.py
+  capture/    recorder.py, mic.py, system_win.py, system_mac.py (written, not yet run on a Mac), mic_check.py
   pipeline/   __main__.py, run.py, audio.py, transcribe.py, diarize.py, align.py, bleed.py, voiceprints.py, flags.py, vocabulary.py, offline.py
   store/      db.py, paths.py, transcript.py (corrections to a meeting's transcript)
   export/     docx.py, txt.py
-scripts/      setup_models.py, bench.py, score.py, install.bat, package.ps1 (install.command to come with the Mac build)
+scripts/      setup_models.py, bench.py, score.py, install.bat, install.command, package.ps1
 models/       downloaded at setup, not in git
 tests/
 docs/INSTALL.md
@@ -352,7 +352,8 @@ Signed installers are a later phase. For the MVP, ship a zip containing the sour
 - The install script installs `uv`, creates the environment from a locked dependency file, and downloads the speech model. This one-time step needs internet; nothing after it does.
 - The community-1 diarization pipeline is gated on Hugging Face (account, accepted terms, token). The developer downloads it once and includes the folder in the zip, so the person installing needs no account. Its CC-BY-4.0 licence permits this with attribution.
 - A "Start" script (`.bat` on Windows, `.command` on Mac) launches the app.
-- As built for Windows: `scripts\install.bat` does the setup, `Start Afterword.bat` in the top folder launches the app, and `scripts\package.ps1` builds the zip from the committed source plus the diarization model folder. `NOTICE.md` carries the licence attributions. The Mac scripts wait for the Mac capture work.
+- As built for Windows: `scripts\install.bat` does the setup, `Start Afterword.bat` in the top folder launches the app, and `scripts\package.ps1` builds the zip from the committed source plus the diarization model folder. `NOTICE.md` carries the licence attributions.
+- Mac, written but not yet run on a Mac: `scripts/install.command`, `Start Afterword.command`, and computer-sound capture through `catap` in `app/capture/system_mac.py`. If the capture fails, the app records the microphone alone and says why. The first test on a real Mac is still to do, including the two permission prompts and their screenshots for `INSTALL.md`.
 - On Mac, the first recording triggers two permission prompts: microphone and system audio recording. When the app is started from a script, macOS attributes the permission to the program that launched it. `INSTALL.md` needs screenshots of both prompts and of where to re-enable them in System Settings.
 - `INSTALL.md` also carries the capture advice from section 3.2: headset for Teams, table microphone for the board room.
 

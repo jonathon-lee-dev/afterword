@@ -1,8 +1,13 @@
+import sys
+
 import numpy as np
+import pytest
 import soundfile as sf
 
+from app.capture import CaptureError
 from app.capture.mic_check import assess
 from app.capture.recorder import Recorder, TrackWriter, silence_needed
+from app.capture.system_mac import SystemSource, frames_from_buffer, output_devices
 
 RATE = 48_000
 
@@ -90,6 +95,24 @@ def test_recorder_writes_both_tracks_at_each_devices_own_rate(tmp_path):
     # Both files cover the same stretch of time.
     assert abs(mic_info.duration - system_info.duration) < 0.05
     assert abs(mic_info.duration - seconds) < 0.5
+
+
+def test_mac_tap_buffers_become_float_frames():
+    stereo = np.array([[0.5, -0.5], [0.25, 0.0]], dtype=np.float32)
+    assert np.array_equal(frames_from_buffer(stereo.tobytes(), 2, 32, "float"), stereo)
+
+    whole = np.array([16384, -32768, 0], dtype=np.int16)
+    assert np.allclose(frames_from_buffer(whole.tobytes(), 1, 16, "signed_integer")[:, 0], [0.5, -1.0, 0.0])
+
+    assert frames_from_buffer(b"\x00" * 6, 1, 24, "signed_integer") is None  # a format it cannot read
+
+
+def test_mac_capture_says_so_plainly_when_it_cannot_run_here():
+    # On anything but macOS 14.2 or later the microphone-only fallback applies.
+    if sys.platform != "darwin":
+        assert output_devices() == []
+        with pytest.raises(CaptureError, match="microphone is still recorded"):
+            SystemSource()
 
 
 def _speech(level, noise, seconds=5):
