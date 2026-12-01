@@ -2,6 +2,9 @@
 
 A separate process keeps the window responsive, means a crash in a model
 cannot take the app down, and frees the models' memory when processing ends.
+
+The progress sits in a panel in the sidebar, so it stays in view while another
+meeting is being recorded or reviewed. The panel is hidden when nothing is running.
 """
 
 import json
@@ -10,9 +13,11 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, QProcessEnvironment, QTimer, Signal
-from PySide6.QtWidgets import QLabel, QProgressBar, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 
 from app.store.paths import MEETING_JSON, REPO_ROOT
+
+from .widgets import BusyBar
 
 STAGE_TEXT = {
     "load": "Reading the recording",
@@ -53,11 +58,12 @@ def describe(line: str) -> tuple[str | None, str | None]:
     return STAGE_TEXT.get(stage), None
 
 
-class ProcessingView(QWidget):
+class ProcessingView(QFrame):
     finished = Signal(str, bool, str)  # meeting folder, succeeded, error message
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
+        self.setObjectName("card")
         self._process: QProcess | None = None
         self._folder = ""
         self._error = ""
@@ -65,21 +71,32 @@ class ProcessingView(QWidget):
         self._began = 0.0
         self._recording_seconds: float | None = None
 
+        caption = QLabel("PROCESSING")
+        caption.setProperty("role", "caption")
+        self._title = QLabel()
+        self._title.setProperty("role", "strong")
         self._stage = QLabel()
-        self._stage.setWordWrap(True)
         self._elapsed = QLabel()
+        self._elapsed.setProperty("role", "muted")
         self._note = QLabel("Everything runs on this laptop. You can keep working; the transcript opens when it is ready.")
-        self._note.setWordWrap(True)
-        bar = QProgressBar()
-        bar.setRange(0, 0)  # busy indicator: the pipeline reports stages, not percentages
+        self._note.setProperty("role", "muted")
+        self._waiting = QLabel()
+        self._waiting.setProperty("role", "muted")
+        self._waiting.hide()
 
         layout = QVBoxLayout(self)
-        layout.addStretch()
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(6)
+        layout.addWidget(caption)
+        layout.addWidget(self._title)
         layout.addWidget(self._stage)
-        layout.addWidget(bar)
+        layout.addWidget(BusyBar())
+        for label in (self._title, self._stage, self._elapsed, self._note, self._waiting):
+            label.setWordWrap(True)
         layout.addWidget(self._elapsed)
         layout.addWidget(self._note)
-        layout.addStretch()
+        layout.addWidget(self._waiting)
+        self.hide()
 
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -89,12 +106,24 @@ class ProcessingView(QWidget):
     def is_running(self) -> bool:
         return self._process is not None
 
-    def start(self, folder: str, db_path: Path) -> None:
+    def set_compact(self, compact: bool) -> None:
+        """In a short window, drop the standing note so the meetings list keeps its room."""
+        self._note.setVisible(not compact)
+
+    def set_waiting(self, titles: list[str]) -> None:
+        """Name the meetings queued behind the one being processed."""
+        self._waiting.setText("Waiting: " + "; ".join(titles))
+        self._waiting.setVisible(bool(titles))
+
+    def start(self, folder: str, db_path: Path, title: str = "") -> None:
         self._folder, self._error, self._buffer = folder, "", b""
         self._began = time.monotonic()
         self._recording_seconds = self._read_duration(folder)
+        self._title.setText(title)
+        self._title.setVisible(bool(title))
         self._stage.setText("Starting…")
         self._tick()
+        self.show()
 
         process = QProcess(self)
         environment = QProcessEnvironment.systemEnvironment()
@@ -146,6 +175,7 @@ class ProcessingView(QWidget):
         stderr = bytes(self._process.readAllStandardError()).decode("utf-8", errors="replace").strip()
         self._process.deleteLater()
         self._process = None
+        self.hide()
         ok = exit_code == 0 and not self._error
         message = "" if ok else (self._error or (stderr.splitlines()[-1] if stderr else "Processing stopped unexpectedly."))
         self.finished.emit(self._folder, ok, message)
