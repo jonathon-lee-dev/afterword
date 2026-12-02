@@ -16,7 +16,7 @@ Afterword records a meeting on your laptop and turns it into a transcript of who
 - **Points out what to check.** Lines where the speaker looks wrong, people talked over each other, or the words are uncertain get a coloured stripe and a badge saying what to check, such as *Sounds like Priya?* or *Talked over*, with one click to jump to the next. A line whose speaker is in doubt carries its own two answers: accept the suggested speaker, or keep the one it has. Words the vocabulary has already corrected are not flagged.
 - **Lets you fix the transcript.** Play any line, change its speaker, edit or delete it, and add a vocabulary of names and terms it keeps getting wrong.
 - **Deletes meetings.** Each meeting in the list has a **⋯** menu with **Delete meeting…**. Its recording, transcript and exports go to the Recycle Bin, and you choose whether the voices learned from it are forgotten too.
-- **Exports** to Word and plain text.
+- **Copies and exports.** One click copies the whole transcript for pasting into an email or the minutes, or saves it as a Word or text file. Each starts with a heading giving the date, how long the meeting lasted and who spoke.
 - **Light and dark looks.** The app starts with whatever your computer is set to, and a switch at the top left picks one and remembers it.
 - **Fits any window.** In a narrow window the list of meetings and the screen you picked take turns, buttons wrap, and the long panels stack. Settings does the same.
 
