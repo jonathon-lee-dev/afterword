@@ -9,11 +9,14 @@ Afterword records a meeting on your laptop and turns it into a transcript of who
 - **Records two kinds of meeting.** *Own device* is a Teams call joined from this laptop. *Board room* is everyone around one table microphone.
 - **Keeps your voice on its own track.** In a call, your microphone and the computer's sound are recorded separately. Your own lines are always under your name, and the other speakers are separated from clean audio. Sound from the laptop speakers that leaks into your microphone is removed.
 - **Notices Teams meetings.** While the app is open, it offers to record when you join a Teams meeting and stops when you leave. Nothing is recorded until you confirm you have told everyone.
+- **Shows that it is hearing you.** While recording, a clock counts up and a live trace for each track shows that both your microphone and the call are being picked up.
+- **Works while you carry on.** After you press Stop, a panel under the list of meetings shows which step the processing is on and which meetings are waiting. You can record or review another meeting in the meantime.
 - **Remembers voices.** Name a voice once and that person is named automatically in later meetings. Saved voices can be deleted at any time.
-- **Points out what to check.** Lines where the speaker looks wrong, people talked over each other, or the words are uncertain are flagged, with one click to jump to the next.
+- **Points out what to check.** Lines where the speaker looks wrong, people talked over each other, or the words are uncertain are flagged, with one click to jump to the next. A line whose speaker is in doubt carries its own two answers: accept the suggested speaker, or keep the one it has.
 - **Lets you fix the transcript.** Play any line, change its speaker, edit, split or delete it, and add a vocabulary of names and terms it keeps getting wrong.
 - **Exports** to Word and plain text.
-- **Light and dark looks**, and a layout that works in a narrow window.
+- **Light and dark looks.** The app starts with whatever your computer is set to, and a switch at the top left picks one and remembers it.
+- **Fits any window.** In a narrow window the list of meetings and the screen you picked take turns, buttons wrap, and the long panels stack. Settings does the same.
 
 ## Status
 
@@ -36,6 +39,8 @@ uv run python -m app.main                       # start the app
 uv run pytest                                   # run the tests
 ```
 
+The two typefaces the app is set in, Inter and JetBrains Mono, are in `app/assets/fonts` and are loaded from there, so nothing needs installing on the computer.
+
 The speaker-separation model ([pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1)) is gated on Hugging Face. Accept its terms on the model page, then sign in with `hf auth login` or set `HF_TOKEN` before running `setup_models.py`. People installing from the packaged zip do not need an account, because the zip includes that model.
 
 The processing pipeline also runs on its own, on a meeting folder holding `mic.flac`, `system.flac` and `meeting.json`. It blocks network access while it runs.
@@ -57,4 +62,4 @@ Other scripts:
 
 ## Credits
 
-The models and libraries Afterword builds on, and their licences, are listed in [NOTICE.md](NOTICE.md).
+The models, libraries and fonts Afterword builds on, and their licences, are listed in [NOTICE.md](NOTICE.md).

@@ -138,10 +138,10 @@ class LevelTrace(QWidget):
 
     BARS = 56
 
-    def __init__(self, colour_name: str, maximum: int, parent: QWidget | None = None):
+    def __init__(self, colour_name: str, maximum: int, parent: QWidget | None = None, bars: int = BARS):
         super().__init__(parent)
-        self._colour_name, self._maximum = colour_name, maximum
-        self._values: deque[int] = deque(maxlen=self.BARS)
+        self._colour_name, self._maximum, self._bars = colour_name, maximum, bars
+        self._values: deque[int] = deque(maxlen=bars)
         self.setMinimumSize(120, 44)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
@@ -168,11 +168,11 @@ class LevelTrace(QWidget):
         painter.drawRoundedRect(frame, 10, 10)
 
         inner = frame.adjusted(10, 6, -10, -6)
-        step = inner.width() / self.BARS
+        step = inner.width() / self._bars
         bar_width = min(4.0, max(1.5, step - 3))
-        empty = self.BARS - len(self._values)
+        empty = self._bars - len(self._values)
         painter.setPen(Qt.PenStyle.NoPen)
-        for slot in range(self.BARS):
+        for slot in range(self._bars):
             heard = slot >= empty
             level = self._values[slot - empty] if heard else 0
             height = 3 + (inner.height() - 3) * level / self._maximum

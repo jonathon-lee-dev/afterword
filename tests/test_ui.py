@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -18,7 +19,19 @@ from app.ui.main_window import MainWindow, meeting_label
 from app.ui.processing import describe, pipeline_python
 from app.ui.record_view import parse_names, parse_speaker_count
 from app.ui.settings_dialog import SettingsDialog
-from app.ui.transcript_view import CHECK, SPEAKER, TEXT, _SplitDialog, check_text, turn_html, words_before
+from app.ui.transcript_view import (
+    CHECK,
+    OUTLINE_ROLE,
+    SPEAKER,
+    TEXT,
+    TIME,
+    TRACE_BARS,
+    _SplitDialog,
+    check_text,
+    clip_levels,
+    turn_html,
+    words_before,
+)
 from app.ui.widgets import FlowLayout
 
 
@@ -265,6 +278,56 @@ def test_transcript_view_shows_lines_flags_and_names(window, tmp_path):
     assert [table.item(i, SPEAKER).text() for i in range(4)] == ["Alex", "Speaker 1", "Speaker 1", "Speaker 2"]
     assert table.item(2, CHECK).text() == "Sounds like Speaker 2?\nTalked over"
     assert "background-color" in table.item(1, TEXT).data(256)
+
+
+def test_times_and_names_are_outlined(window, tmp_path):
+    folder = _meeting_folder(tmp_path, window.db.owner().id)
+    window.open_transcript(str(folder))
+    table = window.transcript_view._table
+    # A name's outline is the voice's own colour; a time's is grey, darker on a tinted (flagged) line.
+    for row in range(table.rowCount()):
+        name = table.item(row, SPEAKER)
+        assert name.data(OUTLINE_ROLE) == name.foreground().color()
+    assert table.item(0, TIME).data(OUTLINE_ROLE) == theme.colour("line")
+    assert table.item(2, TIME).data(OUTLINE_ROLE) == theme.colour("faint")
+    # The column leaves room for the outline as well as the words.
+    words = table.fontMetrics().horizontalAdvance(table.item(0, SPEAKER).text())
+    assert table.columnWidth(SPEAKER) >= words + 2 * 10 + 2 * 7
+    table.grab()  # draws every cell, outlines included, without an error
+
+
+def test_a_naming_clip_draws_its_sound_as_it_plays(window, tmp_path):
+    folder = _meeting_folder(tmp_path, window.db.owner().id)
+    rate = 16_000
+    sound = np.zeros(8 * rate, "float32")
+    sound[:rate] = 0.5 * np.sin(np.linspace(0, 440 * 2 * np.pi, rate))  # a second of tone, then quiet
+    sf.write(folder / "system.flac", sound, rate)
+    # Each tenth of a second on the record view's scale: about 54 for half of full scale, 0 for silence.
+    levels = clip_levels(folder / "system.flac", 0.0, 2.0)
+    assert len(levels) == 20
+    assert all(53 <= level <= 54 for level in levels[:10]) and levels[10:] == [0] * 10
+    assert clip_levels(folder / "missing.flac", 0.0, 2.0) == []
+
+    window.open_transcript(str(folder))
+    view = window.transcript_view
+    traces = view._clip_traces
+    assert not any(trace.isVisibleTo(view) for trace in traces.values())
+    view.play_clip("S2")
+    assert traces["S2"].isVisibleTo(view) and not traces["S3"].isVisibleTo(view)
+
+    # Stand in for the sound system: move the clock by hand and let the player catch the trace up.
+    player, at = view._player, {"ms": 450}
+    sound_system, player._player = player._player, SimpleNamespace(position=lambda: at["ms"], pause=lambda: None)
+    player._stop_at = 8000
+    player._watch()
+    assert list(traces["S2"]._values) == levels[:5]
+    at["ms"] = 8000
+    player._watch()  # the end: every bar is in, and the trace stays in view
+    assert len(traces["S2"]._values) == TRACE_BARS and traces["S2"].isVisibleTo(view)
+    player._player = sound_system
+
+    view.play_clip("S3")  # another clip takes over
+    assert traces["S3"].isVisibleTo(view) and not traces["S2"].isVisibleTo(view)
 
 
 def test_review_actions_update_the_table_and_the_file(window, tmp_path):

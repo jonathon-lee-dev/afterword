@@ -13,8 +13,8 @@ from .types import SpeakerSegment
 
 @dataclass
 class Diarization:
-    exclusive: list[SpeakerSegment]  # one speaker at a time; used to give words to speakers
-    full: list[SpeakerSegment]  # overlapping speech kept; used later to flag crosstalk
+    exclusive: list[SpeakerSegment]  # one speaker at a time; only saved in the raw output, for reference
+    full: list[SpeakerSegment]  # overlapping speech kept; used for voiceprints, speaker stretches and crosstalk flags
 
 
 class Diarizer:

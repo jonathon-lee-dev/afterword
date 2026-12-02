@@ -1,10 +1,24 @@
 """The transcript, its review tools and the naming panel (plan.md sections 3.3, 8 and 9)."""
 
+import math
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAbstractTextDocumentLayout, QColor, QDesktopServices, QFont, QFontMetrics, QPalette, QPen, QTextDocument
+import numpy as np
+import soundfile as sf
+
+from PySide6.QtCore import QEvent, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (
+    QAbstractTextDocumentLayout,
+    QColor,
+    QDesktopServices,
+    QFont,
+    QFontMetrics,
+    QPainter,
+    QPalette,
+    QPen,
+    QTextDocument,
+)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -34,16 +48,24 @@ from app.store.db import Database
 from app.store.transcript import MeetingTranscript
 
 from . import theme
-from .widgets import FlowLayout
+from .widgets import FlowLayout, LevelTrace
 
 TIME, SPEAKER, TEXT, CHECK = range(4)
 NEW_SPEAKER = "New speaker…"
 
 _PAD_X, _PAD_Y = 10, 8  # space around the words in every cell
+_CHIP_X, _CHIP_Y = 7, 3  # space between a time's or a name's words and the outline round them
+OUTLINE_ROLE = Qt.ItemDataRole.UserRole + 1  # the colour of the outline round a time or a name
 # Below this width the naming panel moves under the transcript, and the words keep at least this much room.
 _STACK_BELOW = 820
 _TEXT_MIN_WIDTH = 240
 _NAMING_WIDTH = 280
+# A naming clip's trace matches the record view's: one bar a tenth of a second, 60 decibels tall, the track's colour.
+_TRACE_STEP = 0.1
+_TRACE_RANGE_DB = 60
+_TRACE_COLOURS = {"mic": "wave_mic", "system": "wave_sys"}
+# Half the record view's bars, so in the narrow card each is as thick as the record view's are.
+TRACE_BARS = 28
 
 
 def _tint(base: QColor, accent: QColor, share: float) -> QColor:
@@ -156,6 +178,36 @@ class _CellDelegate(QStyledItemDelegate):
         return QSize(words.width() + 2 * _PAD_X + 2, words.height() + 2 * _PAD_Y)
 
 
+class _ChipDelegate(_CellDelegate):
+    """Draws a time or a speaker's name inside a thin rounded outline, so each reads as a tag.
+
+    The words sit where they would without the outline, level with the words of the line beside them.
+    """
+
+    def _draw_words(self, painter, options, index) -> None:
+        metrics = QFontMetrics(options.font)
+        words = QRect(
+            options.rect.left() + _PAD_X + _CHIP_X, options.rect.top() + _PAD_Y,
+            metrics.horizontalAdvance(options.text), metrics.height(),
+        )
+        outline = index.data(OUTLINE_ROLE)
+        painter.save()
+        if outline is not None:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(QPen(QColor(outline), 1))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            # Half a pixel in, so the 1 pixel line falls on whole pixels and stays sharp.
+            chip = QRectF(words.adjusted(-_CHIP_X, -_CHIP_Y, _CHIP_X, _CHIP_Y)).adjusted(0.5, 0.5, -0.5, -0.5)
+            painter.drawRoundedRect(chip, 6, 6)
+        painter.setFont(options.font)
+        painter.setPen(options.palette.color(QPalette.ColorRole.Text))
+        painter.drawText(words, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft, options.text)
+        painter.restore()
+
+    def sizeHint(self, option, index) -> QSize:
+        return super().sizeHint(option, index) + QSize(2 * _CHIP_X, 0)
+
+
 class _HtmlDelegate(_CellDelegate):
     """Draws the text column as wrapped rich text."""
 
@@ -215,8 +267,33 @@ class _LineAnswers(QWidget):
         return self._flow.heightForWidth(max(cell_width - 2 * _PAD_X, 50)) + self.GAP
 
 
+def clip_levels(path: Path, start: float, end: float) -> list[int]:
+    """The loudest moment in each tenth of a second of a stretch of a track, on the record view's scale.
+
+    Empty if the track cannot be read: the clip still plays, only without its trace.
+    """
+    try:
+        with sf.SoundFile(str(path)) as audio:
+            rate = audio.samplerate
+            audio.seek(min(max(int(start * rate), 0), audio.frames))
+            samples = audio.read(max(int((end - start) * rate), 0), dtype="float32", always_2d=True)
+    except (OSError, RuntimeError):
+        return []
+    peaks = np.abs(samples).max(axis=1) if samples.size else np.zeros(0, "float32")
+    window = max(int(_TRACE_STEP * rate), 1)
+    levels = []
+    for first in range(0, len(peaks), window):
+        peak = float(peaks[first:first + window].max())
+        decibels = 20 * math.log10(peak) if peak > 0 else -_TRACE_RANGE_DB
+        levels.append(int(max(0.0, min(_TRACE_RANGE_DB, _TRACE_RANGE_DB + decibels))))
+    return levels
+
+
 class ClipPlayer:
-    """Plays one stretch of a track: a line, or a speaker's naming clip."""
+    """Plays one stretch of a track: a line, or a speaker's naming clip.
+
+    Given a level trace, it draws the clip's sound into it as it plays, as the record view does while recording.
+    """
 
     def __init__(self, parent: QWidget):
         self._player = QMediaPlayer(parent)
@@ -228,8 +305,16 @@ class ClipPlayer:
         self._timer = QTimer(parent)
         self._timer.setInterval(30)
         self._timer.timeout.connect(self._watch)
+        self._trace: LevelTrace | None = None
+        self._levels: list[int] = []
+        self._from = 0  # where the clip starts, in milliseconds
+        self._drawn = 0  # how many of the levels are in the trace so far
 
-    def play(self, path: Path, start: float, end: float) -> None:
+    def play(self, path: Path, start: float, end: float, trace: LevelTrace | None = None) -> None:
+        self._trace, self._drawn, self._from = trace, 0, int(start * 1000)
+        self._levels = clip_levels(path, start, end) if trace is not None else []
+        if trace is not None:
+            trace.clear()
         span = (int(start * 1000), int(end * 1000))
         url = QUrl.fromLocalFile(str(path))
         if self._player.source() != url:
@@ -241,7 +326,12 @@ class ClipPlayer:
     def stop(self) -> None:
         self._timer.stop()
         self._stop_at = self._pending = None
+        self._trace = None  # what it has drawn stays in view
         self._player.pause()
+
+    def detach_trace(self) -> None:
+        """Stop drawing into the trace, which is about to go; the sound plays on."""
+        self._trace = None
 
     def _status_changed(self, status) -> None:
         loaded = (QMediaPlayer.MediaStatus.LoadedMedia, QMediaPlayer.MediaStatus.BufferedMedia)
@@ -256,7 +346,17 @@ class ClipPlayer:
         self._timer.start()
 
     def _watch(self) -> None:
-        if self._stop_at is not None and self._player.position() >= self._stop_at:
+        if self._stop_at is None:
+            return
+        position = self._player.position()
+        finished = position >= self._stop_at
+        if self._trace is not None:
+            # One bar for each tenth of a second reached, every one of them on the last call.
+            heard = len(self._levels) if finished else int((position - self._from) / (_TRACE_STEP * 1000)) + 1
+            while self._drawn < min(heard, len(self._levels)):
+                self._trace.setValue(self._levels[self._drawn])
+                self._drawn += 1
+        if finished:
             self.stop()
 
 
@@ -269,6 +369,7 @@ class TranscriptView(QWidget):
         self._transcript: MeetingTranscript | None = None
         self._meeting_id: int | None = None
         self._player = ClipPlayer(self)
+        self._clip_traces: dict[str, LevelTrace] = {}  # each naming card's trace, by speaker
 
         self._table = QTableWidget(0, 4)
         self._table.setHorizontalHeaderLabels(["TIME", "SPEAKER", "WHAT WAS SAID", "CHECK"])
@@ -296,6 +397,9 @@ class TranscriptView(QWidget):
         header.sectionResized.connect(lambda *_: self._row_fit.start())
         self._table.setItemDelegate(_CellDelegate(self._table))
         self._table.setItemDelegateForColumn(TEXT, _HtmlDelegate(self._table))
+        chips = _ChipDelegate(self._table)
+        self._table.setItemDelegateForColumn(TIME, chips)
+        self._table.setItemDelegateForColumn(SPEAKER, chips)
         self._table.cellDoubleClicked.connect(self._double_clicked)
         self._table.itemSelectionChanged.connect(self._update_buttons)
         self._fitting = False
@@ -486,9 +590,13 @@ class TranscriptView(QWidget):
                 if column == TIME:
                     item.setFont(fixed)
                     item.setForeground(theme.colour("ink_2" if background else "muted"))
+                    # A grey box; a shade darker on a tinted line, where the usual grey would fade into the tint.
+                    item.setData(OUTLINE_ROLE, theme.colour("faint" if background else "line"))
                 elif column == SPEAKER:
                     item.setFont(strong)
-                    item.setForeground(colours.get(turn["speaker"], theme.colour("ink")))
+                    speaker_colour = colours.get(turn["speaker"], theme.colour("ink"))
+                    item.setForeground(speaker_colour)
+                    item.setData(OUTLINE_ROLE, speaker_colour)  # the box takes the voice's own colour
                 elif column == TEXT:
                     item.setData(Qt.ItemDataRole.UserRole, turn_html(turn, threshold, highlight))
                     item.setToolTip("Double-click to edit")
@@ -538,6 +646,8 @@ class TranscriptView(QWidget):
         action()
 
     def _draw_naming(self, names: dict[str, str], colours: dict[str, QColor]) -> None:
+        self._player.detach_trace()  # the cards, traces and all, are made afresh
+        self._clip_traces = {}
         while self._naming.count():
             item = self._naming.takeAt(0)
             widget = item.widget()
@@ -589,6 +699,12 @@ class TranscriptView(QWidget):
             controls.addWidget(play)
             controls.addWidget(save)
             layout.addLayout(controls)
+            # The clip's sound as it plays, under the buttons so they stay put when it appears.
+            trace = LevelTrace(_TRACE_COLOURS.get(speaker["track"], "wave_sys"), _TRACE_RANGE_DB, bars=TRACE_BARS)
+            trace.setAccessibleName("Clip sound level")
+            trace.hide()
+            layout.addWidget(trace)
+            self._clip_traces[speaker["id"]] = trace
             self._naming.addWidget(card)
 
     def _update_buttons(self) -> None:
@@ -628,7 +744,10 @@ class TranscriptView(QWidget):
     def play_clip(self, speaker_id: str) -> None:
         speaker = self._transcript.speaker(speaker_id)
         clip = speaker["clip"]
-        self._player.play(self._transcript.track_file(speaker["track"]), clip["start"], clip["end"])
+        trace = self._clip_traces.get(speaker_id)
+        for other in self._clip_traces.values():
+            other.setVisible(other is trace)  # only the clip playing now shows its sound
+        self._player.play(self._transcript.track_file(speaker["track"]), clip["start"], clip["end"], trace)
 
     def edit_text(self) -> None:
         row = self.current_row()
