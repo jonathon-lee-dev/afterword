@@ -4,11 +4,24 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QFont, QFontMetrics, QGuiApplication, QPainter, QPen
+from PySide6.QtCore import QEvent, QFile, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QGuiApplication,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QPixmap,
+    QShortcut,
+)
+from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QInputDialog,
@@ -16,42 +29,84 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QSplitter,
     QStackedWidget,
     QStyle,
     QStyledItemDelegate,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
 from app.capture import teams
 from app.store.db import Database, Meeting
-from app.store.paths import DB_FILE, MEETING_JSON, TRANSCRIPT_JSON, app_data_dir
+from app.store.paths import DB_FILE, MEETING_JSON, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir
 from app.store.transcript import MeetingTranscript
 
 from . import theme
+from .badges import draw_badge
 from .consent import withdraw_offer
 from .processing import ProcessingView
 from .record_view import COUNT_PROMPTS, MODE_LABELS, RecordView, parse_speaker_count
 from .settings_dialog import SettingsDialog
 from .transcript_view import TranscriptView
 
+# Every meeting in the list carries a badge saying where it is: its words, its colour and its icon.
+# The icon tells the states apart without colour. The words also go in the list's text, after
+# a "·", so they are in lower case here; the badge shows them in sentence case.
+# "waiting" and "interrupted" are not stored: see meeting_status().
 STATUS_TEXT = {
     "recording": "recording",
+    "waiting": "waiting",
     "recorded": "not processed yet",
     "processing": "processing",
-    "done": "",
+    "done": "processed",
     "failed": "processing failed",
+    "interrupted": "interrupted",
 }
 
-# The colours of a meeting's status chip in the list: background, then text.
-STATUS_COLOURS = {
-    "recording": ("doubt_bg", "doubt_ink"),
-    "processing": ("info_bg", "info_ink"),
-    "failed": ("cross_bg", "cross_ink"),
+STATUS_INKS = {
+    "recording": "doubt_ink",
+    "waiting": "info_ink",
+    "recorded": "ink_2",
+    "processing": "info_ink",
+    "done": "ok_ink",  # green, for finished and fine; the accent is blue, like waiting and processing
+    "failed": "cross_ink",
+    "interrupted": "cross_ink",
 }
+
+# A badge's background, where it is not the usual light wash of its own colour.
+STATUS_WASHES = {
+    "done": "accent_soft",  # green words on the app's pale blue
+}
+
+STATUS_ICONS = {
+    "recording": "dot",  # pulses while recording
+    "waiting": "clock",
+    "recorded": "ring",
+    "processing": "spinner",  # turns while processing
+    "done": "check",
+    "failed": "alert",
+    "interrupted": "alert",
+}
+
+# What clicking does, for the tooltip.
+STATUS_HINTS = {
+    "recording": "Recording now. Click to see the recording.",
+    "waiting": "Recorded. It is processed as soon as the meeting before it is done.",
+    "recorded": "Recorded but not processed yet. Click to process it.",
+    "processing": "Being processed now. Its progress is shown below the list.",
+    "done": "Processed. Click to open the transcript.",
+    "failed": "Processing failed. The recording is kept: click to try again.",
+    "interrupted": "The app closed before this meeting was finished. The recording is kept: click to process it.",
+}
+
+ANIMATED = {"recording", "processing"}
+ANIMATION_MS = 50  # 20 frames a second, and only while a badge is moving
+ANIMATION_STEPS = 32  # frames to one breath of the recording light or one turn of the spinner
 
 # How often to look for a Teams meeting. A reading takes about 0.03 ms outside a meeting
 # (one registry read) and 0.3 ms in one (plus the window titles), so ten a second is cheap.
@@ -72,23 +127,137 @@ def meeting_when(meeting: Meeting) -> str:
         return Path(meeting.folder).name
 
 
+def is_meeting_folder(folder: Path) -> bool:
+    """Whether a folder looks like one the app made for a meeting, so deleting it cannot take
+    anything else with it if the database ever points somewhere unexpected."""
+    names = [MEETING_JSON, TRANSCRIPT_JSON, *TRACK_FILES.values()]
+    return any((folder / name).is_file() for name in names)
+
+
+def confirm_delete(parent: QWidget, when: str, voices: list[str]) -> tuple[bool, bool]:
+    """Ask before deleting a meeting. Returns (delete it, also forget the voices saved from it)."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setWindowTitle("Delete meeting")
+    box.setText(f"Delete the meeting on {when}?")
+    box.setInformativeText(
+        "Its recording, transcript and exported files go to the Recycle Bin, where you can restore them "
+        "until it is emptied. It leaves the list straight away."
+    )
+    forget = None
+    if voices:
+        names = ", ".join(voices)
+        forget = QCheckBox(f"Also forget the voices learned from it ({names})")
+        forget.setToolTip(
+            "Left unticked, these people are still named automatically in later meetings. "
+            "Ticked, only their voiceprints from this meeting are deleted."
+        )
+        box.setCheckBox(forget)
+    delete = box.addButton("Delete", QMessageBox.ButtonRole.DestructiveRole)
+    cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setDefaultButton(cancel)
+    box.exec()
+    return box.clickedButton() is delete, bool(forget and forget.isChecked())
+
+
 def meeting_kind(meeting: Meeting) -> str:
     return MODE_LABELS.get(meeting.mode, "").split(" (")[0]
 
 
-def meeting_label(meeting: Meeting) -> str:
-    status = STATUS_TEXT.get(meeting.status, meeting.status or "")
-    return f"{meeting_when(meeting)}\n{meeting_kind(meeting)}{' · ' + status if status else ''}"
+def meeting_status(meeting: Meeting, queued: bool = False, recording: bool = True, processing: bool = True) -> str:
+    """The badge to show, from the stored status and what is happening now.
+
+    `queued`: the meeting is in line behind the one being processed, so it is "waiting" (also when
+    it is being processed again). `recording` and `processing`: this meeting is the one being
+    recorded, or processed, right now. One stored as recording or processing that is not (the app
+    closed part way) is "interrupted"."""
+    status = meeting.status or ""
+    if queued and status != "recording":
+        return "waiting"
+    if (status == "recording" and not recording) or (status == "processing" and not processing):
+        return "interrupted"
+    return status
+
+
+def meeting_label(meeting: Meeting, status: str | None = None) -> str:
+    text = STATUS_TEXT.get(status or meeting.status, status or meeting.status or "")
+    return f"{meeting_when(meeting)}\n{meeting_kind(meeting)}{' · ' + text if text else ''}"
+
+
+def trash_icon(colour_name: str = "doubt_ink", size: int = 16) -> QIcon:
+    """A bin, drawn in one of the look's colours, for the Delete action."""
+    scale = 3  # drawn large, so it stays sharp on a high-resolution screen
+    pixmap = QPixmap(size * scale, size * scale)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.scale(scale * size / 16, scale * size / 16)
+    pen = QPen(theme.colour(colour_name), 1.4)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.drawLine(QPointF(2.8, 4.4), QPointF(13.2, 4.4))  # the lid
+    painter.drawPolyline([QPointF(6.2, 4.4), QPointF(6.2, 2.6), QPointF(9.8, 2.6), QPointF(9.8, 4.4)])  # its handle
+    painter.drawPolyline([QPointF(4.2, 4.4), QPointF(5.0, 13.4), QPointF(11.0, 13.4), QPointF(11.8, 4.4)])  # the bin
+    painter.drawLine(QPointF(6.9, 6.9), QPointF(6.9, 11.0))
+    painter.drawLine(QPointF(9.1, 6.9), QPointF(9.1, 11.0))
+    painter.end()
+    pixmap.setDevicePixelRatio(scale)
+    return QIcon(pixmap)
+
+
+def show_menu(menu: QMenu, position: QPoint) -> None:
+    """Open a menu and wait until it closes. A function of its own, so tests can stand in for it."""
+    menu.exec(position)
+
+
+def menu_style() -> str:
+    """The look of a meeting's menu, in the current look's colours."""
+    colour = lambda name: theme.colour(name).name()  # noqa: E731
+    return (
+        f"QMenu {{ background: {colour('panel')}; color: {colour('ink')}; border: 1px solid {colour('line')}; padding: 4px; }}"
+        f"QMenu::item {{ padding: 6px 16px 6px 8px; border-radius: 5px; }}"
+        f"QMenu::item:selected {{ background: {colour('raised')}; color: {colour('ink')}; }}"
+        "QMenu::icon { padding-left: 8px; }"
+    )
 
 
 class _MeetingDelegate(QStyledItemDelegate):
-    """Draws a meeting in the list: when it was, what kind, and a chip for a status worth knowing."""
+    """Draws a meeting in the list: when it was, what kind, a badge saying where it is, and a "⋯"
+    button at the right that opens the meeting's menu."""
 
     PAD, GAP = 8, 4
+    MORE_WIDTH, MORE_HEIGHT = 26, 22  # the "⋯" button
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.phase = 0.0  # 0 to 1, moved on by the main window while a badge is animated
+        self.hover_more = -1  # the row whose "⋯" button the pointer is over
+        self.menu_row = -1  # the row whose menu is open, so its button stays lit
+
+    @classmethod
+    def more_rect(cls, rect: QRect) -> QRectF:
+        """Where the "⋯" button is in a row: at the right, halfway down the meeting's box."""
+        box = QRectF(rect).adjusted(0.5, 0.5, -0.5, -cls.GAP - 0.5)
+        top = box.center().y() - cls.MORE_HEIGHT / 2
+        return QRectF(box.right() - 4 - cls.MORE_WIDTH, top, cls.MORE_WIDTH, cls.MORE_HEIGHT)
+
+    def _paint_more(self, painter: QPainter, area: QRectF, active: bool) -> None:
+        if active:
+            shade = QColor(theme.colour("ink"))
+            shade.setAlphaF(0.1)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(shade)
+            painter.drawRoundedRect(area, 6, 6)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(theme.colour("ink" if active else "muted"))
+        centre = area.center()
+        for step in (-5, 0, 5):
+            painter.drawEllipse(QPointF(centre.x() + step, centre.y()), 1.7, 1.7)
 
     def sizeHint(self, option, index) -> QSize:
         line = option.fontMetrics.height()
-        return QSize(120, line * 2 + 4 + 2 * self.PAD + self.GAP)
+        return QSize(120, line * 2 + 6 + 2 * self.PAD + self.GAP)
 
     def paint(self, painter: QPainter, option, index) -> None:
         when, kind, status, status_text = index.data(_DETAILS)
@@ -105,35 +274,33 @@ class _MeetingDelegate(QStyledItemDelegate):
             painter.drawRoundedRect(box, 8, 8)
 
         left, width = box.left() + 10, box.width() - 20
+        more = self.more_rect(option.rect)
+        self._paint_more(painter, more, index.row() in (self.hover_more, self.menu_row))
         strong = QFont(option.font)
         strong.setWeight(QFont.Weight.DemiBold)
         metrics = QFontMetrics(strong)
         painter.setFont(strong)
         painter.setPen(theme.colour("ink"))
         top = box.top() + self.PAD
-        painter.drawText(QRectF(left, top, width, metrics.height()), Qt.AlignmentFlag.AlignVCenter,
-                         metrics.elidedText(when, Qt.TextElideMode.ElideRight, int(width)))
+        room = int(more.left() - 4 - left)  # the date stops short of the "⋯" button
+        painter.drawText(QRectF(left, top, room, metrics.height()), Qt.AlignmentFlag.AlignVCenter,
+                         metrics.elidedText(when, Qt.TextElideMode.ElideRight, room))
 
         small = QFont(option.font)
         small.setPointSizeF(max(option.font.pointSizeF() - 0.5, 7))
         metrics = QFontMetrics(small)
-        top += option.fontMetrics.height() + 4
+        top += option.fontMetrics.height() + 6
         painter.setFont(small)
         painter.setPen(theme.colour("muted"))
         painter.drawText(QRectF(left, top, width, metrics.height()), Qt.AlignmentFlag.AlignVCenter, kind)
         if status_text:
-            background, ink = STATUS_COLOURS.get(status, ("chip_bg", "ink_2"))
-            small.setWeight(QFont.Weight.DemiBold)
-            metrics = QFontMetrics(small)
-            chip = QRectF(left + metrics.horizontalAdvance(kind) + 8, top - 1, metrics.horizontalAdvance(status_text) + 14, metrics.height() + 2)
-            chip.setRight(min(chip.right(), box.right() - 6))
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(theme.colour(background))
-            painter.drawRoundedRect(chip, 4, 4)
-            painter.setFont(small)
-            painter.setPen(theme.colour(ink))
-            painter.drawText(chip, Qt.AlignmentFlag.AlignCenter,
-                             metrics.elidedText(status_text, Qt.TextElideMode.ElideRight, int(chip.width() - 8)))
+            label = QFont(small)
+            label.setWeight(QFont.Weight.Medium)  # as the transcript's badges: a filled badge needs no extra weight
+            draw_badge(
+                painter, left + metrics.horizontalAdvance(kind) + 8, top - 2, status_text[:1].upper() + status_text[1:],
+                label, STATUS_INKS.get(status, "ink_2"), STATUS_ICONS.get(status, "ring"),
+                phase=self.phase, max_right=box.right() - 6, wash=STATUS_WASHES.get(status),
+            )
         painter.restore()
 
 
@@ -147,6 +314,8 @@ class MainWindow(QMainWindow):
         # The look follows the computer's own setting until one is picked with the switch.
         theme.apply(QApplication.instance(), self.db.get_setting(theme.THEME_SETTING) or theme.system_theme())
         self._queue: list[str] = []  # recorded meetings waiting for the pipeline
+        self._recording_folder: str | None = None  # the meeting being recorded now, if any
+        self._processing_folder: str | None = None  # the meeting being processed now, if any
         self._probe = None  # set by watch_meetings()
         self._detector = teams.MeetingDetector()
         self._meeting_timer = QTimer(self)
@@ -185,10 +354,22 @@ class MainWindow(QMainWindow):
         caption.setProperty("role", "caption")
         caption.setFont(theme.spaced_capitals(caption.font()))
         self._list = QListWidget()
-        self._list.setItemDelegate(_MeetingDelegate(self._list))
+        self._delegate = _MeetingDelegate(self._list)
+        self._list.setItemDelegate(self._delegate)
+        self._frame = 0
+        self._animation = QTimer(self)  # runs only while a meeting is recording or processing
+        self._animation.setInterval(ANIMATION_MS)
+        self._animation.timeout.connect(self._animate_badges)
         self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._list.viewport().setAttribute(Qt.WidgetAttribute.WA_Hover)
         self._list.itemClicked.connect(self._meeting_clicked)
+        # Each meeting's "⋯" button opens its menu; the list's viewport handles the clicks on it.
+        self._list.viewport().setMouseTracking(True)
+        self._list.viewport().installEventFilter(self)
+        # Or select a meeting and press Delete.
+        delete_key = QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), self._list)
+        delete_key.setContext(Qt.ShortcutContext.WidgetShortcut)
+        delete_key.activated.connect(self._delete_current)
         self.processing_view = ProcessingView()
         self.processing_view.finished.connect(self._processing_finished)
         self._settings = QPushButton("Settings")
@@ -298,14 +479,138 @@ class MainWindow(QMainWindow):
 
     def refresh_meetings(self) -> None:
         self._list.clear()
+        moving = False
         for meeting in self.db.meetings():
-            item = QListWidgetItem(meeting_label(meeting))
+            status = meeting_status(
+                meeting,
+                queued=meeting.folder in self._queue,
+                recording=meeting.folder == self._recording_folder,
+                processing=meeting.folder == self._processing_folder,
+            )
+            moving = moving or status in ANIMATED
+            item = QListWidgetItem(meeting_label(meeting, status))
             item.setData(Qt.ItemDataRole.UserRole, meeting.id)
-            status = STATUS_TEXT.get(meeting.status, meeting.status or "")
-            item.setData(_DETAILS, (meeting_when(meeting), meeting_kind(meeting), meeting.status, status))
+            item.setData(_DETAILS, (meeting_when(meeting), meeting_kind(meeting), status, STATUS_TEXT.get(status, status)))
+            item.setToolTip(STATUS_HINTS.get(status, ""))
             self._list.addItem(item)
             if meeting.id == self._selected_id:
                 self._list.setCurrentItem(item)
+        if moving and not self._animation.isActive():
+            self._animation.start()
+        elif not moving:
+            self._animation.stop()
+            self._delegate.phase = 0.0
+
+    def _animate_badges(self) -> None:
+        self._frame = (self._frame + 1) % ANIMATION_STEPS
+        self._delegate.phase = self._frame / ANIMATION_STEPS
+        self._list.viewport().update()
+
+    # A meeting's "⋯" button and menu
+
+    def _more_at(self, point: QPoint) -> int:
+        """The row whose "⋯" button is at this point in the list, or -1."""
+        index = self._list.indexAt(point)
+        if not index.isValid():
+            return -1
+        area = self._delegate.more_rect(self._list.visualRect(index))
+        return index.row() if area.contains(QPointF(point)) else -1
+
+    def _set_hover_more(self, row: int) -> None:
+        if row != self._delegate.hover_more:
+            self._delegate.hover_more = row
+            self._list.viewport().update()
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self._list.viewport():
+            kind = event.type()
+            if kind in (QEvent.Type.MouseMove, QEvent.Type.HoverMove):
+                self._set_hover_more(self._more_at(event.position().toPoint()))
+            elif kind in (QEvent.Type.Leave, QEvent.Type.HoverLeave):
+                self._set_hover_more(-1)
+            elif kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease, QEvent.Type.MouseButtonDblClick):
+                row = self._more_at(event.position().toPoint())
+                if row >= 0:
+                    # The button's click is its own: it neither selects the meeting nor opens it.
+                    if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+                        self._open_meeting_menu(row)
+                    return True
+            elif kind == QEvent.Type.ToolTip and self._more_at(event.pos()) >= 0:
+                QToolTip.showText(event.globalPos(), "More actions", self._list.viewport())
+                return True
+        return super().eventFilter(watched, event)
+
+    def meeting_menu(self, meeting_id: int) -> QMenu:
+        """The menu behind a meeting's "⋯" button."""
+        menu = QMenu(self)
+        menu.setStyleSheet(menu_style())
+        delete = menu.addAction(trash_icon(), "Delete meeting…")
+        delete.triggered.connect(lambda: self.delete_meeting(meeting_id))
+        return menu
+
+    def _open_meeting_menu(self, row: int) -> None:
+        item = self._list.item(row)
+        if item is None:
+            return
+        menu = self.meeting_menu(item.data(Qt.ItemDataRole.UserRole))
+        area = self._delegate.more_rect(self._list.visualItemRect(item))
+        # Under the button, lined up with its right edge.
+        corner = QPoint(int(area.right()) - menu.sizeHint().width(), int(area.bottom()) + 4)
+        self._delegate.menu_row = row
+        self._list.viewport().update()
+        show_menu(menu, self._list.viewport().mapToGlobal(corner))
+        self._delegate.menu_row = -1
+        self._list.viewport().update()
+
+    def _delete_current(self) -> None:
+        item = self._list.currentItem()
+        if item is not None:
+            self.delete_meeting(item.data(Qt.ItemDataRole.UserRole))
+
+    def delete_meeting(self, meeting_id: int) -> bool:
+        """Delete a meeting, once confirmed: its folder (recordings, transcript, exports) goes to the
+        Recycle Bin and it leaves the list. The voices saved from it are kept unless the person
+        ticks the box to forget them too. Returns whether it was deleted."""
+        meeting = self._meeting(meeting_id)
+        if meeting is None:
+            return False
+        if meeting.folder == self._recording_folder:
+            QMessageBox.information(self, "Still recording", "This meeting is being recorded. Stop the recording first, then delete it.")
+            return False
+        if meeting.folder == self._processing_folder:
+            QMessageBox.information(self, "Still processing", "This meeting is being processed. Wait until it has finished, then delete it.")
+            return False
+        delete, forget = confirm_delete(self, meeting_when(meeting), self.db.meeting_voices(meeting.id))
+        if not delete:
+            return False
+
+        folder = Path(meeting.folder)
+        self._release_audio()  # Windows will not move a file the player still has open
+        if folder.is_dir() and is_meeting_folder(folder) and not QFile.moveToTrash(str(folder)):
+            QMessageBox.warning(
+                self, "Could not delete the meeting",
+                f"The folder could not be moved to the Recycle Bin:\n{folder}\n\n"
+                "Close any program that has one of its files open, such as an exported transcript, and try again.",
+            )
+            return False
+        self.db.delete_meeting(meeting.id, forget_voices=forget)
+        if meeting.folder in self._queue:
+            self._queue.remove(meeting.folder)
+            self._show_waiting()
+        if self._selected_id == meeting.id or self._stack.currentWidget() is self.transcript_view and self._showing(meeting.folder):
+            self.show_record()
+        self.refresh_meetings()
+        return True
+
+    def _showing(self, folder: str) -> bool:
+        transcript = self.transcript_view.transcript()
+        return transcript is not None and transcript.folder == Path(folder)
+
+    def _release_audio(self) -> None:
+        """Stop any clip and let go of the file it came from."""
+        for player in self.transcript_view.findChildren(QMediaPlayer):
+            player.stop()
+            player.setSource(QUrl())
 
     def _meeting(self, meeting_id: int) -> Meeting | None:
         return next((m for m in self.db.meetings() if m.id == meeting_id), None)
@@ -413,9 +718,11 @@ class MainWindow(QMainWindow):
 
     def _recording_started(self, folder: str) -> None:
         self.db.add_meeting(Path(folder), datetime.now().astimezone().isoformat(timespec="seconds"), self.record_view.mode, "recording")
+        self._recording_folder = folder
         self.refresh_meetings()
 
     def _recorded(self, folder: str) -> None:
+        self._recording_folder = None
         meeting = self._meeting_for(folder)
         if meeting:
             self.db.set_meeting_status(meeting.id, "recorded")
@@ -450,6 +757,7 @@ class MainWindow(QMainWindow):
         meeting = self._meeting_for(folder)
         if meeting:
             self.db.set_meeting_status(meeting.id, "processing")
+        self._processing_folder = folder
         self.refresh_meetings()
         self._show_waiting()
         # The progress shows in the sidebar; the view in front stays where it is.
@@ -460,6 +768,7 @@ class MainWindow(QMainWindow):
         self.processing_view.set_waiting([meeting_when(m) for m in waiting if m])
 
     def _processing_finished(self, folder: str, ok: bool, message: str) -> None:
+        self._processing_folder = None
         meeting = self._meeting_for(folder)
         if meeting:
             self.db.set_meeting_status(meeting.id, "done" if ok else "failed")

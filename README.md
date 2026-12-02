@@ -11,9 +11,11 @@ Afterword records a meeting on your laptop and turns it into a transcript of who
 - **Notices Teams meetings.** While the app is open, it offers to record when you join a Teams meeting and stops when you leave. Nothing is recorded until you confirm you have told everyone.
 - **Shows that it is hearing you.** While recording, a clock counts up and a live trace for each track shows that both your microphone and the call are being picked up.
 - **Works while you carry on.** After you press Stop, a panel under the list of meetings shows which step the processing is on and which meetings are waiting. You can record or review another meeting in the meantime.
-- **Remembers voices.** Name a voice once and that person is named automatically in later meetings. Saved voices can be deleted at any time.
-- **Points out what to check.** Lines where the speaker looks wrong, people talked over each other, or the words are uncertain are flagged, with one click to jump to the next. A line whose speaker is in doubt carries its own two answers: accept the suggested speaker, or keep the one it has.
-- **Lets you fix the transcript.** Play any line, change its speaker, edit, split or delete it, and add a vocabulary of names and terms it keeps getting wrong.
+- **Shows where every meeting is.** Each meeting in the list has a badge: *Recording*, *Waiting*, *Not processed yet*, *Processing*, *Processed*, *Processing failed* or *Interrupted* (the app closed part way; the recording is kept). Each has its own icon as well as its own colour, and hovering over a meeting says what clicking it does.
+- **Remembers voices.** Name a voice once and that person is named automatically in later meetings. Each named person has their own coloured dot in the transcript. Saved voices can be deleted at any time.
+- **Points out what to check.** Lines where the speaker looks wrong, people talked over each other, or the words are uncertain get a coloured stripe and a badge saying what to check, such as *Sounds like Priya?* or *Talked over*, with one click to jump to the next. A line whose speaker is in doubt carries its own two answers: accept the suggested speaker, or keep the one it has. Words the vocabulary has already corrected are not flagged.
+- **Lets you fix the transcript.** Play any line, change its speaker, edit or delete it, and add a vocabulary of names and terms it keeps getting wrong.
+- **Deletes meetings.** Each meeting in the list has a **⋯** menu with **Delete meeting…**. Its recording, transcript and exports go to the Recycle Bin, and you choose whether the voices learned from it are forgotten too.
 - **Exports** to Word and plain text.
 - **Light and dark looks.** The app starts with whatever your computer is set to, and a switch at the top left picks one and remembers it.
 - **Fits any window.** In a narrow window the list of meetings and the screen you picked take turns, buttons wrap, and the long panels stack. Settings does the same.
@@ -57,6 +59,7 @@ Other scripts:
 | `scripts/bench.py` | Times each stage of the pipeline on a meeting folder. |
 | `scripts/package.ps1` | Builds the zip to hand to someone installing Afterword. |
 | `scripts/make_icon.py`, `scripts/make_shortcut.ps1` | Draw the app icon and make the Windows shortcuts. |
+| `scripts/make_shots.py` | Draws the pictures in `docs/images` from an invented meeting, never your own; `--check` draws every look and window size for checking a change. |
 
 [plan.md](plan.md) is the build plan. It covers the design, the accuracy approach, the data layout and the repository layout.
 

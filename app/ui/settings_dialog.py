@@ -71,12 +71,11 @@ class SettingsDialog(QDialog):
 
         # Vocabulary
         self._vocabulary = QTableWidget(0, 2)
-        self._vocabulary.setHorizontalHeaderLabels(["THE APP WRITES", "ALWAYS WRITE"])
+        self._vocabulary.setHorizontalHeaderLabels(["The app writes", "Always write"])  # sentence case, as the transcript's
         header = self._vocabulary.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setHighlightSections(False)
-        header.setFont(theme.spaced_capitals(header.font()))
         self._vocabulary.verticalHeader().setVisible(False)
         self._vocabulary.verticalHeader().setDefaultSectionSize(34)
         self._vocabulary.setShowGrid(False)

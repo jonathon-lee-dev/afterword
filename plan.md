@@ -64,7 +64,7 @@ The transcript view doubles as a correction tool:
 
 - Click any line to hear it.
 - Edit a line's text.
-- Change one line's speaker, or split a line at the cursor and give each half a speaker.
+- Change one line's speaker. (Splitting a line in two was built and then dropped: not needed.)
 - Merge two speakers that are really one person. As built: give both the same name in the naming panel.
 - "Next flagged" button to jump through the doubtful passages from 3.2. As built: a line whose speaker is in doubt carries its own "Accept suggestion" and "Speaker is right" buttons, under its words.
 
@@ -300,7 +300,7 @@ Tables: `people(id, name, is_owner)`, `voiceprints(id, person_id, embedding, tra
 app/
   main.py     starts the app and sets its icon; unexpected errors go to afterword.log in the data folder
   assets/     afterword.ico, the app icon, drawn by scripts/make_icon.py; fonts/, the Inter and JetBrains Mono typefaces and their licences
-  ui/         main_window.py, record_view.py, processing.py, transcript_view.py (with the naming panel), settings_dialog.py, consent.py, theme.py (light and dark looks), widgets.py (level trace, Record button, wrapping row)
+  ui/         main_window.py, record_view.py, processing.py, transcript_view.py (with the naming panel), settings_dialog.py, consent.py, theme.py (light and dark looks), widgets.py (level trace, Record button, wrapping row), badges.py (the one badge painter: a small box with 5 pixel corners, a light wash and thin edge of one colour, and an optional drawn icon; every meeting in the list has one, with an icon: recording, waiting, not processed yet, processing, processed, processing failed, interrupted)
   capture/    recorder.py, mic.py, system_win.py, system_mac.py (written, not yet run on a Mac), mic_check.py, teams.py (notices Teams meetings, Windows)
   pipeline/   __main__.py, run.py, audio.py, transcribe.py, diarize.py, align.py, bleed.py, voiceprints.py, flags.py, vocabulary.py, offline.py
   store/      db.py, paths.py, transcript.py (corrections to a meeting's transcript)

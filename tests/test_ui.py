@@ -23,20 +23,19 @@ from app.ui.record_view import parse_names, parse_speaker_count
 from app.ui import transcript_view as transcript_module
 from app.ui.settings_dialog import SettingsDialog
 from app.ui.transcript_view import (
+    AVATAR_ROLE,
     BADGES_ROLE,
     CHECK,
-    DOT_ROLE,
     SPEAKER,
     STRIPE_ROLE,
     TEXT,
     TIME,
     TRACE_BARS,
-    _SplitDialog,
     check_badges,
     check_text,
     clip_levels,
+    initials,
     turn_html,
-    words_before,
 )
 from app.ui.widgets import FlowLayout
 
@@ -145,14 +144,6 @@ def test_doubtful_words_are_highlighted_and_text_is_escaped():
     assert turn_html(turn, 0.7, "#ffee99") == 'Yes <span style="background-color:#ffee99">&lt;and&gt;</span> clear.'
     assert check_text({"flags": ["speaker-doubt", "crosstalk"], "suggested_speaker": "S3"}, {"S3": "Tom"}) == "Sounds like Tom?\nTalked over"
     assert check_badges({"flags": ["low-confidence", "speaker-doubt"]}, {}) == [("Speaker unsure", "doubt_ink"), ("Unsure words", "unsure_ink")]
-
-
-def test_split_point_is_the_start_of_the_word_under_the_cursor():
-    text = "It is fine. What about parking?"
-    assert words_before(text, text.index("What")) == 3
-    assert words_before(text, text.index("What") + 2) == 3  # cursor inside "What"
-    assert words_before(text, text.index("What") - 1) == 2  # cursor at the end of "fine."
-    assert (words_before(text, 0), words_before(text, len(text))) == (0, 5)  # the end is still inside "parking?"
 
 
 def test_record_view_lists_devices_and_remembers_the_microphone_per_mode(window):
@@ -302,16 +293,31 @@ def test_flagged_lines_have_a_stripe_and_badges_and_names_a_dot(window, tmp_path
     assert table.item(2, CHECK).data(BADGES_ROLE) == [("Sounds like Speaker 2?", "doubt_ink"), ("Talked over", "cross_ink")]
     assert table.item(1, CHECK).data(BADGES_ROLE) == [("Unsure words", "unsure_ink")]
     assert table.item(0, CHECK).data(BADGES_ROLE) == []
-    # A named voice has a dot in its own colour; one still to be named has an empty ring (no colour).
+    # A named voice has an avatar in its own colour; one still to be named has an empty ring (no colour).
+    # The name itself is in the plain text colour, whoever speaks.
     alex = table.item(0, SPEAKER)
-    assert alex.data(DOT_ROLE) == alex.foreground().color()
-    assert table.item(3, SPEAKER).data(DOT_ROLE) is None
-    # The columns leave room for the dot and the badges as well as the words.
+    assert alex.data(AVATAR_ROLE) == theme.avatar_colour(0)
+    assert table.item(3, SPEAKER).data(AVATAR_ROLE) is None
+    assert {table.item(row, SPEAKER).foreground().color().name() for row in range(4)} == {theme.colour("ink").name()}
+    # The columns leave room for the avatar and the badges with their icons, as well as the words.
     words = table.fontMetrics().horizontalAdvance(table.item(0, SPEAKER).text())
-    assert table.columnWidth(SPEAKER) >= words + 2 * 10 + 8 + 7
+    assert table.columnWidth(SPEAKER) >= words + 2 * 10 + 24 + 8
     badge_words = QFontMetricsF(table.font()).horizontalAdvance("Sounds like Speaker 2?") * 0.9
     assert table.columnWidth(CHECK) >= badge_words + 2 * 8 + 10 + 16
-    table.grab()  # draws every cell, stripes, dots and badges included, without an error
+    table.grab()  # draws every cell, stripes, avatars and badges included, without an error
+
+
+def test_the_table_is_one_typeface_with_initials_icons_and_one_yellow_for_unsure_words(window, tmp_path):
+    assert [initials(name) for name in ("Priya Nair", "Alex", "Mary Anne O'Brien", "  ", "3 people")] == ["PN", "A", "MO", "?", "P"]
+    folder = _meeting_folder(tmp_path, window.db.owner().id)
+    window.open_transcript(str(folder))
+    table = window.transcript_view._table
+    # The time is in the table's own typeface, not a second fixed-width one.
+    assert table.item(0, TIME).font().family() == table.font().family()
+    assert [table.horizontalHeaderItem(column).text() for column in range(4)] == ["Time", "Speaker", "What was said", "Check"]
+    assert all(not table.horizontalHeaderItem(column).icon().isNull() for column in range(4))
+    # The unsure words are marked in the "Unsure words" badge's own yellow.
+    assert theme.colour("unsure_bg").name() in table.item(1, TEXT).data(256)
 
 
 def test_a_line_with_one_flag_is_no_taller_than_one_with_none(window, qapp, tmp_path):
@@ -365,7 +371,7 @@ def test_the_transcript_says_which_meeting_it_is_and_every_bar_fits_on_one_row(w
     assert buttons["again"].parent() is buttons["export"].parent() is view._title.parent().parent()
     assert buttons["play"].parent() is not buttons["export"].parent()
     assert buttons["again"].y() == buttons["export"].y()
-    assert len({buttons[key].y() for key in ("play", "stop", "edit", "speaker", "split", "delete")}) == 1
+    assert len({buttons[key].y() for key in ("play", "stop", "speaker", "delete")}) == 1
     assert buttons["next"].y() == buttons["accept_all"].y()
     window.hide()
 
@@ -426,26 +432,6 @@ def test_review_actions_update_the_table_and_the_file(window, tmp_path):
     assert lines[1].startswith("[00:00:05] Priya:")
     saved = json.loads((folder / "transcript.json").read_text(encoding="utf-8"))
     assert saved["turns"][2]["speaker"] == "S3"
-
-
-def test_split_line_cuts_at_the_cursor_and_selects_the_second_half(window, tmp_path, monkeypatch):
-    folder = _meeting_folder(tmp_path, window.db.owner().id)
-    window.open_transcript(str(folder))
-    view = window.transcript_view
-
-    dialog = _SplitDialog("All good here.")
-    cursor = dialog._text.textCursor()
-    cursor.setPosition(len("All "))
-    dialog._text.setTextCursor(cursor)
-    assert dialog.word_count() == 1
-
-    monkeypatch.setattr(_SplitDialog, "exec", lambda self: True)
-    monkeypatch.setattr(_SplitDialog, "word_count", lambda self: 1)
-    view.select_row(2)
-    view.split_line()
-    assert view._table.rowCount() == 5
-    assert [t["text"] for t in view.transcript.turns[2:4]] == ["All", "good here."]
-    assert view.current_row() == 3
 
 
 def test_delete_line_removes_a_line_that_is_not_speech(window, tmp_path):
@@ -536,7 +522,7 @@ def test_the_record_view_stacks_and_the_toolbars_wrap_in_a_narrow_window(window,
     toolbar = FlowLayout()
     holder = QWidget()
     holder.setLayout(toolbar)
-    for text in ("Play line", "Stop", "Edit text", "Change speaker", "Split line", "Delete line"):
+    for text in ("Play line", "Stop", "Change speaker", "Delete line"):
         toolbar.addWidget(QPushButton(text, holder))
     assert toolbar.heightForWidth(200) > toolbar.heightForWidth(2000)
 
