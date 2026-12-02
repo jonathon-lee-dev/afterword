@@ -52,6 +52,7 @@ from .consent import withdraw_offer
 from .process_dialog import ask_to_process
 from .processing import ProcessingView
 from .record_view import COUNT_PROMPTS, MODE_LABELS, RecordView, parse_speaker_count
+from .pending_view import PendingView
 from .settings_dialog import SettingsDialog
 from .transcript_view import TranscriptView
 
@@ -99,7 +100,7 @@ STATUS_HINTS = {
     "recording": "Recording now. Click to see the recording.",
     "waiting": "Recorded. It is processed as soon as the meeting before it is done.",
     "recorded": "Recorded but not processed yet. Click to process it.",
-    "processing": "Being processed now. Its progress is shown below the list.",
+    "processing": "Being processed now. Click to see how far it has got.",
     "done": "Processed. Click to open the transcript.",
     "failed": "Processing failed. The recording is kept: click to try again.",
     "interrupted": "The app closed before this meeting was finished. The recording is kept: click to process it.",
@@ -395,8 +396,10 @@ class MainWindow(QMainWindow):
         self.record_view.recorded.connect(self._recorded)
         self.transcript_view = TranscriptView(self.db)
         self.transcript_view.reprocess_requested.connect(self.reprocess)
+        self.pending_view = PendingView()  # a meeting with no transcript yet: being processed, or waiting its turn
+        self.processing_view.progress.connect(self._processing_progress)
         self._stack = QStackedWidget()
-        for view in (self.record_view, self.transcript_view):
+        for view in (self.record_view, self.transcript_view, self.pending_view):
             self._stack.addWidget(view)
 
         # Shown only in a narrow window, where the sidebar and the view take turns.
@@ -625,8 +628,8 @@ class MainWindow(QMainWindow):
             return
         if (Path(meeting.folder) / TRANSCRIPT_JSON).is_file():
             self.open_transcript(meeting.folder)
-        elif meeting.status == "processing" and self.processing_view.is_running:
-            pass  # its progress is already in view, in the sidebar
+        elif meeting.folder == self._processing_folder or meeting.folder in self._queue:
+            self.open_pending(meeting.folder)  # no transcript yet: show where it has got to
         elif meeting.status == "recording" and self.record_view.is_recording:
             self.show_record()
         else:
@@ -648,6 +651,27 @@ class MainWindow(QMainWindow):
         self._selected_id = meeting.id if meeting else None
         self.refresh_meetings()
         self._show_view(self.transcript_view)
+
+    def open_pending(self, folder: str) -> None:
+        """Open a meeting that has no transcript yet, because it is being processed or waiting its turn."""
+        meeting = self._meeting_for(folder)
+        self.pending_view.open(folder, *self._pending_state(folder))
+        self._selected_id = meeting.id if meeting else None
+        self.refresh_meetings()
+        self._show_view(self.pending_view)
+
+    def _pending_state(self, folder: str) -> tuple[str, float | None, str]:
+        """(state, when processing began, what it is doing now) for the pending page."""
+        if folder == self._processing_folder and self.processing_view.is_running:
+            return "processing", self.processing_view.began, self.processing_view.stage
+        return "waiting", None, ""
+
+    def _showing_pending(self, folder: str) -> bool:
+        return self._stack.currentWidget() is self.pending_view and self.pending_view.folder == folder
+
+    def _processing_progress(self, stage: str) -> None:
+        if self._processing_folder and self._showing_pending(self._processing_folder):
+            self.pending_view.set_stage(stage)
 
     def open_settings(self) -> None:
         if SettingsDialog(self.db, self).exec() and self.transcript_view.transcript is not None:
@@ -763,6 +787,8 @@ class MainWindow(QMainWindow):
         self._show_waiting()
         # The progress shows in the sidebar; the view in front stays where it is.
         self.processing_view.start(folder, self._db_path, meeting_when(meeting) if meeting else "")
+        if self._showing_pending(folder):  # it was waiting its turn on screen: now it has begun
+            self.pending_view.set_state(*self._pending_state(folder))
 
     def _show_waiting(self) -> None:
         waiting = [self._meeting_for(folder) for folder in self._queue]
@@ -770,6 +796,7 @@ class MainWindow(QMainWindow):
 
     def _processing_finished(self, folder: str, ok: bool, message: str) -> None:
         self._processing_folder = None
+        showing = self._showing_pending(folder)  # its page is open, waiting for the transcript
         meeting = self._meeting_for(folder)
         if meeting:
             self.db.set_meeting_status(meeting.id, "done" if ok else "failed")
@@ -779,8 +806,10 @@ class MainWindow(QMainWindow):
         if self._queue:
             self.process(self._queue.pop(0))
         if not ok:
+            if showing:
+                self.pending_view.set_state("failed")
             QMessageBox.warning(self, "Processing failed", f"{message}\n\nThe recording is kept. Click the meeting to try again.")
-        elif not self.record_view.is_recording and not self.processing_view.is_running:
+        elif showing or (not self.record_view.is_recording and not self.processing_view.is_running):
             self.open_transcript(folder)
 
     def closeEvent(self, event) -> None:

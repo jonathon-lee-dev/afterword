@@ -489,6 +489,43 @@ def test_an_unprocessed_meeting_asks_before_processing(window, tmp_path, monkeyp
     assert processed == [str(folder)]
 
 
+def test_a_meeting_still_processing_or_waiting_opens_its_own_page(window, tmp_path, monkeypatch):
+    folders, ids = [], []
+    for name in ("first", "second"):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "meeting.json").write_text(json.dumps({"mode": "own-laptop", "duration": 600}), encoding="utf-8")
+        folders.append(str(folder))
+        ids.append(window.db.add_meeting(folder, "2026-12-01T09:30:00+11:00", "own-laptop", "recorded"))
+    started, running = [], []
+    monkeypatch.setattr(window.processing_view, "start", lambda folder, *a: (started.append(folder), running.append(folder)))
+    monkeypatch.setattr(type(window.processing_view), "is_running", property(lambda view: bool(running)))
+    monkeypatch.setattr(main_module, "ask_to_process", lambda *a, **k: pytest.fail("a meeting on its way must not ask"))
+    window.process(folders[0])
+    window.process(folders[1])  # in line behind the first
+
+    def click(meeting_id):
+        item = next(window._list.item(i) for i in range(window._list.count()) if window._list.item(i).data(Qt.ItemDataRole.UserRole) == meeting_id)
+        window._meeting_clicked(item)
+
+    click(ids[1])
+    page = window.pending_view
+    assert window._stack.currentWidget() is page and page.folder == folders[1]
+    assert page.heading.text() == "Waiting to be processed" and window._selected_id == ids[1]
+
+    click(ids[0])
+    assert page.folder == folders[0] and page.heading.text() == "Being processed"
+    window.processing_view.progress.emit("Turning speech into text…")
+    assert page.stage.text() == "Turning speech into text…"
+
+    # Done: its transcript replaces the page, though the next meeting is now being processed.
+    (Path(folders[0]) / "transcript.json").write_text(json.dumps({"turns": [], "speakers": []}), encoding="utf-8")
+    running.clear()  # as the panel does before it reports
+    window._processing_finished(folders[0], True, "")
+    assert window._stack.currentWidget() is window.transcript_view
+    assert started == folders
+
+
 def test_the_process_dialog_gives_an_estimate_from_the_recording(qapp, tmp_path):
     folder = tmp_path / "meeting"
     folder.mkdir()
