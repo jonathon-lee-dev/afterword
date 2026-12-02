@@ -1,6 +1,7 @@
 """The transcript, its review tools and the naming panel (plan.md sections 3.3, 8 and 9)."""
 
 import math
+from datetime import datetime
 from html import escape
 from pathlib import Path
 
@@ -27,6 +28,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFrame,
+    QHBoxLayout,
     QHeaderView,
     QInputDialog,
     QLabel,
@@ -49,6 +51,7 @@ from app.store.db import Database
 from app.store.transcript import MeetingTranscript
 
 from . import theme
+from .record_view import MODE_LABELS
 from .widgets import FlowLayout, LevelTrace
 
 TIME, SPEAKER, TEXT, CHECK = range(4)
@@ -100,6 +103,20 @@ def check_text(turn: dict, names: dict[str, str]) -> str:
     if LOW_CONFIDENCE in flags:
         notes.append("Unsure words")
     return "\n".join(notes)
+
+
+def meeting_title(meeting: dict, folder: Path) -> tuple[str, str]:
+    """The heading over a transcript: when the meeting started, and what kind it was."""
+    started = None
+    try:
+        started = datetime.fromisoformat(meeting.get("started_at"))
+    except (TypeError, ValueError):
+        try:
+            started = datetime.strptime(folder.name, "%Y-%m-%d_%H%M%S")  # a meeting's folder is named for its start
+        except ValueError:
+            pass
+    when = started.strftime("%a %d %b %Y, %H:%M") if started else folder.name
+    return when, MODE_LABELS.get(meeting.get("mode"), "").split(" (")[0]
 
 
 def words_before(text: str, position: int) -> int:
@@ -435,9 +452,26 @@ class TranscriptView(QWidget):
         self._fitting = False
         self._table.viewport().installEventFilter(self)
 
-        # Two bars of tools that wrap in a narrow window: one for the selected line, one for the flags.
+        # Three bars, each of which wraps in a narrow window. The first says which meeting is open and
+        # holds what acts on all of it; the second holds the tools for the selected line; the third, the flags.
+        # Kept apart, each fits on one row at the window's usual size, with nothing left over on a row of its own.
         # None is a thin dividing line; "push" sends what follows to the right-hand edge.
         self._buttons: dict[str, QPushButton] = {}
+        self._title = QLabel()
+        self._title.setProperty("role", "title")
+        self._kind = QLabel()
+        self._kind.setProperty("role", "muted")
+        heading = QWidget()
+        heading_row = QHBoxLayout(heading)
+        heading_row.setContentsMargins(0, 0, 0, 0)
+        heading_row.setSpacing(10)
+        heading_row.addWidget(self._title)
+        heading_row.addWidget(self._kind)
+        meeting_tools = (
+            "push",
+            ("again", "Process again", self.process_again, None),
+            ("export", "Export Word and text", self.export, "primary"),
+        )
         line_tools = (
             ("play", "Play line", self.play_line, None),
             ("stop", "Stop", self._player.stop, None),
@@ -446,25 +480,21 @@ class TranscriptView(QWidget):
             ("speaker", "Change speaker", self.change_speaker, None),
             ("split", "Split line", self.split_line, None),
             ("delete", "Delete line", self.delete_line, "danger"),
-            "push",
-            ("export", "Export Word and text", self.export, "primary"),
         )
         flag_tools = (
             ("next", "Next flagged", self.next_flagged, "accent"),
             ("accept_all", "Accept all suggestions", self.accept_all_suggestions, None),
-            "push",
-            ("again", "Process again", self.process_again, None),
         )
         self._flag_count = QLabel()
         self._flag_count.setProperty("role", "strong")
         bars = []
-        for name, tools in (("bar", line_tools), ("flagbar", flag_tools)):
+        for name, first, tools in (("bar", heading, meeting_tools), ("bar", None, line_tools), ("flagbar", self._flag_count, flag_tools)):
             bar = QFrame()
             bar.setObjectName(name)
             flow = FlowLayout(bar)
             flow.setContentsMargins(_EDGE, 10, _EDGE, 10)
-            if tools is flag_tools:
-                flow.addWidget(self._flag_count)
+            if first is not None:
+                flow.addWidget(first)
             for tool in tools:
                 if tool is None:
                     rule = QFrame()
@@ -586,6 +616,9 @@ class TranscriptView(QWidget):
         self._player.stop()
         self._transcript = MeetingTranscript(Path(folder))
         self._meeting_id = meeting_id
+        when, kind = meeting_title(self._transcript.meeting, Path(folder))
+        self._title.setText(when)
+        self._kind.setText(kind)
         self.refresh()
 
     def _speaker_colours(self) -> dict[str, QColor]:
