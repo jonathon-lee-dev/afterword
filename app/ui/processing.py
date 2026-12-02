@@ -100,6 +100,7 @@ def describe(line: str) -> tuple[str | None, str | None]:
 
 class ProcessingView(QFrame):
     finished = Signal(str, bool, str)  # meeting folder, succeeded, error message
+    progress = Signal(str)  # what it is doing now, as the panel says it
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -150,6 +151,15 @@ class ProcessingView(QFrame):
     def is_running(self) -> bool:
         return self._process is not None
 
+    @property
+    def began(self) -> float:
+        """When the meeting being processed now started, by time.monotonic()."""
+        return self._began
+
+    @property
+    def stage(self) -> str:
+        return self._stage.text()
+
     def set_waiting(self, titles: list[str]) -> None:
         """Name the meetings queued behind the one being processed."""
         self._waiting.setText("Waiting: " + "; ".join(titles))
@@ -196,6 +206,7 @@ class ProcessingView(QFrame):
                 self._error = error
             elif text:
                 self._stage.setText(text + "…")
+                self.progress.emit(self._stage.text())
 
     def _failed_to_start(self, error) -> None:
         if error == QProcess.ProcessError.FailedToStart:
