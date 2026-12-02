@@ -317,6 +317,30 @@ def test_a_one_line_row_is_evenly_padded_and_the_table_keeps_to_the_views_edge(w
     window.hide()
 
 
+def test_the_transcript_says_which_meeting_it_is_and_every_bar_fits_on_one_row(window, qapp, tmp_path):
+    assert transcript_module.meeting_title({"mode": "board-room", "started_at": "2026-12-01T09:30:00+11:00"}, tmp_path) == (
+        "Tue 01 Dec 2026, 09:30", "Board room")
+    # With no start time written down, the folder's own name says when; failing that, the name is shown as it is.
+    assert transcript_module.meeting_title({}, tmp_path / "2026-12-01_093000")[0] == "Tue 01 Dec 2026, 09:30"
+    assert transcript_module.meeting_title({}, tmp_path / "meeting") == ("meeting", "")
+
+    window.show()
+    window.resize(1280, 800)  # the size the window opens at
+    window.open_transcript(str(_meeting_folder(tmp_path, window.db.owner().id)))
+    for _ in range(4):
+        qapp.processEvents()
+    view = window.transcript_view
+    assert (view._title.text(), view._kind.text()) == ("meeting", "Own device")
+    # What acts on the whole meeting sits beside its title; the line's tools have a bar to themselves.
+    buttons = view._buttons
+    assert buttons["again"].parent() is buttons["export"].parent() is view._title.parent().parent()
+    assert buttons["play"].parent() is not buttons["export"].parent()
+    assert buttons["again"].y() == buttons["export"].y()
+    assert len({buttons[key].y() for key in ("play", "stop", "edit", "speaker", "split", "delete")}) == 1
+    assert buttons["next"].y() == buttons["accept_all"].y()
+    window.hide()
+
+
 def test_a_naming_clip_draws_its_sound_as_it_plays(window, tmp_path):
     folder = _meeting_folder(tmp_path, window.db.owner().id)
     rate = 16_000
