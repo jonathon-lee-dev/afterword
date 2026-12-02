@@ -18,7 +18,11 @@ from app.store.db import Meeting
 from app.ui import record_view as record_module
 from app.ui import theme
 from app.ui.main_window import MainWindow, meeting_label
-from app.ui.processing import describe, pipeline_python
+from app.store.transcript import MeetingTranscript
+from app.ui import export_dialog as export_module
+from app.ui import main_window as main_module
+from app.ui.process_dialog import ProcessDialog, length_text
+from app.ui.processing import describe, estimate_text, pipeline_python, recording_seconds
 from app.ui.record_view import parse_names, parse_speaker_count
 from app.ui import transcript_view as transcript_module
 from app.ui.settings_dialog import SettingsDialog
@@ -427,8 +431,7 @@ def test_review_actions_update_the_table_and_the_file(window, tmp_path):
     assert view._table.item(1, SPEAKER).text() == "Priya"
     assert [(v.name, v.track_type) for v in window.db.voiceprints()] == [("Priya", "system")]
 
-    view.export(reveal=False)
-    lines = (folder / "export" / "transcript.txt").read_text(encoding="utf-8").splitlines()
+    lines = view.export_dialog().box.toPlainText().splitlines()  # the export shows the corrections
     assert lines[1].startswith("[00:00:05] Priya:")
     saved = json.loads((folder / "transcript.json").read_text(encoding="utf-8"))
     assert saved["turns"][2]["speaker"] == "S3"
@@ -445,20 +448,118 @@ def test_delete_line_removes_a_line_that_is_not_speech(window, tmp_path):
     assert view.current_row() == 2
 
 
-def test_process_again_saves_the_count_and_starts_processing(window, tmp_path, monkeypatch):
+def test_process_again_asks_first_then_saves_the_count_and_starts_processing(window, tmp_path, monkeypatch):
     folder = _meeting_folder(tmp_path, window.db.owner().id)
     window.open_transcript(str(folder))
-    processed = []
+    processed, asked = [], []
+
+    def answer(parent, at, **options):
+        asked.append((at, options))
+        return True, "1"
+
+    monkeypatch.setattr(main_module, "ask_to_process", answer)
     monkeypatch.setattr(window, "process", processed.append)
+    window.transcript_view.process_again()
+    assert processed == [str(folder)]
+    assert asked[0][1]["again"] and asked[0][1]["count_prompt"] == record_module.COUNT_PROMPTS["own-laptop"]
+    assert json.loads((folder / "meeting.json").read_text(encoding="utf-8"))["speaker_count"] == 1
+
+    # Cancelling changes nothing.
+    monkeypatch.setattr(main_module, "ask_to_process", lambda *a, **k: (False, "3"))
     window.transcript_view.process_again()
     assert processed == [str(folder)]
     assert json.loads((folder / "meeting.json").read_text(encoding="utf-8"))["speaker_count"] == 1
 
-    # Cancelling the prompt changes nothing.
-    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *args, **kwargs: ("3", False)))
-    window.transcript_view.process_again()
+
+def test_an_unprocessed_meeting_asks_before_processing(window, tmp_path, monkeypatch):
+    folder = tmp_path / "unprocessed"
+    folder.mkdir()
+    (folder / "meeting.json").write_text(json.dumps({"mode": "board-room", "duration": 600}), encoding="utf-8")
+    meeting_id = window.db.add_meeting(folder, "2026-12-01T09:30:00+11:00", "board-room", "recorded")
+    window.refresh_meetings()
+    processed, asked = [], []
+    monkeypatch.setattr(window, "process", processed.append)
+    monkeypatch.setattr(main_module, "ask_to_process", lambda parent, at, **options: (asked.append(options), (False, ""))[1])
+    item = next(window._list.item(i) for i in range(window._list.count()) if window._list.item(i).data(Qt.ItemDataRole.UserRole) == meeting_id)
+    window._meeting_clicked(item)
+    assert asked == [{"busy": False}] and processed == []  # asked, and "Cancel" leaves it alone
+
+    monkeypatch.setattr(main_module, "ask_to_process", lambda *a, **k: (True, ""))
+    window._meeting_clicked(item)
     assert processed == [str(folder)]
-    assert json.loads((folder / "meeting.json").read_text(encoding="utf-8"))["speaker_count"] == 1
+
+
+def test_the_process_dialog_gives_an_estimate_from_the_recording(qapp, tmp_path):
+    folder = tmp_path / "meeting"
+    folder.mkdir()
+    (folder / "meeting.json").write_text(json.dumps({"duration": 62 * 60}), encoding="utf-8")
+    dialog = ProcessDialog(folder)
+    assert dialog.timing.text().startswith("The recording is 1 hour 2 minutes long, so processing takes about 55 minutes.")
+    assert dialog.count is None and dialog.count_text() == ""
+
+    again = ProcessDialog(folder, again=True, busy=True, count_prompt=record_module.COUNT_PROMPTS["board-room"], count=4)
+    assert "replaces this transcript" in again.explanation.text()
+    assert "Another meeting is being processed now" in again.timing.text()
+    assert again.count_text() == "4"
+
+
+def test_processing_estimates_read_like_speech(tmp_path):
+    assert [estimate_text(s) for s in (None, 30, 5 * 60, 20 * 60, 62 * 60, 3 * 3600)] == [
+        "about as long as the meeting lasted",
+        "about 1 minute",
+        "about 4 minutes",
+        "about 20 minutes",
+        "about 55 minutes",
+        "about 2 hours 40 minutes",
+    ]
+    assert [length_text(s) for s in (20, 60, 28 * 60, 3600, 3660)] == [
+        "under a minute", "1 minute", "28 minutes", "1 hour", "1 hour 1 minute"]
+    # A recording cut short by a crash has no length in meeting.json: the sound file has it.
+    (tmp_path / "meeting.json").write_text(json.dumps({"duration": None}), encoding="utf-8")
+    sf.write(tmp_path / "mic.flac", np.zeros(16_000 * 3, dtype="float32"), 16_000)
+    assert recording_seconds(tmp_path) == pytest.approx(3.0)
+    assert recording_seconds(tmp_path / "missing") is None
+
+
+def test_the_export_dialog_copies_on_a_click_and_saves_both_kinds(window, tmp_path, monkeypatch, qapp):
+    from PySide6.QtTest import QTest
+
+    folder = _meeting_folder(tmp_path, window.db.owner().id)
+    window.open_transcript(str(folder))
+    dialog = window.transcript_view.export_dialog()
+    assert dialog.box.isReadOnly()
+    assert dialog.box.toPlainText().splitlines()[0] == "[00:00:00] Alex: Morning everyone."
+
+    qapp.clipboard().clear()
+    dialog.resize(600, 400)
+    dialog.show()
+    QTest.mouseClick(dialog.box.viewport(), Qt.MouseButton.LeftButton, pos=dialog.box.viewport().rect().center())
+    assert qapp.clipboard().text() == dialog.box.toPlainText()
+    assert dialog.status.text().startswith("Copied")
+
+    saved = tmp_path / "out"
+    saved.mkdir()
+    monkeypatch.setattr(dialog, "choose_file", lambda kind: str(saved / "minutes"))  # no ending typed
+    assert dialog.save("text") == saved / "minutes.txt"
+    assert (saved / "minutes.txt").read_text(encoding="utf-8") == dialog.box.toPlainText()
+    assert dialog.save("word") == saved / "minutes.docx"
+    from docx import Document
+
+    assert Document(str(saved / "minutes.docx")).paragraphs[0].text == "[00:00:00] Alex: Morning everyone."
+    assert window.db.get_setting(export_module.FOLDER_SETTING) == str(saved)  # the next save starts here
+    assert "Show in folder" in dialog.status.text()
+
+    monkeypatch.setattr(dialog, "choose_file", lambda kind: "")  # cancelled
+    assert dialog.save("word") is None
+    dialog.hide()
+
+
+def test_export_file_names_say_which_meeting(tmp_path):
+    folder = _meeting_folder(tmp_path, None)
+    transcript = MeetingTranscript(folder)
+    assert export_module.file_stem(transcript) == "Transcript meeting"
+    transcript.meeting["started_at"] = "2026-12-01T09:30:00+11:00"
+    assert export_module.file_stem(transcript) == "Transcript 2026-12-01 0930"
 
 
 def test_a_doubted_line_carries_its_own_answers(window, tmp_path):

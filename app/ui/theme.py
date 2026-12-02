@@ -95,6 +95,7 @@ QLabel[role="field"] { color: $muted; font-weight: 600; }
 QLabel[role="muted"] { color: $muted; }
 QLabel[role="small"] { color: $muted; font-size: 9pt; }
 QLabel[role="warn"] { color: $cross_ink; font-size: 9pt; }
+QLabel[role="ok"] { color: $ok_ink; font-size: 9pt; }
 
 QPushButton {
     background: $raised; color: $ink; border: 1px solid $line; border-radius: 6px;
@@ -162,7 +163,7 @@ QHeaderView::section {
 QHeaderView::section:vertical { padding: 0; border: 0; }
 QTableWidget#transcript QHeaderView::section:first { padding-left: 16px; }
 QTableWidget#transcript QHeaderView::section:last { padding-right: 16px; }
-QDialog#settings { background: $panel; }
+QDialog#settings, QDialog#export, QDialog#process { background: $panel; }
 QFrame#footer { border: 0; border-top: 1px solid $line; }
 QFrame#card QListWidget, QFrame#card QTableWidget { background: $field; border: 1px solid $line; border-radius: 6px; outline: 0; }
 QFrame#card QListWidget { padding: 4px; }

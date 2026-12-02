@@ -15,10 +15,14 @@ from pathlib import Path
 from PySide6.QtCore import QProcess, QProcessEnvironment, QTimer, Signal
 from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 
-from app.store.paths import MEETING_JSON, REPO_ROOT
+from app.store.paths import MEETING_JSON, REPO_ROOT, TRACK_FILES
 
 from . import theme
 from .widgets import BusyBar
+
+# Processing time for each second recorded, on the build PC (plan.md, the risks table): a 62-minute
+# board-room meeting took 55 minutes, nearly all of it speaker separation.
+PROCESSING_PER_RECORDED_SECOND = 0.9
 
 STAGE_TEXT = {
     "load": "Reading the recording",
@@ -43,6 +47,41 @@ def pipeline_python(executable: str | None = None) -> str:
     if path.name.lower() == "pythonw.exe" and path.with_name("python.exe").is_file():
         return str(path.with_name("python.exe"))
     return str(path)
+
+
+def recording_seconds(folder: str | Path) -> float | None:
+    """How long the meeting's recording is: from meeting.json, or else from the sound files themselves
+    (a recording cut short by a crash has no length written down)."""
+    folder = Path(folder)
+    try:
+        duration = json.loads((folder / MEETING_JSON).read_text(encoding="utf-8")).get("duration")
+        if duration:
+            return float(duration)
+    except (OSError, ValueError, AttributeError):
+        pass
+    import soundfile
+
+    lengths = []
+    for name in TRACK_FILES.values():
+        try:
+            lengths.append(soundfile.info(str(folder / name)).duration)
+        except (OSError, RuntimeError):  # missing, or too damaged to read
+            continue
+    return max(lengths) if lengths and max(lengths) > 0 else None
+
+
+def estimate_text(seconds: float | None) -> str:
+    """Roughly how long processing a recording this long takes, in words: "about 25 minutes"."""
+    if not seconds:
+        return "about as long as the meeting lasted"
+    minutes = seconds * PROCESSING_PER_RECORDED_SECOND / 60
+    # Exact to the minute only while it is short; beyond that, to five minutes, as the figure is rough.
+    minutes = max(1, round(minutes)) if minutes < 10 else 5 * round(minutes / 5)
+    if minutes < 60:
+        return f"about {minutes} minute{'' if minutes == 1 else 's'}"
+    hours, rest = divmod(minutes, 60)
+    text = f"about {hours} hour{'' if hours == 1 else 's'}"
+    return text + (f" {rest} minutes" if rest else "")
 
 
 def describe(line: str) -> tuple[str | None, str | None]:
@@ -120,7 +159,7 @@ class ProcessingView(QFrame):
     def start(self, folder: str, db_path: Path, title: str = "") -> None:
         self._folder, self._error, self._buffer = folder, "", b""
         self._began = time.monotonic()
-        self._recording_seconds = self._read_duration(folder)
+        self._recording_seconds = recording_seconds(folder)
         self._title.setText(title)
         self._title.setVisible(bool(title))
         self._stage.setText("Starting…")
@@ -141,18 +180,11 @@ class ProcessingView(QFrame):
         self._timer.start()
         process.start()
 
-    @staticmethod
-    def _read_duration(folder: str) -> float | None:
-        try:
-            return json.loads((Path(folder) / MEETING_JSON).read_text(encoding="utf-8")).get("duration")
-        except (OSError, ValueError):
-            return None
-
     def _tick(self) -> None:
         seconds = int(time.monotonic() - self._began)
         text = f"Working for {seconds // 60} min {seconds % 60:02d} s."
         if self._recording_seconds:
-            text += f" Expect roughly {max(round(self._recording_seconds / 60), 1)} min in total: about as long as the meeting."
+            text += f" Expect {estimate_text(self._recording_seconds)} in total."
         self._elapsed.setText(text)
 
     def _read(self) -> None:

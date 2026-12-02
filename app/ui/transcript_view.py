@@ -12,7 +12,6 @@ from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, QTimer, QU
 from PySide6.QtGui import (
     QAbstractTextDocumentLayout,
     QColor,
-    QDesktopServices,
     QFont,
     QFontMetrics,
     QFontMetricsF,
@@ -50,6 +49,7 @@ from app.store.transcript import MeetingTranscript
 
 from . import theme
 from .badges import badge_width, draw_badge
+from .export_dialog import ExportDialog
 from .record_view import MODE_LABELS
 from .widgets import FlowLayout, LevelTrace
 
@@ -962,8 +962,9 @@ class TranscriptView(QWidget):
         self._transcript.name_speaker(speaker_id, name, self._db, self._meeting_id)
         self.refresh()
 
-    def export(self, reveal: bool = True) -> None:
-        text, _ = self._transcript.export()
-        self._summary.setText(f"Exported to {text.parent}")
-        if reveal:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(text.parent)))
+    def export_dialog(self) -> ExportDialog:
+        """The transcript as it is now, with its corrections, ready to copy or save."""
+        return ExportDialog(self._transcript, self._db, self._title.text(), self)
+
+    def export(self) -> None:
+        self.export_dialog().exec()

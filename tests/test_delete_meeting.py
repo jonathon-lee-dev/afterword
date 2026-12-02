@@ -110,7 +110,7 @@ def test_clicking_the_dots_opens_the_menu_and_not_the_meeting(window, tmp_path, 
     opened, clicked = [], []
     monkeypatch.setattr(main_module, "show_menu", lambda menu, position: opened.append([a.text() for a in menu.actions()]))
     # These meetings have no transcript, so opening one asks whether to process it: say no.
-    monkeypatch.setattr(main_module.QMessageBox, "question", staticmethod(lambda *a, **k: main_module.QMessageBox.StandardButton.No))
+    monkeypatch.setattr(main_module, "ask_to_process", lambda *a, **k: (False, ""))
     window._list.itemClicked.connect(lambda item: clicked.append(item))
     window.resize(1000, 700)
     window.show()

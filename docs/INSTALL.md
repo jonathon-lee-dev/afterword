@@ -86,8 +86,8 @@ The **Check** column shows the lines worth a second look.
 - **Next flagged** jumps to the next line to check.
 - Double-click a line's **time** to hear it, its **speaker** to change who said it, or its **text** to edit it.
 - **Delete line** removes a line that is not speech, such as a sound the app wrote down as "Mm."
-- **Process again** redoes the whole transcript, for example after you add vocabulary or realise the number of speakers was wrong. It replaces your corrections and names for that meeting; the recording is kept.
-- **Export Word and text** saves the transcript as a Word file and a text file, and opens the folder they are in.
+- **Process again** redoes the whole transcript, for example after you add vocabulary or realise the number of speakers was wrong. It replaces your corrections and names for that meeting; the recording is kept. Before it starts, it asks you to confirm, lets you change the number of speakers, and says roughly how long it will take.
+- **Export Word and text** shows the transcript as text. Click the text to copy all of it, for pasting into an email or the minutes, or save it as a text file or a Word file wherever you choose.
 
 ## Delete a meeting
 
