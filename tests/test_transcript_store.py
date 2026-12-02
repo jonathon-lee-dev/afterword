@@ -125,5 +125,6 @@ def test_export_matches_the_corrected_transcript(folder, db):
     transcript.set_text(1, "Yes, loud and clear.")
     text, word = transcript.export()
     lines = text.read_text(encoding="utf-8").splitlines()
-    assert lines[1] == "[00:00:05] Priya: Yes, loud and clear."
+    assert lines[0] == "Meeting transcript"  # the heading, then a blank line, then one line per turn
+    assert lines[lines.index("") + 2] == "[00:00:05] Priya: Yes, loud and clear."
     assert [p.text for p in Document(str(word)).paragraphs] == lines

@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from app.export.docx import write_docx
-from app.export.txt import display_names, render_txt, write_txt
+from app.export.txt import display_names, header_lines, render_txt, write_txt
 from app.pipeline.flags import LOW_CONFIDENCE, SPEAKER_DOUBT
 from app.pipeline.voiceprints import MIN_PRINT_SECONDS
 
@@ -168,21 +168,25 @@ class MeetingTranscript:
 
     # Export
 
+    def header(self) -> list[str]:
+        """The lines over every export: a title, the date, how long the meeting lasted and who spoke."""
+        return header_lines(self.meeting, self.data, self.folder)
+
     def export(self) -> tuple[Path, Path]:
         """Write the Word and text files from the transcript as it is now (F9)."""
         text, word = self.folder / EXPORT_DIR / EXPORT_TXT, self.folder / EXPORT_DIR / EXPORT_DOCX
-        write_txt(self.data, text)
-        write_docx(self.data, word)
+        write_txt(self.data, text, self.header())
+        write_docx(self.data, word, self.header())
         return text, word
 
     def text(self) -> str:
         """The transcript as it is now, exactly as the text export writes it."""
-        return render_txt(self.data)
+        return render_txt(self.data, self.header())
 
     def save_as(self, path: Path) -> None:
         """Write the transcript to a file the user picked: Word for .docx, plain text for anything else."""
         path = Path(path)
         if path.suffix.lower() == ".docx":
-            write_docx(self.data, path)
+            write_docx(self.data, path, self.header())
         else:
-            write_txt(self.data, path)
+            write_txt(self.data, path, self.header())
