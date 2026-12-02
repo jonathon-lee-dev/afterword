@@ -279,11 +279,12 @@ def run(
                 prints[name][track_turns[0].speaker] = found
     del embedder
 
-    # 6-9. Merge the tracks, flag what is doubtful, apply the vocabulary, name the known voices.
+    # 6-9. Merge the tracks, apply the vocabulary, flag what is doubtful, name the known voices.
+    #     The vocabulary comes first: a word it corrects is the user's own spelling, not a doubt.
     progress(stage="merge")
     turns = merge_tracks(*turns_by_track.values())
-    flag_turns(turns, spoken)
     corrected = apply_corrections(turns, corrections)
+    flag_turns(turns, spoken)
     ids = number_speakers(turns)
     speakers = _speakers(turns, ids, prints, known, owner, owner_id, threshold, margin)
     timings["total"] = clock.total()
