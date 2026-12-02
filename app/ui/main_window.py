@@ -49,6 +49,7 @@ from app.store.transcript import MeetingTranscript
 from . import theme
 from .badges import draw_badge
 from .consent import withdraw_offer
+from .process_dialog import ask_to_process
 from .processing import ProcessingView
 from .record_view import COUNT_PROMPTS, MODE_LABELS, RecordView, parse_speaker_count
 from .settings_dialog import SettingsDialog
@@ -630,8 +631,8 @@ class MainWindow(QMainWindow):
             self.show_record()
         else:
             # Recorded but never processed, a failed run, or a recording cut short by a crash.
-            answer = QMessageBox.question(self, "Process this meeting?", "This recording has no transcript yet. Process it now?")
-            if answer == QMessageBox.StandardButton.Yes:
+            ok, _ = ask_to_process(self, meeting.folder, busy=self.processing_view.is_running)
+            if ok:
                 self.process(meeting.folder)
 
     # Views
@@ -732,13 +733,13 @@ class MainWindow(QMainWindow):
         """Process a meeting again, for example with the number of speakers now known."""
         path = Path(folder) / MEETING_JSON
         meeting = json.loads(path.read_text(encoding="utf-8"))
-        title, question = COUNT_PROMPTS.get(meeting.get("mode"), COUNT_PROMPTS["board-room"])
-        text, ok = QInputDialog.getText(
+        ok, text = ask_to_process(
             self,
-            "Process again",
-            f"{title}\n{question}\n\nProcessing again replaces this transcript, including your corrections "
-            "and the names you gave. The recording is kept.",
-            text=str(meeting.get("speaker_count") or ""),
+            folder,
+            again=True,
+            busy=self.processing_view.is_running,
+            count_prompt=COUNT_PROMPTS.get(meeting.get("mode"), COUNT_PROMPTS["board-room"]),
+            count=meeting.get("speaker_count"),
         )
         if not ok:
             return

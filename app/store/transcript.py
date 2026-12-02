@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from app.export.docx import write_docx
-from app.export.txt import display_names, write_txt
+from app.export.txt import display_names, render_txt, write_txt
 from app.pipeline.flags import LOW_CONFIDENCE, SPEAKER_DOUBT
 from app.pipeline.voiceprints import MIN_PRINT_SECONDS
 
@@ -174,3 +174,15 @@ class MeetingTranscript:
         write_txt(self.data, text)
         write_docx(self.data, word)
         return text, word
+
+    def text(self) -> str:
+        """The transcript as it is now, exactly as the text export writes it."""
+        return render_txt(self.data)
+
+    def save_as(self, path: Path) -> None:
+        """Write the transcript to a file the user picked: Word for .docx, plain text for anything else."""
+        path = Path(path)
+        if path.suffix.lower() == ".docx":
+            write_docx(self.data, path)
+        else:
+            write_txt(self.data, path)
