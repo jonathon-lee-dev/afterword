@@ -9,7 +9,7 @@ resolution-markers = [
 
 [[package]]
 name = "afterword"
-version = "0.2.2"
+version = "0.2.3"
 source = { virtual = "." }
 dependencies = [
     { name = "catap", marker = "sys_platform == 'darwin'" },
