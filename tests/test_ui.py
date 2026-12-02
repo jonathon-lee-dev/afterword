@@ -432,7 +432,7 @@ def test_review_actions_update_the_table_and_the_file(window, tmp_path):
     assert [(v.name, v.track_type) for v in window.db.voiceprints()] == [("Priya", "system")]
 
     lines = view.export_dialog().box.toPlainText().splitlines()  # the export shows the corrections
-    assert lines[1].startswith("[00:00:05] Priya:")
+    assert lines[lines.index("") + 2].startswith("[00:00:05] Priya:")  # under the heading and its blank line
     saved = json.loads((folder / "transcript.json").read_text(encoding="utf-8"))
     assert saved["turns"][2]["speaker"] == "S3"
 
@@ -528,7 +528,10 @@ def test_the_export_dialog_copies_on_a_click_and_saves_both_kinds(window, tmp_pa
     window.open_transcript(str(folder))
     dialog = window.transcript_view.export_dialog()
     assert dialog.box.isReadOnly()
-    assert dialog.box.toPlainText().splitlines()[0] == "[00:00:00] Alex: Morning everyone."
+    # A heading first (this meeting has no start time written down, and its length runs to the last line), then the lines.
+    assert dialog.box.toPlainText().splitlines()[:5] == [
+        "Meeting transcript", "Length: under a minute", "Speakers: Alex, Speaker 1, Speaker 2", "",
+        "[00:00:00] Alex: Morning everyone."]
 
     qapp.clipboard().clear()
     dialog.resize(600, 400)
@@ -545,7 +548,7 @@ def test_the_export_dialog_copies_on_a_click_and_saves_both_kinds(window, tmp_pa
     assert dialog.save("word") == saved / "minutes.docx"
     from docx import Document
 
-    assert Document(str(saved / "minutes.docx")).paragraphs[0].text == "[00:00:00] Alex: Morning everyone."
+    assert [p.text for p in Document(str(saved / "minutes.docx")).paragraphs] == dialog.box.toPlainText().splitlines()
     assert window.db.get_setting(export_module.FOLDER_SETTING) == str(saved)  # the next save starts here
     assert "Show in folder" in dialog.status.text()
 

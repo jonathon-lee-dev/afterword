@@ -11,7 +11,7 @@ import numpy as np
 
 from app import __version__
 from app.export.docx import write_docx
-from app.export.txt import write_txt
+from app.export.txt import header_lines, write_txt
 from app.store.paths import (
     EMBEDDINGS_NPZ,
     EXPORT_DIR,
@@ -322,8 +322,9 @@ def run(
         folder / EMBEDDINGS_NPZ,
         **{ids[track, label]: found.embedding for track in prints for label, found in prints[track].items() if (track, label) in ids},
     )
-    write_txt(transcript, folder / EXPORT_DIR / EXPORT_TXT)
-    write_docx(transcript, folder / EXPORT_DIR / EXPORT_DOCX)
+    header = header_lines(meeting, transcript, folder)
+    write_txt(transcript, folder / EXPORT_DIR / EXPORT_TXT, header)
+    write_docx(transcript, folder / EXPORT_DIR / EXPORT_DOCX, header)
     return transcript
 
 
