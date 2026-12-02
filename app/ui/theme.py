@@ -11,9 +11,9 @@ import tempfile
 from pathlib import Path
 from string import Template
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QWidget
 
 from app.store.paths import FONTS_DIR
 
@@ -140,10 +140,14 @@ QComboBox:disabled, QLineEdit:disabled, QDoubleSpinBox:disabled { color: $faint;
 QComboBox QLineEdit { background: transparent; border: 0; padding: 0; min-height: 0; }
 QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 30px; border: 0; }
 QComboBox::down-arrow { image: url($down); width: 12px; height: 12px; }
+/* A drop-down's list opens below the box, not over it (Fusion's own popup sits on top of the chosen
+   item), and its items look like those in a meeting's menu. */
+QComboBox { combobox-popup: 0; }
 QComboBox QAbstractItemView {
-    background: $panel; color: $ink; border: 1px solid $line; outline: 0; padding: 4px;
-    selection-background-color: $accent_soft; selection-color: $ink;
+    background: $panel; color: $ink; border: 1px solid $line; border-radius: 6px; outline: 0; padding: 4px;
 }
+QComboBox QAbstractItemView::item { padding: 6px 8px; border-radius: 5px; color: $ink; }
+QComboBox QAbstractItemView::item:selected, QComboBox QAbstractItemView::item:hover { background: $raised; color: $ink; }
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { border: 0; background: transparent; width: 22px; }
 QDoubleSpinBox::up-arrow { image: url($up); width: 10px; height: 10px; }
 QDoubleSpinBox::down-arrow { image: url($down); width: 10px; height: 10px; }
@@ -301,6 +305,28 @@ def restyle(widget: QWidget, **properties) -> None:
     widget.style().unpolish(widget)
     widget.style().polish(widget)
     widget.update()
+
+
+class DropDown(QComboBox):
+    """A drop-down whose list opens just clear of the box, below it (or above when there is no room),
+    so the box and its border stay in view, and has round corners like the box. The stylesheet does
+    the rest of its look."""
+
+    GAP = 4
+
+    def showPopup(self) -> None:
+        popup = self.view().window()
+        if not popup.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
+            # The list's window is see-through with no frame or shadow of its own, so only the list's
+            # rounded panel shows; a square window behind it would show at the corners.
+            popup.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint)
+            popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            popup.setFrameShape(QFrame.Shape.NoFrame)
+            popup.setObjectName("dropdown_window")
+            popup.setStyleSheet("#dropdown_window { background: transparent; border: 0; }")  # not the list inside it
+        super().showPopup()
+        top = self.mapToGlobal(QPoint(0, 0)).y()
+        popup.move(popup.x(), popup.y() + (self.GAP if popup.y() >= top else -self.GAP))
 
 
 def _draw(name: str, colour_name: str, size: int, scale: int = 3) -> QPixmap:

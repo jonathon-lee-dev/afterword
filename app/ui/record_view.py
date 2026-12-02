@@ -236,7 +236,7 @@ class RecordView(QWidget):
 
     @staticmethod
     def _device_box() -> QComboBox:
-        box = QComboBox()
+        box = theme.DropDown()
         # A long device name is cut short rather than forcing the window wider.
         box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         box.setMinimumContentsLength(14)

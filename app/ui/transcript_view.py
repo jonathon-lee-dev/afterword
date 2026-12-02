@@ -835,7 +835,7 @@ class TranscriptView(QWidget):
                 warning.setWordWrap(True)
                 layout.addWidget(warning)
 
-            name_box = QComboBox()
+            name_box = theme.DropDown()
             name_box.setEditable(True)
             name_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             name_box.setMinimumContentsLength(10)
