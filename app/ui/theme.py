@@ -28,34 +28,46 @@ THEMES: dict[str, dict[str, str]] = {
         "bg": "#0F1318", "panel": "#161B22", "raised": "#1D232C", "field": "#0F1318",
         "line": "#2A323D", "line_soft": "#1D232C",
         "ink": "#E6EAF0", "ink_2": "#C7CEDA", "muted": "#9AA5B4", "faint": "#6B7685",
-        "accent": "#3DD68C", "on_accent": "#06281A", "accent_ink": "#7BE7B3",
-        "accent_soft": "#17261F", "accent_line": "#2F6B50",
+        "accent": "#5AA2FF", "on_accent": "#071A33", "accent_ink": "#8CBEFF",
+        "accent_soft": "#16243A", "accent_line": "#2E5C96",
+        "ok_ink": "#7BE7B3",  # green, for something finished and fine; the accent is blue
+        "select_wash": "#245AA2FF", "select_bar": "#5AA2FF",  # the selected transcript line: a see-through wash and an edge
+        # The three flags: red, amber and yellow are theirs alone, never a voice's. The unsure words in a
+        # line are highlighted in the same yellow as their badge, so the two read as a pair.
         "doubt_bg": "#3A1F22", "doubt_ink": "#FF9A91",
         "cross_bg": "#33261A", "cross_ink": "#FFC078",
-        "word": "#F2C14E", "unsure_ink": "#F2C14E",
+        "unsure_bg": "#44381A", "unsure_ink": "#F2C14E",
         "info_bg": "#1B2A40", "info_ink": "#8CBEFF", "chip_bg": "#262D38",
         "rec": "#E5484D", "rec_ring": "#4A2326",
-        "wave_mic": "#3DD68C", "wave_sys": "#7CC7D8", "wave_idle": "#2A323D",
+        "wave_mic": "#5AA2FF", "wave_sys": "#7CC7D8", "wave_idle": "#2A323D",
     },
     LIGHT: {
-        "bg": "#F4F6F9", "panel": "#FFFFFF", "raised": "#EEF1F5", "field": "#FFFFFF",
-        "line": "#D5DAE2", "line_soft": "#E6EAF0",
+        "bg": "#EDF3FB", "panel": "#FFFFFF", "raised": "#E4ECF7", "field": "#FFFFFF",  # light blue page, white panels
+        "line": "#CCD8E8", "line_soft": "#DDE6F2",
         "ink": "#151A21", "ink_2": "#3A4350", "muted": "#566170", "faint": "#9AA3AF",
-        "accent": "#0E7A4B", "on_accent": "#FFFFFF", "accent_ink": "#0B6B41",
-        "accent_soft": "#E3F4EB", "accent_line": "#8CCDAB",
+        "accent": "#1A62C7", "on_accent": "#FFFFFF", "accent_ink": "#1557B0",
+        "accent_soft": "#E3EDFC", "accent_line": "#9DBFF0",
+        "ok_ink": "#0B6B41",
+        "select_wash": "#1A1A62C7", "select_bar": "#1A62C7",
         "doubt_bg": "#FBE6E4", "doubt_ink": "#A3231C",
         "cross_bg": "#FDEFD9", "cross_ink": "#7A4300",
-        "word": "#FFE07A", "unsure_ink": "#6B5200",
-        "info_bg": "#E2ECFB", "info_ink": "#174EA6", "chip_bg": "#E6EAF0",
+        "unsure_bg": "#FFEDB0", "unsure_ink": "#6B5200",
+        "info_bg": "#E2ECFB", "info_ink": "#174EA6", "chip_bg": "#DDE6F2",
         "rec": "#E5484D", "rec_ring": "#F8D4D5",
-        "wave_mic": "#0E7A4B", "wave_sys": "#1F7F99", "wave_idle": "#D5DAE2",
+        "wave_mic": "#1A62C7", "wave_sys": "#1F7F99", "wave_idle": "#CCD8E8",
     },
 }
 
-# One colour per voice, so a name is easy to follow down the transcript.
+# One colour per voice, so a name is easy to follow down the transcript: blue, violet, teal, green,
+# plum and slate. Cool and neutral hues only, so a person never wears a flag's red, amber or yellow.
 SPEAKER_COLOURS = {
-    DARK: ["#8CBEFF", "#D4B0FF", "#7BE7B3", "#FFC078", "#FF9EC4", "#7CD6E0"],
-    LIGHT: ["#174EA6", "#6A2FB0", "#0B6B41", "#8A4B00", "#A8235F", "#0F6B78"],
+    DARK: ["#7FAEFF", "#B89CFF", "#5FD0D6", "#7DD3A0", "#E39AD8", "#A3B1C4"],
+    LIGHT: ["#2563C9", "#7149C6", "#0E7C86", "#2F7D4F", "#9B3F8F", "#56657A"],
+}
+# The same voices as the fill of a round badge with white initials: deep enough in both looks for white to read.
+AVATAR_COLOURS = {
+    DARK: ["#2F6BD0", "#7752CC", "#11828C", "#348457", "#A04594", "#5D6C82"],
+    LIGHT: ["#2563C9", "#7149C6", "#0E7C86", "#2F7D4F", "#9B3F8F", "#56657A"],
 }
 
 # Two surfaces: the page ($bg) holds the content, and the bars and side panels ($panel) sit around it.
@@ -145,7 +157,7 @@ QTableWidget { background: $bg; border: 0; outline: 0; }
 QHeaderView { background: $bg; }
 QHeaderView::section {
     background: $bg; color: $muted; border: 0; border-bottom: 1px solid $line;
-    padding: 9px 10px; font-size: 8.25pt; font-weight: 600;
+    padding: 9px 10px; font-size: 9pt; font-weight: 500;
 }
 QHeaderView::section:vertical { padding: 0; border: 0; }
 QTableWidget#transcript QHeaderView::section:first { padding-left: 16px; }
@@ -191,6 +203,18 @@ def colour(name: str) -> QColor:
 def speaker_colour(index: int) -> QColor:
     colours = SPEAKER_COLOURS[_current]
     return QColor(colours[index % len(colours)])
+
+
+def avatar_colour(index: int) -> QColor:
+    colours = AVATAR_COLOURS[_current]
+    return QColor(colours[index % len(colours)])
+
+
+def tabular(font: QFont) -> QFont:
+    """The same font with every digit one width, so times line up in a column without a second typeface."""
+    font = QFont(font)
+    font.setFeature(QFont.Tag("tnum"), 1)
+    return font
 
 
 def system_theme() -> str:
@@ -328,6 +352,35 @@ def _draw(name: str, colour_name: str, size: int, scale: int = 3) -> QPixmap:
         pen.setWidthF(2.0)
         painter.setPen(pen)
         lines(3.5, 8.5, 6.8, 11.5, 6.8, 11.5, 12.5, 5)
+    elif name == "clock":
+        painter.drawEllipse(QPointF(8, 8), 6, 6)
+        lines(8, 4.8, 8, 8, 8, 8, 10.2, 9.4)
+    elif name == "user":
+        painter.drawEllipse(QPointF(8, 5.4), 2.6, 2.6)
+        path = QPainterPath(QPointF(3, 13.6))
+        path.cubicTo(QPointF(3.6, 11), QPointF(5.6, 9.5), QPointF(8, 9.5))
+        path.cubicTo(QPointF(10.4, 9.5), QPointF(12.4, 11), QPointF(13, 13.6))
+        painter.drawPath(path)
+    elif name == "said":  # a speech bubble
+        path = QPainterPath(QPointF(3, 3))
+        path.lineTo(13, 3)
+        path.quadTo(14, 3, 14, 4)
+        path.lineTo(14, 10.2)
+        path.quadTo(14, 11.2, 13, 11.2)
+        path.lineTo(7.2, 11.2)
+        path.lineTo(4, 13.6)
+        path.lineTo(4, 11.2)
+        path.lineTo(3, 11.2)
+        path.quadTo(2, 11.2, 2, 10.2)
+        path.lineTo(2, 4)
+        path.quadTo(2, 3, 3, 3)
+        painter.drawPath(path)
+    elif name == "flag":
+        lines(4, 14, 4, 2.6)
+        path = QPainterPath(QPointF(4, 3))
+        for point in ((11.6, 3), (10, 5.8), (11.6, 8.6), (4, 8.6)):
+            path.lineTo(QPointF(*point))
+        painter.drawPath(path)
     painter.end()
     return pixmap
 

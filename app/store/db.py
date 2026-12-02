@@ -198,6 +198,31 @@ class Database:
         rows = self._db.execute("SELECT id, folder, started_at, mode, status FROM meetings ORDER BY started_at DESC, id DESC")
         return [Meeting(*row) for row in rows]
 
+    def meeting_voices(self, meeting_id: int) -> list[str]:
+        """The names of the people whose voiceprints were saved from this meeting."""
+        rows = self._db.execute(
+            "SELECT DISTINCT p.name FROM voiceprints v JOIN people p ON p.id = v.person_id "
+            "WHERE v.meeting_id = ? ORDER BY p.name COLLATE NOCASE",
+            (meeting_id,),
+        )
+        return [name for (name,) in rows]
+
+    def delete_meeting(self, meeting_id: int, forget_voices: bool = False) -> int:
+        """Remove a meeting from the list. Its files are the caller's to remove.
+
+        The voiceprints saved from it are deleted with it when `forget_voices`; otherwise they are
+        kept, no longer tied to it, so a later meeting given the same id does not inherit them.
+        Returns how many voiceprints were deleted.
+        """
+        with self._db:
+            if forget_voices:
+                forgotten = self._db.execute("DELETE FROM voiceprints WHERE meeting_id = ?", (meeting_id,)).rowcount
+            else:
+                forgotten = 0
+                self._db.execute("UPDATE voiceprints SET meeting_id = NULL WHERE meeting_id = ?", (meeting_id,))
+            self._db.execute("DELETE FROM meetings WHERE id = ?", (meeting_id,))
+        return forgotten
+
     # Vocabulary
 
     def vocabulary(self) -> list[tuple[str, str]]:

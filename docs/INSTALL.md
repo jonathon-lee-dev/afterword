@@ -85,10 +85,15 @@ The **Check** column shows the lines worth a second look.
 
 - **Next flagged** jumps to the next line to check.
 - Double-click a line's **time** to hear it, its **speaker** to change who said it, or its **text** to edit it.
-- If one line holds two people, select it and click **Split line**. Click on the first word the second person says, then change the speaker of the new line.
 - **Delete line** removes a line that is not speech, such as a sound the app wrote down as "Mm."
 - **Process again** redoes the whole transcript, for example after you add vocabulary or realise the number of speakers was wrong. It replaces your corrections and names for that meeting; the recording is kept.
 - **Export Word and text** saves the transcript as a Word file and a text file, and opens the folder they are in.
+
+## Delete a meeting
+
+Click the **⋯** at the right of the meeting in the list and choose **Delete meeting…**, or select the meeting and press the Delete key. After you confirm, its recording, transcript and exported files go to the Recycle Bin, so you can still restore them until the Recycle Bin is emptied.
+
+If voices were learned from that meeting, the confirmation names those people and offers to forget their voices too. Left unticked, they are still named automatically in later meetings. A meeting that is being recorded or processed cannot be deleted until that has finished.
 
 ## Settings
 
@@ -107,7 +112,7 @@ Click **Settings** at the bottom left.
 
 Recordings, transcripts and saved voices are in `%LOCALAPPDATA%\Afterword`. To open it, press the Windows key and R, paste that text and press Enter.
 
-Each meeting has its own folder under `meetings`. To delete a meeting completely, delete its folder.
+Each meeting has its own folder under `meetings`. To delete a meeting, use **Delete meeting…** in the app (see above) rather than deleting its folder, so it also leaves the list.
 
 ## If something goes wrong
 
