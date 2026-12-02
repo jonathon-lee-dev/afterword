@@ -8,6 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 import soundfile as sf
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontMetricsF
 from PySide6.QtWidgets import QApplication, QBoxLayout, QInputDialog, QLabel, QPushButton, QWidget
 
@@ -22,13 +23,16 @@ from app.ui.record_view import parse_names, parse_speaker_count
 from app.ui import transcript_view as transcript_module
 from app.ui.settings_dialog import SettingsDialog
 from app.ui.transcript_view import (
+    BADGES_ROLE,
     CHECK,
-    OUTLINE_ROLE,
+    DOT_ROLE,
     SPEAKER,
+    STRIPE_ROLE,
     TEXT,
     TIME,
     TRACE_BARS,
     _SplitDialog,
+    check_badges,
     check_text,
     clip_levels,
     turn_html,
@@ -140,6 +144,7 @@ def test_doubtful_words_are_highlighted_and_text_is_escaped():
             "words": [{"w": "Yes", "conf": 0.9}, {"w": "<and>", "conf": 0.4}, {"w": "clear.", "conf": None}]}
     assert turn_html(turn, 0.7, "#ffee99") == 'Yes <span style="background-color:#ffee99">&lt;and&gt;</span> clear.'
     assert check_text({"flags": ["speaker-doubt", "crosstalk"], "suggested_speaker": "S3"}, {"S3": "Tom"}) == "Sounds like Tom?\nTalked over"
+    assert check_badges({"flags": ["low-confidence", "speaker-doubt"]}, {}) == [("Speaker unsure", "doubt_ink"), ("Unsure words", "unsure_ink")]
 
 
 def test_split_point_is_the_start_of_the_word_under_the_cursor():
@@ -282,20 +287,44 @@ def test_transcript_view_shows_lines_flags_and_names(window, tmp_path):
     assert "background-color" in table.item(1, TEXT).data(256)
 
 
-def test_times_and_names_are_outlined(window, tmp_path):
+def test_flagged_lines_have_a_stripe_and_badges_and_names_a_dot(window, tmp_path):
     folder = _meeting_folder(tmp_path, window.db.owner().id)
     window.open_transcript(str(folder))
     table = window.transcript_view._table
-    # A name's outline is the voice's own colour; a time's is grey, darker on a tinted (flagged) line.
+    # No line is tinted: a flagged one has a stripe in the colour of its most pressing flag.
     for row in range(table.rowCount()):
-        name = table.item(row, SPEAKER)
-        assert name.data(OUTLINE_ROLE) == name.foreground().color()
-    assert table.item(0, TIME).data(OUTLINE_ROLE) == theme.colour("line")
-    assert table.item(2, TIME).data(OUTLINE_ROLE) == theme.colour("faint")
-    # The column leaves room for the outline as well as the words.
+        for column in range(table.columnCount()):
+            assert table.item(row, column).background().style() == Qt.BrushStyle.NoBrush
+    assert [table.item(row, TIME).data(STRIPE_ROLE) for row in range(4)] == [
+        None, theme.colour("unsure_ink"), theme.colour("doubt_ink"), None,
+    ]
+    # Each flag is a badge, in words and in its own colour.
+    assert table.item(2, CHECK).data(BADGES_ROLE) == [("Sounds like Speaker 2?", "doubt_ink"), ("Talked over", "cross_ink")]
+    assert table.item(1, CHECK).data(BADGES_ROLE) == [("Unsure words", "unsure_ink")]
+    assert table.item(0, CHECK).data(BADGES_ROLE) == []
+    # A named voice has a dot in its own colour; one still to be named has an empty ring (no colour).
+    alex = table.item(0, SPEAKER)
+    assert alex.data(DOT_ROLE) == alex.foreground().color()
+    assert table.item(3, SPEAKER).data(DOT_ROLE) is None
+    # The columns leave room for the dot and the badges as well as the words.
     words = table.fontMetrics().horizontalAdvance(table.item(0, SPEAKER).text())
-    assert table.columnWidth(SPEAKER) >= words + 2 * 10 + 2 * 7
-    table.grab()  # draws every cell, outlines included, without an error
+    assert table.columnWidth(SPEAKER) >= words + 2 * 10 + 8 + 7
+    badge_words = QFontMetricsF(table.font()).horizontalAdvance("Sounds like Speaker 2?") * 0.9
+    assert table.columnWidth(CHECK) >= badge_words + 2 * 8 + 10 + 16
+    table.grab()  # draws every cell, stripes, dots and badges included, without an error
+
+
+def test_a_line_with_one_flag_is_no_taller_than_one_with_none(window, qapp, tmp_path):
+    window.show()
+    window.resize(1400, 760)
+    folder = _meeting_folder(tmp_path, window.db.owner().id)
+    window.open_transcript(str(folder))
+    for _ in range(4):
+        qapp.processEvents()
+    table = window.transcript_view._table
+    assert table.rowHeight(1) == table.rowHeight(0)  # one badge sits inside the padding
+    assert table.rowHeight(2) > table.rowHeight(0)  # two badges stack, under the line's own two buttons
+    window.hide()
 
 
 def test_a_one_line_row_is_evenly_padded_and_the_table_keeps_to_the_views_edge(window, qapp, tmp_path):
