@@ -551,7 +551,7 @@ class TranscriptView(QWidget):
         meeting_tools = (
             "push",
             ("again", "Process again", self.process_again, None),
-            ("export", "Export Word and text", self.export, "primary"),
+            ("export", "Copy or export…", self.export, "primary"),
         )
         line_tools = (
             ("play", "Play line", self.play_line, None),
