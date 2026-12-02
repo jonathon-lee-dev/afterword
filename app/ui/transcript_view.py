@@ -67,7 +67,7 @@ _PLAY, _PLAY_GAP = 8, 6  # the play mark before the time of the selected or hove
 # below the line of words it sits on. Its look is the app's one badge look, from badges.py.
 _BADGE_GAP, _BADGE_RISE = 5, 2
 # Each flag's badge: its colour (from check_badges), the soft colour behind its words, and its icon.
-_FLAG_LOOKS = {"doubt_ink": ("doubt_bg", "user"), "cross_ink": ("cross_bg", "overlap"), "unsure_ink": ("unsure_bg", "help")}
+_FLAG_LOOKS = {"doubt_ink": ("doubt_bg", "user"), "cross_ink": ("cross_bg", "people"), "unsure_ink": ("unsure_bg", "help")}
 # The column headings and their icons, drawn in theme.py.
 _HEADINGS = (("Time", "clock"), ("Speaker", "user"), ("What was said", "said"), ("Check", "flag"))
 STRIPE_ROLE = Qt.ItemDataRole.UserRole + 1  # the colour of the stripe down a flagged line's left edge

@@ -98,7 +98,7 @@ def test_the_transcript_flags_have_their_own_icons_and_draw(qapp, look):
     image.fill(theme.colour("panel"))
     painter = QPainter(image)
     drawn = []
-    for row, (ink, wash, icon) in enumerate((("doubt_ink", "doubt_bg", "user"), ("cross_ink", "cross_bg", "overlap"), ("unsure_ink", "unsure_bg", "help"))):
+    for row, (ink, wash, icon) in enumerate((("doubt_ink", "doubt_bg", "user"), ("cross_ink", "cross_bg", "people"), ("unsure_ink", "unsure_bg", "help"))):
         assert icon in ICONS
         drawn.append((draw_badge(painter, 10, 10 + 36 * row, "Talked over", font, ink, icon, wash=wash), wash))
     painter.end()

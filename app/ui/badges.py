@@ -24,7 +24,7 @@ ICON_SHARE = 0.62  # the icon's size, against the height of a line of the badge'
 
 # The meeting list's states, then the transcript's flags: a voice in doubt, people talking over each
 # other, and words the speech engine was unsure of.
-ICONS = ("dot", "ring", "clock", "spinner", "check", "alert", "user", "overlap", "help")
+ICONS = ("dot", "ring", "clock", "spinner", "check", "alert", "user", "people", "help")
 ANIMATED_ICONS = {"dot", "spinner"}  # the two that move: give them a phase that runs from 0 to 1
 
 
@@ -165,10 +165,16 @@ def draw_icon(painter: QPainter, icon: str, centre: QPointF, size: float, ink: Q
         painter.drawEllipse(QPointF(centre.x(), centre.y() - r * 0.42), head, head)
         shoulders = QRectF(centre.x() - r * 0.82, centre.y() + r * 0.2, r * 1.64, r * 1.6)
         painter.drawArc(shoulders, 0, 180 * 16)  # the top half of an oval
-    elif icon == "overlap":  # two voices at once: two rings that only just cross
-        ring = (r - half) * 0.56
-        for side in (-1, 1):
-            painter.drawEllipse(QPointF(centre.x() + side * (r - half - ring), centre.y()), ring, ring)
+    elif icon == "people":  # two voices at once: one person outlined behind, one solid in front
+        # Solid in front, so at badge size it reads as two people and not as the outlined "user" above.
+        back = r * 0.45
+        painter.drawEllipse(QPointF(centre.x() + back, centre.y() - r * 0.5), r * 0.24, r * 0.24)
+        painter.drawArc(QRectF(centre.x() + back - r * 0.55, centre.y() + r * 0.05, r * 1.1, r * 1.5), 0, 180 * 16)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(ink)
+        front = -r * 0.3
+        painter.drawEllipse(QPointF(centre.x() + front, centre.y() - r * 0.38), r * 0.34, r * 0.34)
+        painter.drawChord(QRectF(centre.x() + front - r * 0.7, centre.y() + r * 0.15, r * 1.4, r * 1.7), 0, 180 * 16)
     elif icon == "help":  # a question mark: words to check. Bare, so it is big enough to read at badge size
         mark = QFont(painter.font())
         mark.setPixelSize(max(round(size * 1.2), 8))
