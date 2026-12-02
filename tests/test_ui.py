@@ -8,6 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 import soundfile as sf
+from PySide6.QtGui import QFontMetricsF
 from PySide6.QtWidgets import QApplication, QBoxLayout, QInputDialog, QLabel, QPushButton, QWidget
 
 from app.capture import Device
@@ -18,6 +19,7 @@ from app.ui import theme
 from app.ui.main_window import MainWindow, meeting_label
 from app.ui.processing import describe, pipeline_python
 from app.ui.record_view import parse_names, parse_speaker_count
+from app.ui import transcript_view as transcript_module
 from app.ui.settings_dialog import SettingsDialog
 from app.ui.transcript_view import (
     CHECK,
@@ -294,6 +296,25 @@ def test_times_and_names_are_outlined(window, tmp_path):
     words = table.fontMetrics().horizontalAdvance(table.item(0, SPEAKER).text())
     assert table.columnWidth(SPEAKER) >= words + 2 * 10 + 2 * 7
     table.grab()  # draws every cell, outlines included, without an error
+
+
+def test_a_one_line_row_is_evenly_padded_and_the_table_keeps_to_the_views_edge(window, qapp, tmp_path):
+    window.show()
+    window.resize(1200, 760)
+    folder = _meeting_folder(tmp_path, window.db.owner().id)
+    window.open_transcript(str(folder))
+    for _ in range(4):
+        qapp.processEvents()
+    view, table = window.transcript_view, window.transcript_view._table
+    # Exactly the words and the same space above and below them: no spare room under the words.
+    line = round(QFontMetricsF(table.font()).height())
+    assert table.rowHeight(0) == line + 2 * transcript_module._PAD_Y
+    # The first column starts where the toolbar's first button does, and the footer's words too.
+    edge = transcript_module._EDGE
+    assert view._buttons["play"].x() == edge
+    assert table.columnWidth(TIME) >= table.fontMetrics().horizontalAdvance("00:00:00") + edge
+    assert view._summary.indent() == 0
+    window.hide()
 
 
 def test_a_naming_clip_draws_its_sound_as_it_plays(window, tmp_path):

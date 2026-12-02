@@ -147,6 +147,9 @@ QHeaderView::section {
     background: $bg; color: $muted; border: 0; border-bottom: 1px solid $line;
     padding: 9px 10px; font-size: 8.25pt; font-weight: 600;
 }
+QHeaderView::section:vertical { padding: 0; border: 0; }
+QTableWidget#transcript QHeaderView::section:first { padding-left: 16px; }
+QTableWidget#transcript QHeaderView::section:last { padding-right: 16px; }
 QDialog#settings { background: $panel; }
 QFrame#footer { border: 0; border-top: 1px solid $line; }
 QFrame#card QListWidget, QFrame#card QTableWidget { background: $field; border: 1px solid $line; border-radius: 6px; outline: 0; }

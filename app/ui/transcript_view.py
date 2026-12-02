@@ -7,13 +7,14 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from PySide6.QtCore import QEvent, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QAbstractTextDocumentLayout,
     QColor,
     QDesktopServices,
     QFont,
     QFontMetrics,
+    QFontMetricsF,
     QPainter,
     QPalette,
     QPen,
@@ -53,7 +54,8 @@ from .widgets import FlowLayout, LevelTrace
 TIME, SPEAKER, TEXT, CHECK = range(4)
 NEW_SPEAKER = "New speaker…"
 
-_PAD_X, _PAD_Y = 10, 8  # space around the words in every cell
+_PAD_X, _PAD_Y = 10, 10  # space around the words in every cell
+_EDGE = 16  # the left and right edge everything in the view keeps to: the toolbars, the table's outer cells, the footer
 _CHIP_X, _CHIP_Y = 7, 3  # space between a time's or a name's words and the outline round them
 OUTLINE_ROLE = Qt.ItemDataRole.UserRole + 1  # the colour of the outline round a time or a name
 # Below this width the naming panel moves under the transcript, and the words keep at least this much room.
@@ -166,42 +168,66 @@ class _CellDelegate(QStyledItemDelegate):
                 painter.drawLine(rect.right() - 1, rect.top(), rect.right() - 1, rect.bottom())
         painter.restore()
 
+    @staticmethod
+    def _sides(index) -> tuple[int, int]:
+        """The space left and right of a cell's words: the table's outer cells keep to the view's edge."""
+        last = index.model().columnCount() - 1
+        return (_EDGE if index.column() == 0 else _PAD_X), (_EDGE if index.column() == last else _PAD_X)
+
+    def _first_line(self, options) -> tuple[float, float]:
+        """Where a cell's first line of words sits, for every column alike: (the top of the line, its height).
+
+        The line is as tall as a line of the transcript's own words, whatever font the cell uses, so a
+        time, a name and the words beside them stand on one baseline and a one-line row is evenly padded.
+        """
+        return options.rect.top() + _PAD_Y, QFontMetricsF(self.parent().font()).height()
+
+    def _baseline(self, options) -> float:
+        top, _ = self._first_line(options)
+        return top + QFontMetricsF(self.parent().font()).ascent()
+
     def _draw_words(self, painter, options, index) -> None:
+        left, right = self._sides(index)
         painter.setFont(options.font)
         painter.setPen(options.palette.color(QPalette.ColorRole.Text))
-        inside = options.rect.adjusted(_PAD_X, _PAD_Y, -_PAD_X, -_PAD_Y)
+        # Lowered by the difference in ascent, so a bolder or smaller font still stands on the shared baseline.
+        top = self._baseline(options) - QFontMetricsF(options.font).ascent()
+        inside = QRectF(options.rect).adjusted(left, 0, -right, -_PAD_Y)
+        inside.setTop(top)
         painter.drawText(inside, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap, options.text)
 
     def sizeHint(self, option, index) -> QSize:
         options = self._option(option, index)
+        left, right = self._sides(index)
         words = QFontMetrics(options.font).boundingRect(QRect(0, 0, 4000, 4000), Qt.AlignmentFlag.AlignLeft, options.text)
-        return QSize(words.width() + 2 * _PAD_X + 2, words.height() + 2 * _PAD_Y)
+        line = round(QFontMetricsF(self.parent().font()).height())
+        return QSize(words.width() + left + right + 2, max(words.height(), line) + 2 * _PAD_Y)
 
 
 class _ChipDelegate(_CellDelegate):
     """Draws a time or a speaker's name inside a thin rounded outline, so each reads as a tag.
 
-    The words sit where they would without the outline, level with the words of the line beside them.
+    Every outline is the same height and sits evenly in a one-line row, and the words inside stand
+    on the same baseline as the words of the line beside them.
     """
 
     def _draw_words(self, painter, options, index) -> None:
-        metrics = QFontMetrics(options.font)
-        words = QRect(
-            options.rect.left() + _PAD_X + _CHIP_X, options.rect.top() + _PAD_Y,
-            metrics.horizontalAdvance(options.text), metrics.height(),
-        )
+        left, _ = self._sides(index)
+        top, height = self._first_line(options)
+        x = options.rect.left() + left + _CHIP_X
+        width = QFontMetricsF(options.font).horizontalAdvance(options.text)
         outline = index.data(OUTLINE_ROLE)
         painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if outline is not None:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(QPen(QColor(outline), 1))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            # Half a pixel in, so the 1 pixel line falls on whole pixels and stays sharp.
-            chip = QRectF(words.adjusted(-_CHIP_X, -_CHIP_Y, _CHIP_X, _CHIP_Y)).adjusted(0.5, 0.5, -0.5, -0.5)
+            # On the half pixel, so the 1 pixel line falls on whole pixels and stays sharp.
+            chip = QRectF(x - _CHIP_X + 0.5, round(top) - _CHIP_Y + 0.5, round(width) + 2 * _CHIP_X - 1, round(height) + 2 * _CHIP_Y - 1)
             painter.drawRoundedRect(chip, 6, 6)
         painter.setFont(options.font)
         painter.setPen(options.palette.color(QPalette.ColorRole.Text))
-        painter.drawText(words, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft, options.text)
+        painter.drawText(QPointF(x, self._baseline(options)), options.text)
         painter.restore()
 
     def sizeHint(self, option, index) -> QSize:
@@ -380,7 +406,11 @@ class TranscriptView(QWidget):
         self._table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self._table.setShowGrid(False)
         self._table.setWordWrap(True)
+        self._table.setObjectName("transcript")
         self._table.verticalHeader().setVisible(False)
+        # A row is exactly as tall as its words and their padding. The hidden header at the side must not
+        # set a taller minimum, or every one-line row gains spare room under its words and looks top-heavy.
+        self._table.verticalHeader().setMinimumSectionSize(1)
         header = self._table.horizontalHeader()
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setHighlightSections(False)
@@ -432,7 +462,7 @@ class TranscriptView(QWidget):
             bar = QFrame()
             bar.setObjectName(name)
             flow = FlowLayout(bar)
-            flow.setContentsMargins(14, 10, 14, 10)
+            flow.setContentsMargins(_EDGE, 10, _EDGE, 10)
             if tools is flag_tools:
                 flow.addWidget(self._flag_count)
             for tool in tools:
@@ -457,6 +487,7 @@ class TranscriptView(QWidget):
         self._summary = QLabel()
         self._summary.setObjectName("summary")
         self._summary.setWordWrap(True)
+        self._summary.setIndent(0)  # a label with a border indents its words a little; these start on the view's edge
 
         left = QWidget()
         left_layout = QVBoxLayout(left)
