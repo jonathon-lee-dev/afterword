@@ -59,8 +59,16 @@ NEW_SPEAKER = "New speaker…"
 
 _PAD_X, _PAD_Y = 10, 10  # space around the words in every cell
 _EDGE = 16  # the left and right edge everything in the view keeps to: the toolbars, the table's outer cells, the footer
-_CHIP_X, _CHIP_Y = 7, 3  # space between a time's or a name's words and the outline round them
-OUTLINE_ROLE = Qt.ItemDataRole.UserRole + 1  # the colour of the outline round a time or a name
+_STRIPE = 3  # the width of the stripe down a flagged line's left edge
+_DOT, _DOT_GAP = 8, 7  # the dot before a speaker's name, and the space between it and the name
+# A badge in the check column: the space either side of its words, between two badges, and how far
+# it reaches above and below the line of words it sits on.
+_BADGE_X, _BADGE_GAP, _BADGE_RISE = 8, 5, 2
+_BADGE_EDGE = 0.4  # how strong a badge's thin edge is, against the flag's own colour
+_BADGE_WASH = 0.08  # how much of the flag's colour tints a badge's background
+STRIPE_ROLE = Qt.ItemDataRole.UserRole + 1  # the colour of the stripe down a flagged line's left edge
+DOT_ROLE = Qt.ItemDataRole.UserRole + 2  # the colour of the dot before a name; None for a voice still to be named
+BADGES_ROLE = Qt.ItemDataRole.UserRole + 3  # what to check in a line, as (words, colour name) pairs
 # Below this width the naming panel moves under the transcript, and the words keep at least this much room.
 _STACK_BELOW = 820
 _TEXT_MIN_WIDTH = 240
@@ -91,18 +99,24 @@ def turn_html(turn: dict, low_confidence_below: float, highlight: str) -> str:
     return " ".join(parts)
 
 
-def check_text(turn: dict, names: dict[str, str]) -> str:
-    """What the reviewer should look at in a line, in words (colour alone is not enough)."""
-    notes = []
+def check_badges(turn: dict, names: dict[str, str]) -> list[tuple[str, str]]:
+    """What the reviewer should look at in a line, most pressing first: each in words (colour alone
+    is not enough) and with the name of its colour."""
+    badges = []
     flags = turn.get("flags", [])
     if SPEAKER_DOUBT in flags:
         suggested = names.get(turn.get("suggested_speaker"))
-        notes.append(f"Sounds like {suggested}?" if suggested else "Speaker unsure")
+        badges.append((f"Sounds like {suggested}?" if suggested else "Speaker unsure", "doubt_ink"))
     if CROSSTALK in flags:
-        notes.append("Talked over")
+        badges.append(("Talked over", "cross_ink"))
     if LOW_CONFIDENCE in flags:
-        notes.append("Unsure words")
-    return "\n".join(notes)
+        badges.append(("Unsure words", "unsure_ink"))
+    return badges
+
+
+def check_text(turn: dict, names: dict[str, str]) -> str:
+    """The same, as plain words, one per line: for screen readers and the tests."""
+    return "\n".join(text for text, _ in check_badges(turn, names))
 
 
 def meeting_title(meeting: dict, folder: Path) -> tuple[str, str]:
@@ -155,9 +169,11 @@ class _SplitDialog(QDialog):
 
 
 class _CellDelegate(QStyledItemDelegate):
-    """Draws a cell: its tint, its words, a line under the row, and an outline around the selected row.
+    """Draws a cell: its words, a stripe down a flagged line's left edge, a line under the row, and an
+    outline around the selected row.
 
-    The selected row is outlined, not filled, so a flagged line keeps its tint while it is being checked.
+    A flagged line is marked by the stripe and its badges, not by tinting the whole row: the badge
+    says what is wrong, and a row of colour behind it would only say the same thing louder.
     """
 
     def _option(self, option, index) -> QStyleOptionViewItem:
@@ -168,9 +184,12 @@ class _CellDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index) -> None:
         options = self._option(option, index)
         painter.save()
+        # Every cell paints its own ground, so the view's selection colour, drawn underneath, never shows.
         background = index.data(Qt.ItemDataRole.BackgroundRole)
-        if background is not None:
-            painter.fillRect(option.rect, background)
+        painter.fillRect(option.rect, background if background is not None else theme.colour("bg"))
+        stripe = index.data(STRIPE_ROLE)
+        if stripe is not None:
+            painter.fillRect(QRect(option.rect.left(), option.rect.top(), _STRIPE, option.rect.height()), stripe)
         self._draw_words(painter, options, index)
         rect = option.rect
         painter.setPen(QPen(theme.colour("line_soft"), 1))
@@ -221,34 +240,95 @@ class _CellDelegate(QStyledItemDelegate):
         return QSize(words.width() + left + right + 2, max(words.height(), line) + 2 * _PAD_Y)
 
 
-class _ChipDelegate(_CellDelegate):
-    """Draws a time or a speaker's name inside a thin rounded outline, so each reads as a tag.
+class _NameDelegate(_CellDelegate):
+    """Draws a speaker's name after a dot in the voice's colour, so a voice is easy to follow down the page.
 
-    Every outline is the same height and sits evenly in a one-line row, and the words inside stand
-    on the same baseline as the words of the line beside them.
+    A voice still to be named has an empty ring instead. The name stands on the same baseline as the
+    words of the line beside it, and the dot is centred on that line.
     """
 
     def _draw_words(self, painter, options, index) -> None:
         left, _ = self._sides(index)
         top, height = self._first_line(options)
-        x = options.rect.left() + left + _CHIP_X
-        width = QFontMetricsF(options.font).horizontalAdvance(options.text)
-        outline = index.data(OUTLINE_ROLE)
+        x = options.rect.left() + left
+        dot = QRectF(x, top + (height - _DOT) / 2, _DOT, _DOT)
+        colour = index.data(DOT_ROLE)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if outline is not None:
-            painter.setPen(QPen(QColor(outline), 1))
+        if colour is None:
+            painter.setPen(QPen(theme.colour("faint"), 1.5))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            # On the half pixel, so the 1 pixel line falls on whole pixels and stays sharp.
-            chip = QRectF(x - _CHIP_X + 0.5, round(top) - _CHIP_Y + 0.5, round(width) + 2 * _CHIP_X - 1, round(height) + 2 * _CHIP_Y - 1)
-            painter.drawRoundedRect(chip, 6, 6)
+            dot = dot.adjusted(0.75, 0.75, -0.75, -0.75)  # the ring's line stays inside the dot's size
+        else:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(colour))
+        painter.drawEllipse(dot)
         painter.setFont(options.font)
         painter.setPen(options.palette.color(QPalette.ColorRole.Text))
-        painter.drawText(QPointF(x, self._baseline(options)), options.text)
+        painter.drawText(QPointF(x + _DOT + _DOT_GAP, self._baseline(options)), options.text)
         painter.restore()
 
     def sizeHint(self, option, index) -> QSize:
-        return super().sizeHint(option, index) + QSize(2 * _CHIP_X, 0)
+        return super().sizeHint(option, index) + QSize(_DOT + _DOT_GAP, 0)
+
+
+class _BadgeDelegate(_CellDelegate):
+    """Draws each thing to check in a line as a small badge: a light wash of the flag's colour, a thin
+    edge in the same colour, and its words in it.
+
+    A badge reaches a little above and below the line of words it sits on, no further than the cell's
+    padding, so a line with one flag is no taller than a line with none. Two or more stack downwards.
+    """
+
+    @staticmethod
+    def _font(options) -> QFont:
+        font = QFont(options.font)
+        font.setPointSizeF(max(options.font.pointSizeF() - 0.75, 7))  # 12 pixels beside the transcript's 13
+        font.setWeight(QFont.Weight.DemiBold)
+        return font
+
+    def _height(self, options) -> int:
+        _, line = self._first_line(options)
+        return round(line) + 2 * _BADGE_RISE
+
+    def _draw_words(self, painter, options, index) -> None:
+        badges = index.data(BADGES_ROLE) or []
+        if not badges:
+            return
+        left, _ = self._sides(index)
+        top, _ = self._first_line(options)
+        font = self._font(options)
+        metrics = QFontMetricsF(font)
+        height = self._height(options)
+        surface = theme.colour("panel")
+        x, y = options.rect.left() + left, round(top) - _BADGE_RISE
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setFont(font)
+        for text, colour_name in badges:
+            ink = theme.colour(colour_name)
+            edge = QColor(ink)
+            edge.setAlphaF(_BADGE_EDGE)
+            # On the half pixel, so the 1 pixel edge falls on whole pixels and stays sharp.
+            box = QRectF(x + 0.5, y + 0.5, round(metrics.horizontalAdvance(text)) + 2 * _BADGE_X - 1, height - 1)
+            painter.setPen(QPen(edge, 1))
+            painter.setBrush(_tint(surface, ink, _BADGE_WASH))
+            painter.drawRoundedRect(box, 5, 5)
+            painter.setPen(ink)
+            painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+            y += height + _BADGE_GAP
+        painter.restore()
+
+    def sizeHint(self, option, index) -> QSize:
+        options = self._option(option, index)
+        badges = index.data(BADGES_ROLE) or []
+        left, right = self._sides(index)
+        metrics = QFontMetricsF(self._font(options))
+        widest = max((round(metrics.horizontalAdvance(text)) for text, _ in badges), default=0)
+        height = self._height(options)
+        stack = len(badges) * height + max(len(badges) - 1, 0) * _BADGE_GAP + 2 * (_PAD_Y - _BADGE_RISE)
+        one_line = round(QFontMetricsF(self.parent().font()).height()) + 2 * _PAD_Y
+        return QSize(widest + 2 * _BADGE_X + left + right + 2, max(stack, one_line))
 
 
 class _HtmlDelegate(_CellDelegate):
@@ -444,9 +524,8 @@ class TranscriptView(QWidget):
         header.sectionResized.connect(lambda *_: self._row_fit.start())
         self._table.setItemDelegate(_CellDelegate(self._table))
         self._table.setItemDelegateForColumn(TEXT, _HtmlDelegate(self._table))
-        chips = _ChipDelegate(self._table)
-        self._table.setItemDelegateForColumn(TIME, chips)
-        self._table.setItemDelegateForColumn(SPEAKER, chips)
+        self._table.setItemDelegateForColumn(SPEAKER, _NameDelegate(self._table))
+        self._table.setItemDelegateForColumn(CHECK, _BadgeDelegate(self._table))
         self._table.cellDoubleClicked.connect(self._double_clicked)
         self._table.itemSelectionChanged.connect(self._update_buttons)
         self._fitting = False
@@ -638,37 +717,33 @@ class TranscriptView(QWidget):
         strong.setWeight(QFont.Weight.DemiBold)
         fixed = theme.mono(9)  # every digit the same width, so the times line up
 
+        named = {speaker["id"] for speaker in transcript.speakers if speaker.get("name")}
+
         self._table.setRowCount(len(transcript.turns))
         for i, turn in enumerate(transcript.turns):
             flags = turn.get("flags", [])
-            note = check_text(turn, names)
-            cells = [hhmmss(turn["start"]), names[turn["speaker"]], "", note]
-            background, note_colour = None, theme.colour("unsure_ink")
-            if SPEAKER_DOUBT in flags:
-                background, note_colour = theme.colour("doubt_bg"), theme.colour("doubt_ink")
-            elif CROSSTALK in flags:
-                background, note_colour = theme.colour("cross_bg"), theme.colour("cross_ink")
+            badges = check_badges(turn, names)
+            cells = [hhmmss(turn["start"]), names[turn["speaker"]], "", "\n".join(text for text, _ in badges)]
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
                 if column == TIME:
                     item.setFont(fixed)
-                    item.setForeground(theme.colour("ink_2" if background else "muted"))
-                    # A grey box; a shade darker on a tinted line, where the usual grey would fade into the tint.
-                    item.setData(OUTLINE_ROLE, theme.colour("faint" if background else "line"))
+                    item.setForeground(theme.colour("muted"))
+                    item.setToolTip("Double-click to hear this line")
+                    if badges:  # the stripe takes the colour of the most pressing flag
+                        item.setData(STRIPE_ROLE, theme.colour(badges[0][1]))
                 elif column == SPEAKER:
                     item.setFont(strong)
                     speaker_colour = colours.get(turn["speaker"], theme.colour("ink"))
                     item.setForeground(speaker_colour)
-                    item.setData(OUTLINE_ROLE, speaker_colour)  # the box takes the voice's own colour
+                    item.setData(DOT_ROLE, speaker_colour if turn["speaker"] in named else None)
+                    item.setToolTip("Double-click to change the speaker")
                 elif column == TEXT:
                     item.setData(Qt.ItemDataRole.UserRole, turn_html(turn, threshold, highlight))
                     item.setToolTip("Double-click to edit")
                 else:
-                    item.setFont(strong)
-                    item.setForeground(note_colour)
-                if background:
-                    item.setBackground(background)
+                    item.setData(BADGES_ROLE, badges)
                 self._table.setItem(i, column, item)
             # A line whose speaker is in doubt carries its own two answers, so nobody hunts through a toolbar.
             old = self._table.cellWidget(i, TEXT)
