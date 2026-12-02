@@ -95,7 +95,7 @@ class FlowLayout(QLayout):
 
 
 class StatusPill(QWidget):
-    """A dot and a word at the top of the record view: Ready, or Recording in the warning colour."""
+    """A dot and a word at the top of the record view: Ready in green, or Recording in the warning colour."""
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -121,7 +121,7 @@ class StatusPill(QWidget):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        ink = theme.colour("doubt_ink" if self._recording else "muted")
+        ink = theme.colour("doubt_ink" if self._recording else "ok_ink")
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(ink)
         painter.drawEllipse(QRectF(0, self.height() / 2 - 4, 8, 8))
