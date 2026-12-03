@@ -130,8 +130,8 @@ class MeetingTranscript:
         """Name a voice (F7). Every line by that speaker follows, and the voiceprint is kept (F8).
 
         Giving two speakers the same name is how two voices that are really one
-        person are merged. Renaming a speaker the app named by itself moves the
-        voiceprint to the right person.
+        person are merged: on the same track they become one speaker. Renaming a
+        speaker the app named by itself moves the voiceprint to the right person.
         """
         name = name.strip()
         if not name:
@@ -142,7 +142,30 @@ class MeetingTranscript:
         speaker["flags"] = [flag for flag in speaker.get("flags", []) if flag != "same-person"]
         speaker.pop("match", None)
         self._keep_voiceprint(speaker, db, meeting_id)
+        same = next(
+            (s for s in self.speakers
+             if s["id"] != speaker_id and s.get("person_id") == person.id and s["track"] == speaker["track"]),
+            None,
+        )
+        if same is not None:
+            self._merge(speaker, same)
         self.save()
+
+    def _merge(self, speaker: dict, into: dict) -> None:
+        """Give every line of `speaker` to `into`, the same person on the same track, and drop `speaker`."""
+        into.update(name=speaker["name"], auto_named=False)
+        into["flags"] = [flag for flag in into.get("flags", []) if flag != "same-person"]
+        into.pop("match", None)
+        into["voice_seconds"] = into.get("voice_seconds", 0.0) + speaker.get("voice_seconds", 0.0)
+        for turn in self.turns:
+            if turn["speaker"] == speaker["id"]:
+                turn["speaker"] = into["id"]
+            if turn.get("suggested_speaker") == speaker["id"]:
+                turn["suggested_speaker"] = into["id"]
+            if turn.get("suggested_speaker") == turn["speaker"]:  # the doubt was between two halves of one voice
+                turn.pop("suggested_speaker")
+                turn["flags"] = [flag for flag in turn.get("flags", []) if flag != SPEAKER_DOUBT]
+        self.speakers.remove(speaker)
 
     def keep_certain_voiceprints(self, db: Database, meeting_id: int | None = None) -> None:
         """After processing: keep the voiceprint of the owner's own microphone track.
