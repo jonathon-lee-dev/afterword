@@ -114,6 +114,25 @@ def test_renaming_moves_the_voiceprint_to_the_right_person(folder, db):
     assert [v.name for v in db.voiceprints()] == ["Priya"]
 
 
+def test_naming_a_voice_after_someone_already_named_merges_the_two(folder, db):
+    transcript = MeetingTranscript(folder)
+    transcript.name_speaker("S2", "Priya", db, meeting_id=1)
+    transcript.name_speaker("S3", "priya", db, meeting_id=1)
+    reloaded = _reload(folder)
+    assert [s["id"] for s in reloaded.speakers] == ["S1", "S2"]
+    assert [t["speaker"] for t in reloaded.turns] == ["S1", "S2", "S2", "S2"]
+    # The doubt on line 3 was S2 against S3, now one voice, so it is settled.
+    assert ("suggested_speaker" not in reloaded.turns[2], reloaded.turns[2]["flags"]) == (True, [])
+    assert reloaded.names() == {"S1": "Alex", "S2": "Priya"}
+    assert [p.name for p in db.people()] == ["Alex", "Priya"]
+
+
+def test_the_same_name_on_another_track_stays_a_separate_voice(folder, db):
+    transcript = MeetingTranscript(folder)
+    transcript.name_speaker("S2", "Alex", db, meeting_id=1)
+    assert [s["id"] for s in _reload(folder).speakers] == ["S1", "S2", "S3"]
+
+
 def test_owner_voiceprint_is_kept_without_asking_in_own_laptop_mode(folder, db):
     MeetingTranscript(folder).keep_certain_voiceprints(db, meeting_id=1)
     assert [(v.name, v.track_type) for v in db.voiceprints()] == [("Alex", "mic")]
