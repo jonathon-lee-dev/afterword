@@ -79,7 +79,7 @@ $Notes
 
 Your recordings, transcripts, saved voices and settings are kept: they are stored apart from the app.
 
-1. Close Afterword. If a meeting is being processed, let it finish first.
+1. Quit Afterword. If a meeting is being processed, let it finish first. From version 0.2.8, closing the window leaves Afterword running by the clock: right-click its icon there and choose **Quit Afterword**. In earlier versions, closing the window quits it.
 2. Download **$name.zip** below. Open it, then open the **$name** folder inside it.
 3. Select everything in that folder (Ctrl+A) and drag it into your existing **Afterword** folder. When Windows asks, choose **Replace the files in the destination**.
 4. In your Afterword folder, open **scripts** and double-click **install**. It takes a minute or two.
