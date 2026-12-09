@@ -131,6 +131,13 @@ def test_pipeline_runs_with_the_console_python_beside_the_windowed_one(tmp_path)
     assert pipeline_python(str(tmp_path / "elsewhere" / "pythonw.exe")) == str(tmp_path / "elsewhere" / "pythonw.exe")
 
 
+def test_pipeline_runs_as_afterword_processing_beside_afterword_exe(tmp_path):
+    (tmp_path / "python.exe").write_bytes(b"")
+    assert pipeline_python(str(tmp_path / "Afterword.exe")) == str(tmp_path / "python.exe")  # not made yet
+    (tmp_path / "AfterwordProcessing.exe").write_bytes(b"")
+    assert pipeline_python(str(tmp_path / "Afterword.exe")) == str(tmp_path / "AfterwordProcessing.exe")
+
+
 def test_the_app_shows_its_own_icon_at_every_size_windows_asks_for(qapp):
     use_own_icon(qapp)
     sizes = {size.width() for size in qapp.windowIcon().availableSizes()}

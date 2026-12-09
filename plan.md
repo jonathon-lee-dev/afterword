@@ -228,7 +228,7 @@ Details:
 7. **Flags.** Mark low-confidence words, crosstalk turns and speaker-doubt turns (section 3.2). A word is low-confidence when the speech engine gave it a probability under 0.6 (a starting value, to be calibrated on real recordings; 0.7 marked a word in most lines); punctuation is left out of that, because the engine is often unsure between a comma and a full stop after a word it heard perfectly. A turn is crosstalk when another speaker on the same track talks over it for a quarter of a second or more.
 8. **Vocabulary.** Apply the corrections list; when the Whisper engine is in use, also pass the attendee names and the corrected spellings as its prompt. From the command line the list is a JSON file of `{"wrong": ..., "right": ...}` pairs given with `--vocabulary`; the app will pass the `vocabulary` table.
 
-Offline (F10): all models load from a local `models/` folder. Set `HF_HUB_OFFLINE=1` in the pipeline process so nothing tries to reach the internet. As built, the pipeline process also refuses every connection that would leave the laptop and counts the attempts (`app/pipeline/offline.py`); the count is written to the transcript's `meta` block and should be zero. This guards Python's own sockets and is not a firewall, so the Wi-Fi-off run in section 10 is still the proof.
+Offline (F10): all models load from a local `models/` folder. Set `HF_HUB_OFFLINE=1` in the pipeline process so nothing tries to reach the internet. As built, the pipeline process also refuses every connection that would leave the laptop and counts the attempts (`app/pipeline/offline.py`); the count is written to the transcript's `meta` block and should be zero. This guards Python's own sockets and is not a firewall, so the Wi-Fi-off run in section 10 is still the proof. The app's window makes one request of its own, and only when the user clicks **Check for updates** in Settings: it asks GitHub for the latest release's version number and sends nothing else (`app/updates.py`).
 
 ## 8. Speaker naming and voiceprints (F6, F7, F8)
 
@@ -305,7 +305,7 @@ app/
   pipeline/   __main__.py, run.py, audio.py, transcribe.py, diarize.py, align.py, bleed.py, voiceprints.py, flags.py, vocabulary.py, offline.py
   store/      db.py, paths.py, transcript.py (corrections to a meeting's transcript)
   export/     docx.py, txt.py
-scripts/      setup_models.py, bench.py, score.py, make_icon.py, make_shortcut.ps1, install.bat, install.command, package.ps1
+scripts/      setup_models.py, bench.py, score.py, make_icon.py, make_exe.py, make_shortcut.ps1, install.bat, install.command, package.ps1
 models/       downloaded at setup, not in git
 tests/
 docs/INSTALL.md

@@ -1,7 +1,8 @@
-"""Settings: the owner's name, Teams meeting detection, the vocabulary list, saved voices, and the naming thresholds."""
+"""Settings: the owner's name, Teams meeting detection, the vocabulary list, saved voices, the naming
+thresholds, and checking for a newer version."""
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import Qt, QThread, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -24,12 +25,36 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app import __version__, updates
 from app.capture import teams
 from app.pipeline.voiceprints import MATCH_MARGIN, MATCH_THRESHOLD
 from app.store.db import Database
 
 from . import theme
 from .widgets import FlowLayout
+
+
+class _UpdateCheckWorker(QThread):
+    """Asks GitHub off the window's thread, so the window stays responsive while it waits."""
+
+    done = Signal(object)  # an UpdateCheck, or an UpdateCheckError
+
+    def run(self) -> None:
+        try:
+            self.done.emit(updates.check())
+        except updates.UpdateCheckError as error:
+            self.done.emit(error)
+
+
+def update_message(result) -> str:
+    """What the check found, in words for the user."""
+    if isinstance(result, updates.UpdateCheckError):
+        return str(result)
+    if result.newer_available:
+        return f"Afterword {result.latest} is available. Download it, then follow the steps on its page to update."
+    if result.latest is None:
+        return "No version of Afterword has been published yet."
+    return "This is the latest version."
 
 
 class SettingsDialog(QDialog):
@@ -125,6 +150,29 @@ class SettingsDialog(QDialog):
         naming_form.addRow("and ahead of the next person by", self._margin)
         naming_section = self._section("Automatic naming", naming_form)
 
+        # Updates: only when asked, as the app otherwise never goes online
+        self._update_worker: _UpdateCheckWorker | None = None
+        self._update_page = updates.RELEASES_PAGE
+        self._check_updates = QPushButton("Check for updates")
+        self._check_updates.clicked.connect(self._start_update_check)
+        self._open_download = QPushButton("Open download page")
+        self._open_download.setProperty("kind", "primary")
+        self._open_download.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self._update_page)))
+        self._open_download.hide()
+        self._update_result = QLabel()
+        self._update_result.setWordWrap(True)
+        self._update_result.hide()
+        update_buttons = FlowLayout()
+        update_buttons.addWidget(self._check_updates)
+        update_buttons.addWidget(self._open_download)
+        updates_section = self._section(
+            "Updates",
+            QLabel(f"This is Afterword {__version__}."),
+            update_buttons,
+            self._update_result,
+            self._note("Checking asks GitHub for the latest version number. Nothing about you or your meetings is sent."),
+        )
+
         title = QLabel("Settings")
         title.setProperty("role", "title")
         top = QFrame()
@@ -148,7 +196,7 @@ class SettingsDialog(QDialog):
         content = QVBoxLayout(inside)
         content.setContentsMargins(20, 16, 20, 16)
         content.setSpacing(18)
-        for section in (owner_section, detect_section, vocabulary_section, voices_section, naming_section):
+        for section in (owner_section, detect_section, vocabulary_section, voices_section, naming_section, updates_section):
             content.addWidget(section)
         content.addStretch(1)
         scroll = QScrollArea()
@@ -245,6 +293,29 @@ class SettingsDialog(QDialog):
         if answer == QMessageBox.StandardButton.Yes:
             self._db.delete_voiceprints(person.id)
             self._fill_people()
+
+    def _start_update_check(self) -> None:
+        self._check_updates.setEnabled(False)
+        self._open_download.hide()
+        self._update_result.setText("Checking…")
+        self._update_result.show()
+        self._update_worker = _UpdateCheckWorker(self)
+        self._update_worker.done.connect(self._update_check_done)
+        self._update_worker.start()
+
+    def _update_check_done(self, result) -> None:
+        self._check_updates.setEnabled(True)
+        self._update_result.setText(update_message(result))
+        self._update_result.show()
+        if isinstance(result, updates.UpdateCheck) and result.newer_available:
+            self._update_page = result.page
+            self._open_download.show()
+
+    def done(self, result: int) -> None:
+        # A check still waiting on GitHub finishes on its own (within its timeout); its answer is no longer wanted.
+        if self._update_worker is not None and self._update_worker.isRunning():
+            self._update_worker.done.disconnect()
+        super().done(result)
 
     def accept(self) -> None:
         name = self._owner.text().strip()

@@ -48,6 +48,19 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 """
 
+# Each version of the app must open a database that an older version wrote, because an update
+# keeps the data folder. So _SCHEMA above is layout 1 and is never edited. A change to the layout
+# goes at the end of this list as the SQL that upgrades the layout before it, for example
+# "ALTER TABLE meetings ADD COLUMN title TEXT;", and never changes once released. The database
+# records its layout number (SQLite's user_version), and opening it runs whichever upgrades it
+# has not had yet, after saving a copy of it.
+_UPGRADES: list[str] = []
+LAYOUT = 1 + len(_UPGRADES)
+
+
+class NewerDatabaseError(RuntimeError):
+    """The database was written by a newer version of Afterword, which this one would damage."""
+
 
 @dataclass(frozen=True)
 class Person:
@@ -83,8 +96,38 @@ class Database:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(str(path))
         self._db.execute("PRAGMA foreign_keys = ON")
-        self._db.executescript(_SCHEMA)
-        self._db.commit()
+        try:
+            self._upgrade(Path(path))
+        except BaseException:
+            self._db.close()
+            raise
+
+    def _upgrade(self, path: Path) -> None:
+        """Bring the database to this version's layout (see _UPGRADES)."""
+        layout = self._db.execute("PRAGMA user_version").fetchone()[0]
+        if layout > LAYOUT:
+            raise NewerDatabaseError(
+                f"The data in {path.parent} was saved by a newer version of Afterword, which this older "
+                "version cannot use without damaging it. Install the newer version again."
+            )
+        if layout == 0:  # a new database, or one from before the layout was numbered, which is layout 1
+            self._db.executescript(_SCHEMA + "PRAGMA user_version = 1;")
+            layout = 1
+        if layout == LAYOUT:
+            return
+        # A copy first, so the data can be got back if an upgrade goes wrong: app-layout-1.db and so on.
+        copy = sqlite3.connect(str(path.with_name(f"{path.stem}-layout-{layout}{path.suffix}")))
+        try:
+            self._db.backup(copy)
+        finally:
+            copy.close()
+        for number in range(layout, LAYOUT):
+            # One upgrade and its new layout number commit together, or not at all.
+            try:
+                self._db.executescript(f"BEGIN;\n{_UPGRADES[number - 1]}\nPRAGMA user_version = {number + 1};\nCOMMIT;")
+            except sqlite3.Error:
+                self._db.rollback()
+                raise
 
     def close(self) -> None:
         self._db.close()
