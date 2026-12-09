@@ -25,7 +25,7 @@ Afterword records a meeting on your laptop and turns it into a transcript of who
 
 ## Status
 
-Version 0.2.8. Runs on Windows 10 and 11. A Mac version (macOS 14.2 or later, Apple Silicon) is written but has not yet been run on a Mac.
+Version 0.2.9. Runs on Windows 10 and 11. A Mac version (macOS 14.2 or later, Apple Silicon) is written but has not yet been run on a Mac.
 
 Processing takes about as long as the meeting on an ordinary laptop CPU. No graphics card is needed.
 
