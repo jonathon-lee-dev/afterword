@@ -15,7 +15,7 @@ from pathlib import Path
 from PySide6.QtCore import QProcess, QProcessEnvironment, QTimer, Signal
 from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 
-from app.store.paths import MEETING_JSON, REPO_ROOT, TRACK_FILES
+from app.store.paths import APP_EXE, MEETING_JSON, PROCESSING_EXE, REPO_ROOT, TRACK_FILES
 
 from . import theme
 from .widgets import BusyBar
@@ -39,13 +39,17 @@ STAGE_TEXT = {
 def pipeline_python(executable: str | None = None) -> str:
     """The Python to run the pipeline with.
 
-    The app itself is started with pythonw.exe on Windows, which has no console
-    and may have no output stream. The pipeline reports progress on its output,
-    so it runs with the python.exe beside it. Qt gives it no console window.
+    The app itself is started with Afterword.exe or pythonw.exe on Windows, which
+    have no console and may have no output stream. The pipeline reports progress on
+    its output, so it runs with the console Python beside it: AfterwordProcessing.exe,
+    which Task Manager shows as "Afterword processing", or else python.exe. Qt gives
+    it no console window.
     """
     path = Path(executable or sys.executable)
-    if path.name.lower() == "pythonw.exe" and path.with_name("python.exe").is_file():
-        return str(path.with_name("python.exe"))
+    console_twins = {"pythonw.exe": ["python.exe"], APP_EXE.lower(): [PROCESSING_EXE, "python.exe"]}
+    for twin in console_twins.get(path.name.lower(), []):
+        if path.with_name(twin).is_file():
+            return str(path.with_name(twin))
     return str(path)
 
 

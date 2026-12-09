@@ -16,6 +16,9 @@ $root = Split-Path $PSScriptRoot -Parent
 $python = Join-Path $root ".venv\Scripts\pythonw.exe"
 $icon = Join-Path $root "app\assets\afterword.ico"
 if (-not (Test-Path $python)) { throw "Afterword is not set up yet. Run scripts\install.bat first." }
+# Afterword.exe is the same Python under Afterword's name, so Task Manager shows "Afterword" (scripts\make_exe.py).
+$program = Join-Path $root ".venv\Scripts\Afterword.exe"
+if (-not (Test-Path $program)) { $program = $python }
 
 # Windows PowerShell can write a shortcut but not its app ID, so that part goes through the Windows shell directly.
 $canSetAppId = $true
@@ -75,7 +78,7 @@ $shell = New-Object -ComObject WScript.Shell
 foreach ($folder in "Desktop", "Programs") {
     $path = Join-Path ([Environment]::GetFolderPath($folder)) "Afterword.lnk"
     $shortcut = $shell.CreateShortcut($path)
-    $shortcut.TargetPath = $python
+    $shortcut.TargetPath = $program
     $shortcut.Arguments = "-X utf8 -m app.main"
     $shortcut.WorkingDirectory = $root
     $shortcut.IconLocation = "$icon,0"

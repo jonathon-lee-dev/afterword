@@ -1,6 +1,7 @@
 # Build the zip to hand to someone installing Afterword (plan.md section 15).
 #
 #     powershell -ExecutionPolicy Bypass -File scripts\package.ps1
+#     powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Publish -Notes "What is new in this version"
 #
 # The zip holds the committed source and the speaker-separation model folder,
 # so the person installing needs no Hugging Face account. Recordings, test data,
@@ -8,6 +9,16 @@
 #
 # git writes the zip itself, so the Mac scripts keep their "can be run" mark,
 # which a zip made by Windows would lose.
+#
+# -Publish also puts the zip on the GitHub repository's public Releases page, as
+# release v<version>, with the steps for updating. "Check for updates" in the app's
+# Settings looks there (app/updates.py). It needs the GitHub CLI (gh), signed in,
+# and the commit being packaged must already be on origin/main.
+
+param(
+    [switch]$Publish,
+    [string]$Notes = ""
+)
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
@@ -23,6 +34,21 @@ if (git status --porcelain) {
 
 $version = (Select-String -Path pyproject.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
 $name = "Afterword-$version"
+$tag = "v$version"
+$commit = (git rev-parse HEAD).Trim()
+
+# Before building, so a refusal costs nothing: a published version must be on GitHub's main and must be new.
+if ($Publish) {
+    git fetch --quiet origin
+    git merge-base --is-ancestor $commit origin/main
+    if ($LASTEXITCODE -ne 0) { throw "This commit is not on origin/main yet. Merge it first, then publish." }
+    # "release not found" comes on the error stream, which Windows PowerShell would treat as a failure.
+    $ErrorActionPreference = "Continue"
+    gh release view $tag 2>&1 | Out-Null
+    $exists = $LASTEXITCODE -eq 0
+    $ErrorActionPreference = "Stop"
+    if ($exists) { throw "Release $tag is already published. Bump the version first." }
+}
 New-Item -ItemType Directory -Force dist | Out-Null
 $zip = Join-Path $root "dist\$name.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
@@ -41,3 +67,33 @@ Get-ChildItem $modelRoot -Recurse -File | Where-Object { $_.FullName -notmatch '
 git archive --format=zip --output $zip @extra "--prefix=$name/" HEAD
 if ($LASTEXITCODE -ne 0) { throw "git archive failed" }
 "{0}  ({1:N0} MB)" -f $zip, ((Get-Item $zip).Length / 1MB)
+
+if (-not $Publish) { return }
+
+# The release page is what someone sees after "Check for updates", so it says how to update.
+$repository = "https://github.com/jonathon-lee-dev/afterword"
+$body = @"
+$Notes
+
+## Update from an earlier version
+
+Your recordings, transcripts, saved voices and settings are kept: they are stored apart from the app.
+
+1. Close Afterword. If a meeting is being processed, let it finish first.
+2. Download **$name.zip** below. Open it, then open the **$name** folder inside it.
+3. Select everything in that folder (Ctrl+A) and drag it into your existing **Afterword** folder. When Windows asks, choose **Replace the files in the destination**.
+4. In your Afterword folder, open **scripts** and double-click **install**. It takes a minute or two.
+5. Start Afterword as usual.
+
+## Install for the first time
+
+Download **$name.zip** below and follow [the installation guide]($repository/blob/$tag/docs/INSTALL.md).
+"@
+$notesFile = Join-Path ([IO.Path]::GetTempPath()) "afterword-release-notes.md"
+[IO.File]::WriteAllText($notesFile, $body.Trim(), (New-Object Text.UTF8Encoding $false))
+try {
+    gh release create $tag $zip --title "Afterword $version" --notes-file $notesFile --target $commit
+    if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+} finally {
+    Remove-Item $notesFile -ErrorAction SilentlyContinue
+}
