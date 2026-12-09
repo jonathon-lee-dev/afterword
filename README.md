@@ -8,7 +8,8 @@ Afterword records a meeting on your laptop and turns it into a transcript of who
 
 - **Records two kinds of meeting.** *Own device* is a Teams call joined from this laptop. *Board room* is everyone around one table microphone.
 - **Keeps your voice on its own track.** In a call, your microphone and the computer's sound are recorded separately. Your own lines are always under your name, and the other speakers are separated from clean audio. Sound from the laptop speakers that leaks into your microphone is removed.
-- **Notices Teams meetings.** While the app is open, it offers to record when you join a Teams meeting and stops when you leave. Nothing is recorded until you confirm you have told everyone.
+- **Notices Teams meetings.** While the app is running, it offers to record when you join a Teams meeting and stops when you leave. Nothing is recorded until you confirm you have told everyone.
+- **Runs in the background.** Closing the window leaves the app in the notification area by the clock, still watching for meetings; recording and processing carry on. Its icon shows a red light while recording, and a note says when a transcript is ready. It can start there when you log in to Windows (Settings).
 - **Shows that it is hearing you.** While recording, a clock counts up and a live trace for each track shows that both your microphone and the call are being picked up.
 - **Works while you carry on.** After you press Stop, a panel under the list of meetings shows which step the processing is on and which meetings are waiting. You can record or review another meeting in the meantime.
 - **Shows where every meeting is.** Each meeting in the list has a badge: *Recording*, *Waiting*, *Not processed yet*, *Processing*, *Processed*, *Processing failed* or *Interrupted* (the app closed part way; the recording is kept). Each has its own icon as well as its own colour, and hovering over a meeting says what clicking it does.

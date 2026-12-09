@@ -28,6 +28,23 @@ To keep it on the taskbar, right-click its icon there while it is running and ch
 
 The first time, it asks for your name. That name is used for everything you say in online meetings.
 
+### Closing the window does not stop the app
+
+When you close the window, Afterword keeps running in the notification area, by the clock. It still notices Teams meetings, and a recording or processing carries on.
+
+- Click its icon to open the window again. Starting Afterword from its shortcut does the same: it never opens twice.
+- Right-click the icon for **Start recording…** (or **Stop recording**) and **Quit Afterword**. Quitting asks first if a meeting is still being recorded or processed.
+- While it records, the icon has a red light in its corner.
+- When a transcript is ready and the window is closed, a note appears by the clock. Click it to open the transcript.
+
+Windows 11 may put a new icon in the hidden area behind the **^** arrow by the clock. To keep Afterword's icon in view, drag it from there onto the taskbar.
+
+### Start Afterword when you log in
+
+Open **Settings** and tick **Start Afterword when I log in to Windows** under **Starting up**. From then on, it starts in the notification area each time you log in, without opening its window, so it is ready for your first Teams meeting of the day. Untick it to stop.
+
+It also appears as **Afterword** in Task Manager's **Startup apps** list, where it can be turned off as well.
+
 ## Record a meeting
 
 ![The record screen](images/record.png)
@@ -45,7 +62,7 @@ The first time, it asks for your name. That name is used for everything you say 
 
 ### Teams meetings are noticed for you
 
-While Afterword is open, it notices when you join a Teams meeting and shows the same reminder with the heading **A Teams meeting has started**.
+While Afterword is running, open or in the notification area, it notices when you join a Teams meeting. Its window comes forward with the same reminder, headed **A Teams meeting has started**.
 
 - Click **I've told them. Start recording** to record, or **Don't record** to leave this meeting alone. Nothing is recorded until you confirm.
 - Check the meeting type, microphone and **Computer sound from** before the meeting, because the recording uses whatever is chosen at that moment.
@@ -100,6 +117,7 @@ If voices were learned from that meeting, the confirmation names those people an
 Click **Settings** at the bottom left.
 
 - **Teams meetings.** Untick the box if you do not want the app to offer to record when a Teams meeting starts.
+- **Starting up.** Tick the box to start Afterword in the notification area each time you log in.
 - **Vocabulary.** If the app keeps writing a name or project name wrongly, add the wrong and right spellings here. It applies to the next meeting you process.
 - **Saved voices.** To make the app forget someone's voice, select them and click **Delete this person's voiceprints**.
 
@@ -121,6 +139,8 @@ Each meeting has its own folder under `meetings`. To delete a meeting, use **Del
 | Setup stops with a download error | Check the internet connection and run `install` again. On an office network that blocks downloads, ask IT to allow downloads from `astral.sh`, `github.com`, `pypi.org`, `files.pythonhosted.org` and `huggingface.co` (and the download servers they pass you on to) for the setup, or run the setup on another network. |
 | "Start Afterword" says it is not set up yet | Run `install` in the `scripts` folder first. |
 | The desktop shortcut does nothing, or is missing | The `Afterword` folder was probably moved after setup. Open the `scripts` folder, right-click `make_shortcut` and choose **Run with PowerShell** to make it again. |
+| Afterword no longer starts when you log in | If the `Afterword` folder was moved, make the desktop shortcut again (the row above) and open Afterword once: it updates the login start by itself. Otherwise, check that **Afterword** is turned on in Task Manager's **Startup apps** list. |
+| The window does not appear, and the icon by the clock is missing | The icon may be in the hidden area behind the **^** arrow by the clock. Click it there. |
 | The computer sound bar never moves in a Teams call | **Computer sound from** is the wrong device. Stop, pick the device you hear Teams through, and record again. |
 | Your microphone is not in the list | Plug it in, close the app and start it again. |
 | Remote people's words also appear under your name | The microphone is picking up the laptop speakers. The app removes most of this, but a headset avoids it. |
@@ -141,5 +161,7 @@ It needs macOS 14.2 or later on an Apple Silicon Mac.
 5. The first recording should make macOS ask for two permissions: the microphone, and recording system audio. Both requests name **Terminal**, because Terminal started the app. Allow both.
 
 If the computer sound bar never moves, the system-audio permission was probably refused; macOS then records silence without saying so. Open **System Settings**, then **Privacy & Security**, find the setting for recording system audio, allow Terminal, and start the app again.
+
+On a Mac, closing the window leaves Afterword's icon in the menu bar at the top of the screen; click it to open the window again. Starting Afterword when you log in is not available on a Mac yet.
 
 On a Mac, recordings and saved voices are in `~/Library/Application Support/Afterword`.

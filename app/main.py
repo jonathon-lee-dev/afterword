@@ -1,4 +1,4 @@
-"""Start the app:  python -m app.main"""
+"""Start the app:  python -m app.main  (add --tray to start with the window hidden)"""
 
 import sys
 import traceback
@@ -7,7 +7,9 @@ from datetime import datetime
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from app import autostart, single_instance
 from app.store.paths import ICON_FILE, app_data_dir
+from app.ui import tray
 from app.ui.main_window import MainWindow
 
 LOG_FILE = "afterword.log"
@@ -49,15 +51,34 @@ def _report_crash(kind, error, trace) -> None:
         )
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    """`--tray`: start with the window hidden, as at login (app/autostart.py)."""
+    argv = sys.argv if argv is None else argv
+    hidden = autostart.TRAY_ARGUMENT in argv
     sys.excepthook = _report_crash
-    application = QApplication(sys.argv)
+    application = QApplication(argv)
     application.setApplicationName("Afterword")
+    name = single_instance.server_name(app_data_dir())
+    if single_instance.hand_over(name, single_instance.TRAY if hidden else single_instance.SHOW):
+        return 0  # already running; it shows its window if asked to
     use_own_icon(application)
     window = MainWindow()
-    window.show()
+    listener = single_instance.Listener(name, window.handle_request)  # noqa: F841 (kept for the app's life)
+    if tray.available():
+        # Closing the window hides it; the app ends from the icon's menu.
+        application.setQuitOnLastWindowClosed(False)
+        window.use_tray(tray.Tray(window))
+    else:
+        hidden = False  # nowhere to hide it
+    application.aboutToQuit.connect(window.shut_down)  # also when Windows ends the session
+    if not hidden or window.db.owner() is None:
+        window.show()
     window.ensure_owner()
     window.watch_meetings()
+    try:
+        autostart.keep_current(window.db)
+    except autostart.AutostartError:
+        pass  # the switch in Settings shows it is off, and turning it on again says why
     return application.exec()
 
 
