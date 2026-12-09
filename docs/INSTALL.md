@@ -7,13 +7,13 @@ This guide is for Windows 10 or 11. A Mac version exists but has not been tested
 ## What you need
 
 - A Windows laptop with about 6 GB of free disk space.
-- Internet for the setup only. It downloads about 3.5 GB once.
+- Internet for the setup only. It downloads about 3.5 GB once. After that, the app goes online only when you ask it to check for a new version.
 - For Teams calls: a wired or USB headset. A Bluetooth headset works but sounds worse, because it switches to phone-call quality while its microphone is on.
 - For the board room: a table microphone or conference speakerphone in the middle of the table. A laptop's own microphone struggles with five people around a room.
 
 ## Set it up (once)
 
-1. Unzip `Afterword` to a folder you will keep, for example `Documents\Afterword`. Do not run it from inside the zip.
+1. Download the newest `Afterword-<version>.zip` from the [Releases page](https://github.com/jonathon-lee-dev/afterword/releases/latest), unless someone has given you the zip. Unzip it to a folder you will keep, for example `Documents\Afterword`. Do not run it from inside the zip.
 2. Open the `Afterword` folder, then the `scripts` folder, and double-click `install`.
 3. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**.
 4. A black window shows the progress. It takes 10 to 30 minutes, depending on your connection. Leave it open until it says **Setup is finished**, then press any key to close it. Setup also puts an **Afterword** shortcut on your desktop and in the Start menu.
@@ -27,6 +27,23 @@ Double-click **Afterword** on your desktop, or find it in the Start menu. **Star
 To keep it on the taskbar, right-click its icon there while it is running and choose **Pin to taskbar**.
 
 The first time, it asks for your name. That name is used for everything you say in online meetings.
+
+### Closing the window does not stop the app
+
+When you close the window, Afterword keeps running in the notification area, by the clock. It still notices Teams meetings, and a recording or processing carries on.
+
+- Click its icon to open the window again. Starting Afterword from its shortcut does the same: it never opens twice.
+- Right-click the icon for **Start recording…** (or **Stop recording**) and **Quit Afterword**. Quitting asks first if a meeting is still being recorded or processed.
+- While it records, the icon has a red light in its corner.
+- When a transcript is ready and the window is closed, a note appears by the clock. Click it to open the transcript.
+
+Windows 11 may put a new icon in the hidden area behind the **^** arrow by the clock. To keep Afterword's icon in view, drag it from there onto the taskbar.
+
+### Start Afterword when you log in
+
+Open **Settings** and tick **Start Afterword when I log in to Windows** under **Starting up**. From then on, it starts in the notification area each time you log in, without opening its window, so it is ready for your first Teams meeting of the day. Untick it to stop.
+
+It also appears as **Afterword** in Task Manager's **Startup apps** list, where it can be turned off as well.
 
 ## Record a meeting
 
@@ -45,7 +62,7 @@ The first time, it asks for your name. That name is used for everything you say 
 
 ### Teams meetings are noticed for you
 
-While Afterword is open, it notices when you join a Teams meeting and shows the same reminder with the heading **A Teams meeting has started**.
+While Afterword is running, open or in the notification area, it notices when you join a Teams meeting. Its window comes forward with the same reminder, headed **A Teams meeting has started**.
 
 - Click **I've told them. Start recording** to record, or **Don't record** to leave this meeting alone. Nothing is recorded until you confirm.
 - Check the meeting type, microphone and **Computer sound from** before the meeting, because the recording uses whatever is chosen at that moment.
@@ -109,8 +126,28 @@ If voices were learned from that meeting, the confirmation names those people an
 Click **Settings** at the bottom left.
 
 - **Teams meetings.** Untick the box if you do not want the app to offer to record when a Teams meeting starts.
+- **Starting up.** Tick the box to start Afterword in the notification area each time you log in.
 - **Vocabulary.** If the app keeps writing a name or project name wrongly, add the wrong and right spellings here. It applies to the next meeting you process.
 - **Saved voices.** To make the app forget someone's voice, select them and click **Delete this person's voiceprints**.
+- **Updates.** Shows which version you have. **Check for updates** asks GitHub whether there is a newer one (see below).
+
+## Update Afterword
+
+A new version does not install itself. To find out whether there is one, open **Settings** and click **Check for updates**. It asks GitHub for the latest version number. Nothing about you or your meetings is sent.
+
+If a newer version is available, click **Open download page**, then:
+
+1. Quit Afterword: right-click its icon by the clock and choose **Quit Afterword**. Closing the window is not enough, because the app keeps running there. If a meeting is being processed, let it finish first.
+2. Download the `Afterword-<version>.zip` on that page. Open it, then open the `Afterword-<version>` folder inside it.
+3. Select everything in that folder (Ctrl+A) and drag it into your existing `Afterword` folder. When Windows asks, choose **Replace the files in the destination**.
+4. In your `Afterword` folder, open `scripts` and double-click `install`. It takes a minute or two, longer if the new version needs a new download.
+5. Start Afterword as usual.
+
+Your recordings, transcripts, saved voices and settings are kept, because they are stored apart from the app (see [Where your files are](#where-your-files-are)). The first time the new version starts, it may update how they are stored. It saves a copy of the old data first, as `app-layout-1.db` (the number varies) in the same folder.
+
+Unzipping into a new folder instead also works, but `install` then downloads the speech models again and remakes the shortcuts for the new folder. Delete the old folder afterwards.
+
+Updating on a Mac is the same, with `install.command` in step 4.
 
 ## Light or dark, and small windows
 
@@ -130,11 +167,15 @@ Each meeting has its own folder under `meetings`. To delete a meeting, use **Del
 | Setup stops with a download error | Check the internet connection and run `install` again. On an office network that blocks downloads, ask IT to allow downloads from `astral.sh`, `github.com`, `pypi.org`, `files.pythonhosted.org` and `huggingface.co` (and the download servers they pass you on to) for the setup, or run the setup on another network. |
 | "Start Afterword" says it is not set up yet | Run `install` in the `scripts` folder first. |
 | The desktop shortcut does nothing, or is missing | The `Afterword` folder was probably moved after setup. Open the `scripts` folder, right-click `make_shortcut` and choose **Run with PowerShell** to make it again. |
+| Afterword no longer starts when you log in | If the `Afterword` folder was moved, make the desktop shortcut again (the row above) and open Afterword once: it updates the login start by itself. Otherwise, check that **Afterword** is turned on in Task Manager's **Startup apps** list. |
+| The window does not appear, and the icon by the clock is missing | The icon may be in the hidden area behind the **^** arrow by the clock. Click it there. |
 | The computer sound bar never moves in a Teams call | **Computer sound from** is the wrong device. Stop, pick the device you hear Teams through, and record again. |
-| Your microphone is not in the list | Plug it in, close the app and start it again. |
+| Your microphone is not in the list | Plug it in, quit the app (right-click its icon by the clock, **Quit Afterword**) and start it again. |
 | Remote people's words also appear under your name | The microphone is picking up the laptop speakers. The app removes most of this, but a headset avoids it. |
 | One person shows up as two or three voices | Click **Accept all suggestions** if the extra voices are flagged "Sounds like …?". Otherwise give them the same name, or click **Process again** and enter the number of speakers. |
 | "Processing failed" | The recording is kept. Click the meeting in the list to try again. |
+| **Check for updates** says it could not reach GitHub | Check the internet connection. On an office network, ask IT to allow `api.github.com`. You can also look at the [Releases page](https://github.com/jonathon-lee-dev/afterword/releases/latest) in a web browser. |
+| After an update, the app says the data was saved by a newer version | An older version was installed over a newer one. Install the newest version again. Nothing has been changed or lost. |
 | The app shows "Something went wrong" | The message names a log file. Send that file to whoever supports the app. |
 
 ## Mac (not tested yet)
@@ -150,5 +191,7 @@ It needs macOS 14.2 or later on an Apple Silicon Mac.
 5. The first recording should make macOS ask for two permissions: the microphone, and recording system audio. Both requests name **Terminal**, because Terminal started the app. Allow both.
 
 If the computer sound bar never moves, the system-audio permission was probably refused; macOS then records silence without saying so. Open **System Settings**, then **Privacy & Security**, find the setting for recording system audio, allow Terminal, and start the app again.
+
+On a Mac, closing the window leaves Afterword's icon in the menu bar at the top of the screen; click it to open the window again. Starting Afterword when you log in is not available on a Mac yet.
 
 On a Mac, recordings and saved voices are in `~/Library/Application Support/Afterword`.

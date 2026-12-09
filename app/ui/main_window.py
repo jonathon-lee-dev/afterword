@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app import single_instance
 from app.capture import teams
 from app.store.db import Database, Meeting
 from app.store.paths import DB_FILE, MEETING_JSON, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir
@@ -55,6 +56,7 @@ from .record_view import COUNT_PROMPTS, MODE_LABELS, RecordView, parse_speaker_c
 from .pending_view import PendingView
 from .settings_dialog import SettingsDialog
 from .transcript_view import TranscriptView
+from .tray import IDLE, PROCESSING, RECORDING, Tray
 
 # Every meeting in the list carries a badge saying where it is: its words, its colour and its icon.
 # The icon tells the states apart without colour. The words also go in the list's text, after
@@ -113,6 +115,9 @@ ANIMATION_STEPS = 32  # frames to one breath of the recording light or one turn 
 # How often to look for a Teams meeting. A reading takes about 0.03 ms outside a meeting
 # (one registry read) and 0.3 ms in one (plus the window titles), so ten a second is cheap.
 MEETING_POLL_MS = 100
+
+# Set once the first "still running in the notification area" note has been shown.
+TRAY_HINT_SETTING = "tray_hint_shown"
 
 # Below this width the window shows one thing at a time: the sidebar, or the view picked from it.
 NARROW_BELOW = 720
@@ -325,6 +330,10 @@ class MainWindow(QMainWindow):
         self._meeting_timer.timeout.connect(self._poll_meeting)
         self._selected_id: int | None = None  # the meeting whose transcript is open
         self._show_side = False  # in a narrow window: the sidebar is in front, not the view
+        self._tray: Tray | None = None  # set by use_tray(): closing the window then hides it
+        self._quitting = False  # Quit was chosen, so closing the window ends the app
+        self._shut = False  # shut_down() has run
+        self._ready_folder: str | None = None  # the transcript a "Transcript ready" notification opens
 
         # Sidebar, top to bottom: the look, the app's name and New recording, the meetings, processing, settings.
         self._theme_buttons = {theme.LIGHT: QPushButton("Light"), theme.DARK: QPushButton("Dark")}
@@ -504,6 +513,7 @@ class MainWindow(QMainWindow):
         elif not moving:
             self._animation.stop()
             self._delegate.phase = 0.0
+        self._update_tray()
 
     def _animate_badges(self) -> None:
         self._frame = (self._frame + 1) % ANIMATION_STEPS
@@ -737,6 +747,8 @@ class MainWindow(QMainWindow):
     def _bring_forward(self) -> None:
         if self.isMinimized():
             self.showNormal()
+        elif not self.isVisible():
+            self.show()  # hidden in the notification area
         self.raise_()
         self.activateWindow()
         QApplication.alert(self)  # flashes the taskbar button when Windows will not hand over the focus
@@ -804,6 +816,11 @@ class MainWindow(QMainWindow):
             self.db.set_meeting_status(meeting.id, "done" if ok else "failed")
         if ok:
             MeetingTranscript(Path(folder)).keep_certain_voiceprints(self.db, meeting.id if meeting else None)
+            if self._tray is not None and not self.isVisible():
+                # The window is hidden, so say so by the clock; clicking the note opens the transcript.
+                self._ready_folder = folder
+                when = meeting_when(meeting) if meeting else Path(folder).name
+                self._tray.notify("Transcript ready", f"The meeting on {when} is ready to check. Click to open it.")
         self.refresh_meetings()
         if self._queue:
             self.process(self._queue.pop(0))
@@ -814,14 +831,104 @@ class MainWindow(QMainWindow):
         elif showing or (not self.record_view.is_recording and not self.processing_view.is_running):
             self.open_transcript(folder)
 
-    def closeEvent(self, event) -> None:
+    # The icon in the notification area: closing the window hides it, Quit ends the app
+
+    def use_tray(self, tray: Tray) -> None:
+        self._tray = tray
+        tray.open_requested.connect(self._bring_forward)
+        tray.record_requested.connect(self._record_from_tray)
+        tray.quit_requested.connect(self.quit_app)
+        tray.message_clicked.connect(self._open_ready)
+        tray.show()
+        self._update_tray()
+
+    def handle_request(self, request: bytes) -> None:
+        """A request from a copy of the app started while this one runs (app/single_instance.py)."""
+        if request == single_instance.SHOW:
+            self._bring_forward()
+
+    def _update_tray(self) -> None:
+        if self._tray is None:
+            return
         if self.record_view.is_recording:
-            answer = QMessageBox.question(self, "Recording in progress", "Stop the recording and close?")
+            self._tray.set_state(RECORDING)
+        elif self.processing_view.is_running or self._queue:
+            self._tray.set_state(PROCESSING)
+        else:
+            self._tray.set_state(IDLE)
+
+    def _record_from_tray(self) -> None:
+        self._bring_forward()
+        if self.record_view.is_recording:
+            self.record_view.stop()
+        else:
+            self.show_record()
+            self.record_view.start()  # shows the reminder first, as Record does
+
+    def _open_ready(self) -> None:
+        folder, self._ready_folder = self._ready_folder, None
+        self._bring_forward()
+        if folder and (Path(folder) / TRANSCRIPT_JSON).is_file():
+            self.open_transcript(folder)
+
+    def _hint_tray_once(self) -> None:
+        if self.db.get_setting(TRAY_HINT_SETTING) == "1":
+            return
+        self.db.set_setting(TRAY_HINT_SETTING, "1")
+        self._ready_folder = None  # clicking this note just opens the window
+        self._tray.notify(
+            "Afterword is still running",
+            "It keeps watching for Teams meetings, and any recording or processing carries on. "
+            "To quit, right-click this icon and choose Quit Afterword.",
+        )
+
+    def quit_app(self) -> None:
+        """End the app, after asking if a meeting is still being recorded or processed."""
+        if not self._confirm_quit():
+            return
+        self._quitting = True
+        self.shut_down()
+        self.hide()
+        QApplication.quit()
+
+    def _confirm_quit(self) -> bool:
+        if self.record_view.is_recording:
+            self._bring_forward()
+            answer = QMessageBox.question(self, "Recording in progress", "Stop the recording and quit?")
             if answer != QMessageBox.StandardButton.Yes:
-                event.ignore()
-                return
+                return False
             self.record_view.recorded.disconnect(self._recorded)
             self.record_view.stop()
+        elif self.processing_view.is_running or self._queue:
+            self._bring_forward()
+            answer = QMessageBox.question(
+                self, "Processing in progress",
+                "A meeting is still being processed. Quit anyway? The recording is kept, "
+                "and you can process it the next time you open Afterword.",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return False
+        return True
+
+    def shut_down(self) -> None:
+        """Stop watching for meetings, stop any processing and close the database. Runs once."""
+        if self._shut:
+            return
+        self._shut = True
         self._meeting_timer.stop()
+        self.processing_view.cancel()
+        if self._tray is not None:
+            self._tray.hide()
         self.db.close()
+
+    def closeEvent(self, event) -> None:
+        if self._tray is not None and not self._quitting:
+            event.ignore()  # the app keeps running by the clock
+            self.hide()
+            self._hint_tray_once()
+            return
+        if not self._quitting and not self._confirm_quit():
+            event.ignore()
+            return
+        self.shut_down()
         super().closeEvent(event)

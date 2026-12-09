@@ -1,7 +1,8 @@
-"""Settings: the owner's name, Teams meeting detection, automatic recording, the vocabulary list, saved voices, and the naming thresholds."""
+"""Settings: the owner's name, Teams meeting detection, automatic recording, starting at login, the vocabulary
+list, saved voices, the naming thresholds, and checking for a newer version."""
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import Qt, QThread, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app import __version__, autostart, updates
 from app.capture import teams
 from app.pipeline.voiceprints import MATCH_MARGIN, MATCH_THRESHOLD
 from app.store.db import Database
@@ -31,6 +33,29 @@ from app.store.db import Database
 from . import theme
 from .consent import AUTO_RECORD_SETTING, NOTICE_SETTING, SAMPLE_INVITE_LINE, confirm_auto_record, standing_notice
 from .widgets import FlowLayout
+
+
+class _UpdateCheckWorker(QThread):
+    """Asks GitHub off the window's thread, so the window stays responsive while it waits."""
+
+    done = Signal(object)  # an UpdateCheck, or an UpdateCheckError
+
+    def run(self) -> None:
+        try:
+            self.done.emit(updates.check())
+        except updates.UpdateCheckError as error:
+            self.done.emit(error)
+
+
+def update_message(result) -> str:
+    """What the check found, in words for the user."""
+    if isinstance(result, updates.UpdateCheckError):
+        return str(result)
+    if result.newer_available:
+        return f"Afterword {result.latest} is available. Download it, then follow the steps on its page to update."
+    if result.latest is None:
+        return "No version of Afterword has been published yet."
+    return "This is the latest version."
 
 
 class SettingsDialog(QDialog):
@@ -51,40 +76,24 @@ class SettingsDialog(QDialog):
         )
 
         # Teams meetings (the app can only notice them on Windows)
-        detect_text = "When a Teams meeting starts, offer to record it, and stop recording when it ends"
         self._detect = QCheckBox()
-        self._detect.setAccessibleName(detect_text)
         self._detect.setChecked(db.get_setting(teams.DETECT_SETTING, "1") == "1")
-        # The words are a label of their own so that they wrap in a narrow window; clicking them ticks the box.
-        detect_label = QLabel(detect_text)
-        detect_label.setWordWrap(True)
-        detect_label.mousePressEvent = lambda event: self._detect.toggle()
-        detect_row = QHBoxLayout()
-        detect_row.setSpacing(10)
-        detect_row.addWidget(self._detect, 0, Qt.AlignmentFlag.AlignTop)
-        detect_row.addWidget(detect_label, 1)
         detect_section = self._section(
             "Teams meetings",
-            detect_row,
+            self._check_row(self._detect, "When a Teams meeting starts, offer to record it, and stop recording when it ends"),
             self._note(
                 "Nothing is recorded until you confirm that everyone has been told, unless recording is automatic "
-                "(below). The app has to be open."
+                "(below). The app has to be running: open, or in the notification area by the clock."
             ),
         )
         detect_section.setVisible(teams.available())
 
         # Automatic recording: no reminder, for users whose attendees are always told another way
-        auto_text = "Start recording without the reminder, because my attendees are always told beforehand"
         self._auto = QCheckBox()
-        self._auto.setAccessibleName(auto_text)
         self._auto.setChecked(db.get_setting(AUTO_RECORD_SETTING, "0") == "1")
-        auto_label = QLabel(auto_text)
-        auto_label.setWordWrap(True)
-        auto_label.mousePressEvent = lambda event: self._auto.toggle()
-        auto_row = QHBoxLayout()
-        auto_row.setSpacing(10)
-        auto_row.addWidget(self._auto, 0, Qt.AlignmentFlag.AlignTop)
-        auto_row.addWidget(auto_label, 1)
+        auto_row = self._check_row(
+            self._auto, "Start recording without the reminder, because my attendees are always told beforehand"
+        )
         self._notice = QLineEdit(standing_notice(db))
         self._notice.setPlaceholderText("How they are told, for example: a line in every meeting invite")
         self._notice.setAccessibleName("How your attendees are told they are recorded")
@@ -102,6 +111,19 @@ class SettingsDialog(QDialog):
             ),
             sample_row,
         )
+
+        # Starting at login (Windows only)
+        self._at_login = QCheckBox()
+        self._at_login.setChecked(autostart.is_on())
+        login_section = self._section(
+            "Starting up",
+            self._check_row(self._at_login, "Start Afterword when I log in to Windows"),
+            self._note(
+                "It starts in the notification area by the clock, without opening its window, "
+                "so it is ready to notice a Teams meeting."
+            ),
+        )
+        login_section.setVisible(autostart.available())
 
         # Vocabulary
         self._vocabulary = QTableWidget(0, 2)
@@ -159,6 +181,29 @@ class SettingsDialog(QDialog):
         naming_form.addRow("and ahead of the next person by", self._margin)
         naming_section = self._section("Automatic naming", naming_form)
 
+        # Updates: only when asked, as the app otherwise never goes online
+        self._update_worker: _UpdateCheckWorker | None = None
+        self._update_page = updates.RELEASES_PAGE
+        self._check_updates = QPushButton("Check for updates")
+        self._check_updates.clicked.connect(self._start_update_check)
+        self._open_download = QPushButton("Open download page")
+        self._open_download.setProperty("kind", "primary")
+        self._open_download.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self._update_page)))
+        self._open_download.hide()
+        self._update_result = QLabel()
+        self._update_result.setWordWrap(True)
+        self._update_result.hide()
+        update_buttons = FlowLayout()
+        update_buttons.addWidget(self._check_updates)
+        update_buttons.addWidget(self._open_download)
+        updates_section = self._section(
+            "Updates",
+            QLabel(f"This is Afterword {__version__}."),
+            update_buttons,
+            self._update_result,
+            self._note("Checking asks GitHub for the latest version number. Nothing about you or your meetings is sent."),
+        )
+
         title = QLabel("Settings")
         title.setProperty("role", "title")
         top = QFrame()
@@ -182,7 +227,11 @@ class SettingsDialog(QDialog):
         content = QVBoxLayout(inside)
         content.setContentsMargins(20, 16, 20, 16)
         content.setSpacing(18)
-        for section in (owner_section, detect_section, auto_section, vocabulary_section, voices_section, naming_section):
+        sections = (
+            owner_section, detect_section, auto_section, login_section,
+            vocabulary_section, voices_section, naming_section, updates_section,
+        )
+        for section in sections:
             content.addWidget(section)
         content.addStretch(1)
         scroll = QScrollArea()
@@ -208,6 +257,25 @@ class SettingsDialog(QDialog):
         note.setProperty("role", "small")
         note.setWordWrap(True)
         return note
+
+    def _check_row(self, box: QCheckBox, text: str) -> QHBoxLayout:
+        """A tick box and its words. The words are a label of their own so that they wrap in a
+        narrow window; clicking them ticks the box."""
+        box.setAccessibleName(text)
+        label = QLabel(text)
+        label.setWordWrap(True)
+        # Through the dialog, not the box alone: a handler holding only the box left unparented
+        # dialogs to be destroyed after the application, which crashed Python as the tests ended.
+        label.mousePressEvent = lambda event: self._toggle(box)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        row.addWidget(box, 0, Qt.AlignmentFlag.AlignTop)
+        row.addWidget(label, 1)
+        return row
+
+    @staticmethod
+    def _toggle(box: QCheckBox) -> None:
+        box.toggle()
 
     @staticmethod
     def _section(heading: str, *contents) -> QWidget:
@@ -300,6 +368,29 @@ class SettingsDialog(QDialog):
         self._auto.setChecked(False)
         return False
 
+    def _start_update_check(self) -> None:
+        self._check_updates.setEnabled(False)
+        self._open_download.hide()
+        self._update_result.setText("Checking…")
+        self._update_result.show()
+        self._update_worker = _UpdateCheckWorker(self)
+        self._update_worker.done.connect(self._update_check_done)
+        self._update_worker.start()
+
+    def _update_check_done(self, result) -> None:
+        self._check_updates.setEnabled(True)
+        self._update_result.setText(update_message(result))
+        self._update_result.show()
+        if isinstance(result, updates.UpdateCheck) and result.newer_available:
+            self._update_page = result.page
+            self._open_download.show()
+
+    def done(self, result: int) -> None:
+        # A check still waiting on GitHub finishes on its own (within its timeout); its answer is no longer wanted.
+        if self._update_worker is not None and self._update_worker.isRunning():
+            self._update_worker.done.disconnect()
+        super().done(result)
+
     def accept(self) -> None:
         if not self._auto_record_agreed():
             return
@@ -312,4 +403,10 @@ class SettingsDialog(QDialog):
         self._db.set_setting(teams.DETECT_SETTING, "1" if self._detect.isChecked() else "0")
         self._db.set_setting("match_threshold", round(self._threshold.value(), 2))
         self._db.set_setting("match_margin", round(self._margin.value(), 2))
+        if autostart.available() and self._at_login.isChecked() != autostart.is_on():
+            try:
+                (autostart.turn_on if self._at_login.isChecked() else autostart.turn_off)(self._db)
+            except autostart.AutostartError as error:
+                # The other settings are saved; this one is reported and the dialog closes as usual.
+                QMessageBox.warning(self, "Starting up", f"{error}\n\nThe other settings are saved.")
         super().accept()

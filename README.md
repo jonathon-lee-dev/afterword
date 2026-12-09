@@ -8,7 +8,8 @@ Afterword records a meeting on your laptop and turns it into a transcript of who
 
 - **Records two kinds of meeting.** *Own device* is a Teams call joined from this laptop. *Board room* is everyone around one table microphone.
 - **Keeps your voice on its own track.** In a call, your microphone and the computer's sound are recorded separately. Your own lines are always under your name, and the other speakers are separated from clean audio. Sound from the laptop speakers that leaks into your microphone is removed.
-- **Notices Teams meetings.** While the app is open, it offers to record when you join a Teams meeting and stops when you leave. Nothing is recorded until you confirm you have told everyone, unless you have switched on automatic recording because your attendees are always told beforehand.
+- **Notices Teams meetings.** While the app is running, it offers to record when you join a Teams meeting and stops when you leave. Nothing is recorded until you confirm you have told everyone, unless you have switched on automatic recording because your attendees are always told beforehand.
+- **Runs in the background.** Closing the window leaves the app in the notification area by the clock, still watching for meetings; recording and processing carry on. Its icon shows a red light while recording, and a note says when a transcript is ready. It can start there when you log in to Windows (Settings).
 - **Shows that it is hearing you.** While recording, a clock counts up and a live trace for each track shows that both your microphone and the call are being picked up.
 - **Works while you carry on.** After you press Stop, a panel under the list of meetings shows which step the processing is on and which meetings are waiting. You can record or review another meeting in the meantime.
 - **Shows where every meeting is.** Each meeting in the list has a badge: *Recording*, *Waiting*, *Not processed yet*, *Processing*, *Processed*, *Processing failed* or *Interrupted* (the app closed part way; the recording is kept). Each has its own icon as well as its own colour, and hovering over a meeting says what clicking it does.
@@ -17,12 +18,13 @@ Afterword records a meeting on your laptop and turns it into a transcript of who
 - **Lets you fix the transcript.** Play any line, change its speaker, edit or delete it, and add a vocabulary of names and terms it keeps getting wrong.
 - **Deletes meetings.** Each meeting in the list has a **⋯** menu with **Delete meeting…**. Its recording, transcript and exports go to the Recycle Bin, and you choose whether the voices learned from it are forgotten too.
 - **Copies and exports.** One click copies the whole transcript for pasting into an email or the minutes, or saves it as a Word or text file. Each starts with a heading giving the date, how long the meeting lasted and who spoke.
+- **Checks for updates when asked.** Settings shows the version and has a **Check for updates** button that asks GitHub for the latest release. After setup, the app goes online for nothing else, and updating keeps every recording, transcript and saved voice.
 - **Light and dark looks.** The app starts with whatever your computer is set to, and a switch at the top left picks one and remembers it.
 - **Fits any window.** In a narrow window the list of meetings and the screen you picked take turns, buttons wrap, and the long panels stack. Settings does the same.
 
 ## Status
 
-Version 0.2.6. Runs on Windows 10 and 11. A Mac version (macOS 14.2 or later, Apple Silicon) is written but has not yet been run on a Mac.
+Version 0.2.8. Runs on Windows 10 and 11. A Mac version (macOS 14.2 or later, Apple Silicon) is written but has not yet been run on a Mac.
 
 Processing takes about as long as the meeting on an ordinary laptop CPU. No graphics card is needed.
 
@@ -57,8 +59,9 @@ Other scripts:
 |---|---|
 | `scripts/score.py` | Scores a transcript against a hand-checked reference: word error rate and wrong-speaker share. |
 | `scripts/bench.py` | Times each stage of the pipeline on a meeting folder. |
-| `scripts/package.ps1` | Builds the zip to hand to someone installing Afterword. |
+| `scripts/package.ps1` | Builds the zip to hand to someone installing Afterword. With `-Publish -Notes "..."` it also publishes the zip on the Releases page as `v<version>`, which is where **Check for updates** looks. Publish only from a commit already merged into `main`. |
 | `scripts/make_icon.py`, `scripts/make_shortcut.ps1` | Draw the app icon and make the Windows shortcuts. |
+| `scripts/make_exe.py` | Makes `Afterword.exe` in `.venv\Scripts`: Python under Afterword's name and icon, so Task Manager shows "Afterword" and not "Python". Setup runs it. |
 | `scripts/make_shots.py` | Draws the pictures in `docs/images` from an invented meeting, never your own; `--check` draws every look and window size for checking a change. |
 
 [plan.md](plan.md) is the build plan. It covers the design, the accuracy approach, the data layout and the repository layout.
