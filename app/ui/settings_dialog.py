@@ -1,5 +1,5 @@
 """Settings: the owner's name, Teams meeting detection, automatic recording, starting at login, the vocabulary
-list, saved voices, the naming thresholds, and checking for a newer version."""
+list, the naming thresholds, and checking for a newer version. The saved voices are on the People page."""
 
 from PySide6.QtCore import Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
@@ -14,8 +14,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -30,9 +28,8 @@ from app.capture import teams
 from app.pipeline.voiceprints import MATCH_MARGIN, MATCH_THRESHOLD
 from app.store.db import Database
 
-from . import theme
 from .consent import AUTO_RECORD_SETTING, NOTICE_SETTING, SAMPLE_INVITE_LINE, confirm_auto_record, standing_notice
-from .widgets import FlowLayout
+from .widgets import FlowLayout, note, section
 
 
 class _UpdateCheckWorker(QThread):
@@ -153,24 +150,7 @@ class SettingsDialog(QDialog):
             vocabulary_buttons,
         )
 
-        # Saved voices
-        self._people = QListWidget()
-        self._people.setMinimumHeight(110)
-        self._people.setMaximumHeight(170)
-        self._fill_people()
-        forget = QPushButton("Delete this person's voiceprints")
-        forget.setProperty("kind", "danger")
-        forget.clicked.connect(self._forget)
-        forget_row = FlowLayout()
-        forget_row.addWidget(forget)
-        voices_section = self._section(
-            "Saved voices",
-            self._note("Voiceprints let the app name these people in later meetings. They are stored on this laptop only."),
-            self._people,
-            forget_row,
-        )
-
-        # Thresholds
+        # Thresholds. The saved voices themselves are on the People page.
         self._threshold = self._spin(float(db.get_setting("match_threshold", MATCH_THRESHOLD)))
         self._margin = self._spin(float(db.get_setting("match_margin", MATCH_MARGIN)))
         naming_form = QFormLayout()
@@ -179,7 +159,11 @@ class SettingsDialog(QDialog):
         naming_form.setVerticalSpacing(10)
         naming_form.addRow("Name a voice automatically when its match is at least", self._threshold)
         naming_form.addRow("and ahead of the next person by", self._margin)
-        naming_section = self._section("Automatic naming", naming_form)
+        naming_section = self._section(
+            "Automatic naming",
+            naming_form,
+            self._note("The people and their saved voices are on the People page, at the bottom left of the main window."),
+        )
 
         # Updates: only when asked, as the app otherwise never goes online
         self._update_worker: _UpdateCheckWorker | None = None
@@ -229,7 +213,7 @@ class SettingsDialog(QDialog):
         content.setSpacing(18)
         sections = (
             owner_section, detect_section, auto_section, login_section,
-            vocabulary_section, voices_section, naming_section, updates_section,
+            vocabulary_section, naming_section, updates_section,
         )
         for section in sections:
             content.addWidget(section)
@@ -251,12 +235,7 @@ class SettingsDialog(QDialog):
             room = screen.availableGeometry().size()
             self.resize(min(620, room.width() - 40), min(760, room.height() - 80))
 
-    @staticmethod
-    def _note(text: str) -> QLabel:
-        note = QLabel(text)
-        note.setProperty("role", "small")
-        note.setWordWrap(True)
-        return note
+    _note = staticmethod(note)  # a line of small, quiet explanation
 
     def _check_row(self, box: QCheckBox, text: str) -> QHBoxLayout:
         """A tick box and its words. The words are a label of their own so that they wrap in a
@@ -277,29 +256,7 @@ class SettingsDialog(QDialog):
     def _toggle(box: QCheckBox) -> None:
         box.toggle()
 
-    @staticmethod
-    def _section(heading: str, *contents) -> QWidget:
-        """A small heading in capitals over a card holding the widgets and layouts given."""
-        caption = QLabel(heading.upper())
-        caption.setProperty("role", "caption")
-        caption.setFont(theme.spaced_capitals(caption.font()))
-        card = QFrame()
-        card.setObjectName("card")
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(12, 12, 12, 12)
-        card_layout.setSpacing(8)
-        for item in contents:
-            if isinstance(item, QWidget):
-                card_layout.addWidget(item)
-            else:
-                card_layout.addLayout(item)
-        section = QWidget()
-        layout = QVBoxLayout(section)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
-        layout.addWidget(caption)
-        layout.addWidget(card)
-        return section
+    _section = staticmethod(section)  # a small heading in capitals over a card
 
     @staticmethod
     def _spin(value: float) -> QDoubleSpinBox:
@@ -322,31 +279,6 @@ class SettingsDialog(QDialog):
             wrong, right = self._vocabulary.item(row, 0), self._vocabulary.item(row, 1)
             pairs.append((wrong.text() if wrong else "", right.text() if right else ""))
         return pairs
-
-    def _fill_people(self) -> None:
-        self._people.clear()
-        counts = self._db.voiceprint_counts()
-        for person in self._db.people():
-            count = counts.get(person.id, 0)
-            label = f"{person.name}{' (you)' if person.is_owner else ''}: {count} voiceprint{'' if count == 1 else 's'}"
-            item = QListWidgetItem(label)
-            item.setData(Qt.ItemDataRole.UserRole, person.id)
-            self._people.addItem(item)
-
-    def _forget(self) -> None:
-        item = self._people.currentItem()
-        if item is None:
-            return
-        person = self._db.person(item.data(Qt.ItemDataRole.UserRole))
-        answer = QMessageBox.question(
-            self,
-            "Delete voiceprints",
-            f"Delete every saved voiceprint for {person.name}? The app will no longer recognise this voice. "
-            "Transcripts already made are not changed.",
-        )
-        if answer == QMessageBox.StandardButton.Yes:
-            self._db.delete_voiceprints(person.id)
-            self._fill_people()
 
     def _auto_record_agreed(self) -> bool:
         """Automatic recording needs the standing notice written down, and a yes when it is newly switched on."""

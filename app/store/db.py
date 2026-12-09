@@ -16,6 +16,15 @@ import numpy as np
 # the best one is matched; the oldest goes when the limit is passed.
 MAX_VOICEPRINTS_PER_PERSON = 10
 
+# Where a voiceprint came from, kept in its track_type. One learned from a meeting carries the
+# track it was heard on ("mic" or "system"); one made on the People page carries one of these.
+FROM_SAMPLE = "sample"  # the person read a passage to the microphone
+FROM_FILE = "file"  # made from a sound file the user chose
+
+# The highest id a person has ever had, so a deleted person's id is never given to someone new:
+# transcripts already made still carry it.
+_LAST_PERSON_ID = "last_person_id"
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS people (
     id INTEGER PRIMARY KEY,
@@ -76,6 +85,16 @@ class Voiceprint:
     name: str
     embedding: np.ndarray
     track_type: str | None
+
+
+@dataclass(frozen=True)
+class SavedVoice:
+    """One of a person's voiceprints, as the People page lists it."""
+
+    id: int
+    source: str | None  # "mic" or "system" (learned from a meeting), FROM_SAMPLE or FROM_FILE
+    created_at: str
+    meeting_started_at: str | None  # None when it was not learned from a meeting, or the meeting was deleted
 
 
 @dataclass(frozen=True)
@@ -158,8 +177,13 @@ class Database:
             elif current:
                 self._db.execute("UPDATE people SET name = ? WHERE id = ?", (name, current.id))
             else:
-                self._db.execute("INSERT INTO people (name, is_owner) VALUES (?, 1)", (name,))
+                self._db.execute("INSERT INTO people (id, name, is_owner) VALUES (?, ?, 1)", (self._next_person_id(), name))
         return self.owner()
+
+    def _next_person_id(self) -> int:
+        """An id no person has had before, not even one since deleted."""
+        highest = self._db.execute("SELECT COALESCE(MAX(id), 0) FROM people").fetchone()[0]
+        return max(highest, int(self.get_setting(_LAST_PERSON_ID, "0"))) + 1
 
     def person_named(self, name: str) -> Person | None:
         row = self._db.execute(
@@ -172,8 +196,33 @@ class Database:
         if found:
             return found
         with self._db:
-            cursor = self._db.execute("INSERT INTO people (name) VALUES (?)", (name.strip(),))
+            cursor = self._db.execute("INSERT INTO people (id, name) VALUES (?, ?)", (self._next_person_id(), name.strip()))
         return Person(cursor.lastrowid, name.strip(), False)
+
+    def rename_person(self, person_id: int, name: str) -> bool:
+        """Change a person's name. False, and nothing changes, when the name is blank or someone else has it."""
+        name = name.strip()
+        other = self.person_named(name)
+        if not name or (other is not None and other.id != person_id):
+            return False
+        with self._db:
+            self._db.execute("UPDATE people SET name = ? WHERE id = ?", (name, person_id))
+        return True
+
+    def delete_person(self, person_id: int) -> int:
+        """Remove a person and every voiceprint of theirs. Returns how many voiceprints went with them.
+
+        Transcripts already made keep the name; the id is never used again (see _LAST_PERSON_ID).
+        """
+        with self._db:
+            last = self._next_person_id() - 1
+            self._db.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (_LAST_PERSON_ID, str(last)),
+            )
+            forgotten = self._db.execute("DELETE FROM voiceprints WHERE person_id = ?", (person_id,)).rowcount
+            self._db.execute("DELETE FROM people WHERE id = ?", (person_id,))
+        return forgotten
 
     # Voiceprints
 
@@ -220,6 +269,19 @@ class Database:
         """Forget a person's voice (plan.md section 10). Returns how many were deleted."""
         with self._db:
             return self._db.execute("DELETE FROM voiceprints WHERE person_id = ?", (person_id,)).rowcount
+
+    def person_voices(self, person_id: int) -> list[SavedVoice]:
+        """A person's voiceprints with where each came from, newest first."""
+        rows = self._db.execute(
+            "SELECT v.id, v.track_type, v.created_at, m.started_at FROM voiceprints v "
+            "LEFT JOIN meetings m ON m.id = v.meeting_id WHERE v.person_id = ? ORDER BY v.id DESC",
+            (person_id,),
+        )
+        return [SavedVoice(*row) for row in rows]
+
+    def delete_voiceprint(self, voiceprint_id: int) -> None:
+        with self._db:
+            self._db.execute("DELETE FROM voiceprints WHERE id = ?", (voiceprint_id,))
 
     # Meetings
 

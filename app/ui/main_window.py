@@ -54,6 +54,7 @@ from .process_dialog import ask_to_process
 from .processing import ProcessingView
 from .record_view import COUNT_PROMPTS, MODE_LABELS, RecordView, parse_speaker_count
 from .pending_view import PendingView
+from .people_view import PeopleView
 from .settings_dialog import SettingsDialog
 from .transcript_view import TranscriptView
 from .tray import IDLE, PROCESSING, RECORDING, Tray
@@ -383,6 +384,10 @@ class MainWindow(QMainWindow):
         delete_key.activated.connect(self._delete_current)
         self.processing_view = ProcessingView()
         self.processing_view.finished.connect(self._processing_finished)
+        self._people = QPushButton("People")
+        self._people.setProperty("kind", "ghost")
+        self._people.setToolTip("The people the app knows, and their saved voices")
+        self._people.clicked.connect(self.show_people)
         self._settings = QPushButton("Settings")
         self._settings.setProperty("kind", "ghost")
         self._settings.clicked.connect(self.open_settings)
@@ -398,6 +403,7 @@ class MainWindow(QMainWindow):
         side_layout.addWidget(caption)
         side_layout.addWidget(self._list, 1)
         side_layout.addWidget(self.processing_view)
+        side_layout.addWidget(self._people)
         side_layout.addWidget(self._settings)
 
         self.record_view = RecordView(self.db)
@@ -406,9 +412,10 @@ class MainWindow(QMainWindow):
         self.transcript_view = TranscriptView(self.db)
         self.transcript_view.reprocess_requested.connect(self.reprocess)
         self.pending_view = PendingView()  # a meeting with no transcript yet: being processed, or waiting its turn
+        self.people_view = PeopleView(self.db, self._data_dir, lambda: self.record_view.is_recording)
         self.processing_view.progress.connect(self._processing_progress)
         self._stack = QStackedWidget()
-        for view in (self.record_view, self.transcript_view, self.pending_view):
+        for view in (self.record_view, self.transcript_view, self.pending_view, self.people_view):
             self._stack.addWidget(view)
 
         # Shown only in a narrow window, where the sidebar and the view take turns.
@@ -457,11 +464,13 @@ class MainWindow(QMainWindow):
         self._theme_buttons[theme.current()].setChecked(True)
         self._refresh_icons()
         self.transcript_view.restyle()  # its icon, and its row and name colours, belong to the look
+        self.people_view.restyle()
 
     def _refresh_icons(self) -> None:
         self._theme_buttons[theme.LIGHT].setIcon(theme.icon("sun", "ink_2", checked="accent_ink"))
         self._theme_buttons[theme.DARK].setIcon(theme.icon("moon", "ink_2", checked="accent_ink"))
         self._new.setIcon(theme.icon("plus", "on_accent"))
+        self._people.setIcon(theme.icon("user"))
         self._settings.setIcon(theme.icon("settings"))
         self._back.setIcon(theme.icon("back"))
 
@@ -683,9 +692,18 @@ class MainWindow(QMainWindow):
         if self._processing_folder and self._showing_pending(self._processing_folder):
             self.pending_view.set_stage(stage)
 
+    def show_people(self) -> None:
+        """Open the People page: who the app knows, and their saved voices."""
+        self._selected_id = None
+        self._list.setCurrentRow(-1)
+        self.people_view.refresh()  # a voice named in a transcript since it was last open is there now
+        self._show_view(self.people_view)
+
     def open_settings(self) -> None:
-        if SettingsDialog(self.db, self).exec() and self.transcript_view.transcript is not None:
-            self.transcript_view.refresh()
+        if SettingsDialog(self.db, self).exec():
+            if self.transcript_view.transcript is not None:
+                self.transcript_view.refresh()
+            self.people_view.refresh()  # the owner's name may have changed
 
     def ensure_owner(self) -> None:
         """First run: ask whose laptop this is. Their name labels their own microphone."""
@@ -917,6 +935,7 @@ class MainWindow(QMainWindow):
         self._shut = True
         self._meeting_timer.stop()
         self.processing_view.cancel()
+        self.people_view.shut_down()
         if self._tray is not None:
             self._tray.hide()
         self.db.close()

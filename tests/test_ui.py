@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QBoxLayout, QInputDialog, QLabel, QM
 from app.capture import Device
 from app.main import use_own_icon
 from app.store.db import Meeting
+from app.ui import people_view as people_module
 from app.ui import record_view as record_module
 from app.ui import theme
 from app.ui.main_window import MainWindow, meeting_label
@@ -81,6 +82,8 @@ def window(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(record_module, "input_devices", lambda: [Device("Laptop mic", True), Device("Table mic", False)])
     monkeypatch.setattr(record_module, "system_capture", _FakeSystem)
     monkeypatch.setattr(record_module, "MicSource", _FakeSource)
+    monkeypatch.setattr(people_module, "input_devices", lambda: [Device("Laptop mic", True), Device("Table mic", False)])
+    monkeypatch.setattr(people_module, "MicSource", _FakeSource)
     monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: True)
     # Every "how many people spoke?" prompt is answered with 1.
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *args, **kwargs: ("1", True)))
@@ -880,6 +883,39 @@ def test_processing_shows_in_the_sidebar_only_while_it_runs(window):
     assert panel._waiting.text() == "Waiting: Thu 26 Nov 2026, 16:15" and not panel._waiting.isHidden()
     panel.set_waiting([])
     assert panel._waiting.isHidden()
+
+
+def test_people_opens_the_people_page_with_a_voice_named_in_a_transcript(window, tmp_path, monkeypatch):
+    folder = _meeting_folder(tmp_path, window.db.owner().id)
+    window.open_transcript(str(folder))
+    window.transcript_view.name_speaker("S2", "Priya")
+    window._people.click()
+    page = window.people_view
+    assert window._stack.currentWidget() is page and window._list.currentRow() == -1
+    assert [page._list.item(i).text() for i in range(page._list.count())] == ["Alex (you)\nNo voiceprint yet", "Priya\n1 voiceprint"]
+    page.select_person(window.db.person_named("Priya").id)
+    assert page._voices.item(0).text().startswith("Named in a meeting")  # this test's meeting is not in the list
+
+    # A voice sample is not recorded while a meeting is.
+    shown = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text: shown.append(title)))
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    window.record_view.start()
+    page.toggle_sample()
+    assert shown == ["A meeting is being recorded"] and page._record.text() == "Record a sample"
+    window.record_view.stop()
+
+    # Settings no longer lists the voices, and renaming the owner there shows on the page.
+    assert not any(label.text() == "SAVED VOICES" for label in SettingsDialog(window.db).findChildren(QLabel))
+
+    def rename_owner(dialog):  # stands in for the user typing a new name and clicking Save
+        dialog._owner.setText("Alexandra")
+        dialog.accept()
+        return 1
+
+    monkeypatch.setattr(SettingsDialog, "exec", rename_owner)
+    window.open_settings()
+    assert page._list.item(0).text().startswith("Alexandra (you)")
 
 
 def test_settings_fit_a_narrow_window_and_the_teams_wording_ticks_its_box(window, qapp):

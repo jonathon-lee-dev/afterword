@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from app.store.db import MAX_VOICEPRINTS_PER_PERSON, Database
+from app.store.db import FROM_SAMPLE, MAX_VOICEPRINTS_PER_PERSON, Database
 
 
 @pytest.fixture
@@ -64,6 +64,44 @@ def test_a_persons_voice_can_be_forgotten(db):
     db.save_voiceprint(tom.id, _print(2), "mic")
     assert db.delete_voiceprints(priya.id) == 1
     assert [v.name for v in db.voiceprints()] == ["Tom"]
+
+
+def test_a_person_can_be_renamed_but_not_to_a_name_someone_else_has(db):
+    priya, tom = db.get_or_add_person("Priya"), db.get_or_add_person("Tom")
+    assert db.rename_person(priya.id, " Priya Nair ") and db.person(priya.id).name == "Priya Nair"
+    assert db.rename_person(priya.id, "priya nair")  # their own name, with other capitals
+    assert not db.rename_person(priya.id, "tom") and not db.rename_person(priya.id, "  ")
+    assert [p.name for p in db.people()] == ["priya nair", "Tom"]
+    assert tom.id != priya.id
+
+
+def test_a_deleted_person_takes_their_voice_and_their_id_is_never_used_again(db):
+    alex = db.set_owner("Alex")
+    priya = db.get_or_add_person("Priya")
+    db.save_voiceprint(priya.id, _print(1), "system", meeting_id=1)
+    db.save_voiceprint(alex.id, _print(2), "mic", meeting_id=1)
+    assert db.delete_person(priya.id) == 1
+    assert [p.name for p in db.people()] == ["Alex"] and [v.name for v in db.voiceprints()] == ["Alex"]
+    # A transcript already made still says "person 2 is Priya", so nobody new may become person 2.
+    tom = db.get_or_add_person("Tom")
+    assert tom.id > priya.id
+    db.delete_person(tom.id)
+    db.delete_person(alex.id)
+    assert db.set_owner("Mei").id > tom.id
+
+
+def test_a_persons_voices_say_where_each_came_from(db, tmp_path):
+    priya = db.get_or_add_person("Priya")
+    meeting = db.add_meeting(tmp_path / "m1", "2026-12-01T09:00:00", "own-laptop", "done")
+    db.save_voiceprint(priya.id, _print(1), "system", meeting_id=meeting)
+    db.save_voiceprint(priya.id, _print(2), FROM_SAMPLE)
+    newest, oldest = db.person_voices(priya.id)
+    assert (newest.source, newest.meeting_started_at) == (FROM_SAMPLE, None)
+    assert (oldest.source, oldest.meeting_started_at) == ("system", "2026-12-01T09:00:00")
+    db.delete_voiceprint(newest.id)
+    assert [voice.id for voice in db.person_voices(priya.id)] == [oldest.id]
+    db.delete_meeting(meeting)  # its voices are kept, no longer tied to it
+    assert db.person_voices(priya.id)[0].meeting_started_at is None
 
 
 def test_meetings_vocabulary_and_settings(db, tmp_path):

@@ -99,6 +99,21 @@ The panel on the right lists each voice in the meeting.
 
 The app remembers each voice you name, so that person is named for you in later meetings.
 
+## People and their voices
+
+Click **People** at the bottom left. The page lists everyone the app knows and how many voiceprints it holds for each. A voiceprint is what lets the app name a voice by itself.
+
+There are two ways to give someone a voiceprint:
+
+- **Name them in a transcript**, as above. Nothing else is needed: their voice is saved under that name, and another voiceprint is added each time you name or confirm them.
+- **Set them up before a meeting.** Click **Add person** and type their name. Ask them to read the passage on the page aloud, on the microphone and at the distance they use in meetings, then click **Record a sample** and **Stop** when they finish. About twenty seconds is enough. The app works out the voiceprint, which takes up to a minute, and deletes the recording.
+
+**Use a recording…** makes the voiceprint from a sound file of that person talking alone. One source is Teams: a person who recorded a voice profile there can export the recording from **Settings**, then **Recognition**, in Teams.
+
+On the same page you can change a person's name, delete one voiceprint or all of them, or delete the person. Transcripts already made are not changed. Voiceprints are stored on this laptop only. Record or use someone's voice only with their agreement.
+
+A sample recorded on a laptop microphone matches less well when the same person is later heard through Teams or a table microphone. If someone is not named automatically, name them once in the transcript; that adds a voiceprint from the meeting itself.
+
 ## Check the transcript
 
 The **Check** column shows the lines worth a second look.
@@ -128,7 +143,7 @@ Click **Settings** at the bottom left.
 - **Teams meetings.** Untick the box if you do not want the app to offer to record when a Teams meeting starts.
 - **Starting up.** Tick the box to start Afterword in the notification area each time you log in.
 - **Vocabulary.** If the app keeps writing a name or project name wrongly, add the wrong and right spellings here. It applies to the next meeting you process.
-- **Saved voices.** To make the app forget someone's voice, select them and click **Delete this person's voiceprints**.
+- **Automatic naming.** How close a voice must be to a saved voiceprint before the app names it by itself. To make the app forget someone's voice, use the **People** page.
 - **Updates.** Shows which version you have. **Check for updates** asks GitHub whether there is a newer one (see below).
 
 ## Update Afterword
