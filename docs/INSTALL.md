@@ -128,7 +128,7 @@ A new version does not install itself. To find out whether there is one, open **
 
 If a newer version is available, click **Open download page**, then:
 
-1. Close Afterword. If a meeting is being processed, let it finish first.
+1. Quit Afterword: right-click its icon by the clock and choose **Quit Afterword**. Closing the window is not enough, because the app keeps running there. If a meeting is being processed, let it finish first.
 2. Download the `Afterword-<version>.zip` on that page. Open it, then open the `Afterword-<version>` folder inside it.
 3. Select everything in that folder (Ctrl+A) and drag it into your existing `Afterword` folder. When Windows asks, choose **Replace the files in the destination**.
 4. In your `Afterword` folder, open `scripts` and double-click `install`. It takes a minute or two, longer if the new version needs a new download.
@@ -161,7 +161,7 @@ Each meeting has its own folder under `meetings`. To delete a meeting, use **Del
 | Afterword no longer starts when you log in | If the `Afterword` folder was moved, make the desktop shortcut again (the row above) and open Afterword once: it updates the login start by itself. Otherwise, check that **Afterword** is turned on in Task Manager's **Startup apps** list. |
 | The window does not appear, and the icon by the clock is missing | The icon may be in the hidden area behind the **^** arrow by the clock. Click it there. |
 | The computer sound bar never moves in a Teams call | **Computer sound from** is the wrong device. Stop, pick the device you hear Teams through, and record again. |
-| Your microphone is not in the list | Plug it in, close the app and start it again. |
+| Your microphone is not in the list | Plug it in, quit the app (right-click its icon by the clock, **Quit Afterword**) and start it again. |
 | Remote people's words also appear under your name | The microphone is picking up the laptop speakers. The app removes most of this, but a headset avoids it. |
 | One person shows up as two or three voices | Click **Accept all suggestions** if the extra voices are flagged "Sounds like …?". Otherwise give them the same name, or click **Process again** and enter the number of speakers. |
 | "Processing failed" | The recording is kept. Click the meeting in the list to try again. |

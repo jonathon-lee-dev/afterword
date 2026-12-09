@@ -192,7 +192,7 @@ def make_program(source: Path, target: Path, description: str, version: str) -> 
         _check(_kernel32.EndUpdateResourceW(update, False), f"Saving {working}")
         os.replace(working, target)
     except PermissionError as error:
-        raise RuntimeError(f"Could not replace {target}. Close Afterword and run this again.") from error
+        raise RuntimeError(f"Could not replace {target}. Quit Afterword (right-click its icon by the clock, Quit Afterword) and run this again.") from error
     finally:
         working.unlink(missing_ok=True)
 
