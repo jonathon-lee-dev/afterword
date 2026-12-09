@@ -34,7 +34,11 @@ def test_the_shortcut_starts_the_app_without_a_console(tmp_path):
     (tmp_path / "pythonw.exe").write_bytes(b"")
     assert autostart.windowed_python(str(tmp_path / "python.exe")) == str(tmp_path / "pythonw.exe")
     assert autostart.windowed_python(str(tmp_path / "pythonw.exe")) == str(tmp_path / "pythonw.exe")
-    assert autostart.windowed_python(str(tmp_path / "Afterword.exe")) == str(tmp_path / "Afterword.exe")
+    assert autostart.windowed_python(str(tmp_path / "elsewhere" / "Afterword.exe")) == str(tmp_path / "elsewhere" / "Afterword.exe")
+    # Afterword.exe, Python under Afterword's own name, is preferred where it has been made.
+    (tmp_path / "Afterword.exe").write_bytes(b"")
+    for started_with in ("python.exe", "pythonw.exe", "Afterword.exe"):
+        assert autostart.windowed_python(str(tmp_path / started_with)) == str(tmp_path / "Afterword.exe")
     assert autostart.command()[1] == "-X utf8 -m app.main --tray"
 
 

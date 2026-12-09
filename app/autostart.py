@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from app.store.paths import ICON_FILE, REPO_ROOT
+from app.store.paths import APP_EXE, ICON_FILE, PROCESSING_EXE, REPO_ROOT
 
 SHORTCUT = "Afterword.lnk"
 TRAY_ARGUMENT = "--tray"  # start with the window hidden
@@ -58,11 +58,14 @@ def shortcut_path() -> Path:
 
 
 def windowed_python(executable: str | None = None) -> str:
-    """The program the shortcut starts: the one running the app now, or its twin without a
-    console (pythonw.exe beside python.exe), so no black window opens at login."""
+    """The program the shortcut starts: Afterword.exe beside the Python running the app now, so
+    Task Manager shows "Afterword" (scripts/make_exe.py); failing that, the Python with no
+    console, so no black window opens at login."""
     path = Path(executable or sys.executable)
-    if path.name.lower() == "python.exe" and path.with_name("pythonw.exe").is_file():
-        return str(path.with_name("pythonw.exe"))
+    if path.name.lower() in {"python.exe", "pythonw.exe", PROCESSING_EXE.lower()}:
+        for twin in (APP_EXE, "pythonw.exe"):
+            if path.with_name(twin).is_file():
+                return str(path.with_name(twin))
     return str(path)
 
 

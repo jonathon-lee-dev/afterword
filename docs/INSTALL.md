@@ -7,13 +7,13 @@ This guide is for Windows 10 or 11. A Mac version exists but has not been tested
 ## What you need
 
 - A Windows laptop with about 6 GB of free disk space.
-- Internet for the setup only. It downloads about 3.5 GB once.
+- Internet for the setup only. It downloads about 3.5 GB once. After that, the app goes online only when you ask it to check for a new version.
 - For Teams calls: a wired or USB headset. A Bluetooth headset works but sounds worse, because it switches to phone-call quality while its microphone is on.
 - For the board room: a table microphone or conference speakerphone in the middle of the table. A laptop's own microphone struggles with five people around a room.
 
 ## Set it up (once)
 
-1. Unzip `Afterword` to a folder you will keep, for example `Documents\Afterword`. Do not run it from inside the zip.
+1. Download the newest `Afterword-<version>.zip` from the [Releases page](https://github.com/jonathon-lee-dev/afterword/releases/latest), unless someone has given you the zip. Unzip it to a folder you will keep, for example `Documents\Afterword`. Do not run it from inside the zip.
 2. Open the `Afterword` folder, then the `scripts` folder, and double-click `install`.
 3. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**.
 4. A black window shows the progress. It takes 10 to 30 minutes, depending on your connection. Leave it open until it says **Setup is finished**, then press any key to close it. Setup also puts an **Afterword** shortcut on your desktop and in the Start menu.
@@ -120,6 +120,25 @@ Click **Settings** at the bottom left.
 - **Starting up.** Tick the box to start Afterword in the notification area each time you log in.
 - **Vocabulary.** If the app keeps writing a name or project name wrongly, add the wrong and right spellings here. It applies to the next meeting you process.
 - **Saved voices.** To make the app forget someone's voice, select them and click **Delete this person's voiceprints**.
+- **Updates.** Shows which version you have. **Check for updates** asks GitHub whether there is a newer one (see below).
+
+## Update Afterword
+
+A new version does not install itself. To find out whether there is one, open **Settings** and click **Check for updates**. It asks GitHub for the latest version number. Nothing about you or your meetings is sent.
+
+If a newer version is available, click **Open download page**, then:
+
+1. Close Afterword. If a meeting is being processed, let it finish first.
+2. Download the `Afterword-<version>.zip` on that page. Open it, then open the `Afterword-<version>` folder inside it.
+3. Select everything in that folder (Ctrl+A) and drag it into your existing `Afterword` folder. When Windows asks, choose **Replace the files in the destination**.
+4. In your `Afterword` folder, open `scripts` and double-click `install`. It takes a minute or two, longer if the new version needs a new download.
+5. Start Afterword as usual.
+
+Your recordings, transcripts, saved voices and settings are kept, because they are stored apart from the app (see [Where your files are](#where-your-files-are)). The first time the new version starts, it may update how they are stored. It saves a copy of the old data first, as `app-layout-1.db` (the number varies) in the same folder.
+
+Unzipping into a new folder instead also works, but `install` then downloads the speech models again and remakes the shortcuts for the new folder. Delete the old folder afterwards.
+
+Updating on a Mac is the same, with `install.command` in step 4.
 
 ## Light or dark, and small windows
 
@@ -146,6 +165,8 @@ Each meeting has its own folder under `meetings`. To delete a meeting, use **Del
 | Remote people's words also appear under your name | The microphone is picking up the laptop speakers. The app removes most of this, but a headset avoids it. |
 | One person shows up as two or three voices | Click **Accept all suggestions** if the extra voices are flagged "Sounds like …?". Otherwise give them the same name, or click **Process again** and enter the number of speakers. |
 | "Processing failed" | The recording is kept. Click the meeting in the list to try again. |
+| **Check for updates** says it could not reach GitHub | Check the internet connection. On an office network, ask IT to allow `api.github.com`. You can also look at the [Releases page](https://github.com/jonathon-lee-dev/afterword/releases/latest) in a web browser. |
+| After an update, the app says the data was saved by a newer version | An older version was installed over a newer one. Install the newest version again. Nothing has been changed or lost. |
 | The app shows "Something went wrong" | The message names a log file. Send that file to whoever supports the app. |
 
 ## Mac (not tested yet)

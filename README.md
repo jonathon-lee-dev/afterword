@@ -18,12 +18,13 @@ Afterword records a meeting on your laptop and turns it into a transcript of who
 - **Lets you fix the transcript.** Play any line, change its speaker, edit or delete it, and add a vocabulary of names and terms it keeps getting wrong.
 - **Deletes meetings.** Each meeting in the list has a **⋯** menu with **Delete meeting…**. Its recording, transcript and exports go to the Recycle Bin, and you choose whether the voices learned from it are forgotten too.
 - **Copies and exports.** One click copies the whole transcript for pasting into an email or the minutes, or saves it as a Word or text file. Each starts with a heading giving the date, how long the meeting lasted and who spoke.
+- **Checks for updates when asked.** Settings shows the version and has a **Check for updates** button that asks GitHub for the latest release. After setup, the app goes online for nothing else, and updating keeps every recording, transcript and saved voice.
 - **Light and dark looks.** The app starts with whatever your computer is set to, and a switch at the top left picks one and remembers it.
 - **Fits any window.** In a narrow window the list of meetings and the screen you picked take turns, buttons wrap, and the long panels stack. Settings does the same.
 
 ## Status
 
-Version 0.2.6. Runs on Windows 10 and 11. A Mac version (macOS 14.2 or later, Apple Silicon) is written but has not yet been run on a Mac.
+Version 0.2.7. Runs on Windows 10 and 11. A Mac version (macOS 14.2 or later, Apple Silicon) is written but has not yet been run on a Mac.
 
 Processing takes about as long as the meeting on an ordinary laptop CPU. No graphics card is needed.
 
@@ -58,8 +59,9 @@ Other scripts:
 |---|---|
 | `scripts/score.py` | Scores a transcript against a hand-checked reference: word error rate and wrong-speaker share. |
 | `scripts/bench.py` | Times each stage of the pipeline on a meeting folder. |
-| `scripts/package.ps1` | Builds the zip to hand to someone installing Afterword. |
+| `scripts/package.ps1` | Builds the zip to hand to someone installing Afterword. With `-Publish -Notes "..."` it also publishes the zip on the Releases page as `v<version>`, which is where **Check for updates** looks. Publish only from a commit already merged into `main`. |
 | `scripts/make_icon.py`, `scripts/make_shortcut.ps1` | Draw the app icon and make the Windows shortcuts. |
+| `scripts/make_exe.py` | Makes `Afterword.exe` in `.venv\Scripts`: Python under Afterword's name and icon, so Task Manager shows "Afterword" and not "Python". Setup runs it. |
 | `scripts/make_shots.py` | Draws the pictures in `docs/images` from an invented meeting, never your own; `--check` draws every look and window size for checking a change. |
 
 [plan.md](plan.md) is the build plan. It covers the design, the accuracy approach, the data layout and the repository layout.

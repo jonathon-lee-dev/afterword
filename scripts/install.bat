@@ -37,6 +37,10 @@ set PYTHONUTF8=1
 ".venv\Scripts\python.exe" scripts\setup_models.py
 if errorlevel 1 goto failed
 
+rem Afterword.exe, so Task Manager shows "Afterword" and not "Python". Not worth failing
+rem setup over either: without it the app runs as plain Python.
+".venv\Scripts\python.exe" scripts\make_exe.py >nul
+
 rem A missing shortcut is not worth failing setup over: "Start Afterword" still works.
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make_shortcut.ps1 >nul
 if errorlevel 1 goto no_shortcut
