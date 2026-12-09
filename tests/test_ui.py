@@ -25,6 +25,8 @@ from app.ui.process_dialog import ProcessDialog, length_text
 from app.ui.processing import describe, estimate_text, pipeline_python, recording_seconds
 from app.ui.record_view import parse_names, parse_speaker_count
 from app.ui import transcript_view as transcript_module
+from app.ui import consent
+from app.ui import settings_dialog as settings_module
 from app.ui.settings_dialog import SettingsDialog
 from app.ui.transcript_view import (
     AVATAR_ROLE,
@@ -270,6 +272,85 @@ def test_meeting_detection_can_be_switched_off_in_settings(window, monkeypatch):
     poll()
     assert asked == [True]
     window.record_view.stop()
+
+
+def _record_automatically(db, notice="A line in every meeting invite"):
+    db.set_setting(consent.AUTO_RECORD_SETTING, "1")
+    db.set_setting(consent.NOTICE_SETTING, notice)
+
+
+def test_automatic_recording_skips_the_reminder_only_while_the_standing_notice_is_written_down(window, monkeypatch):
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    asked = []
+    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: asked.append(detected) and False)
+    _record_automatically(window.db, notice="  ")
+    window.record_view.start()
+    assert asked == [False] and not window.record_view.is_recording  # no notice written: the reminder shows
+
+    window.db.set_setting(consent.NOTICE_SETTING, "A line in every meeting invite")
+    window.record_view.start()
+    assert asked == [False] and window.record_view.is_recording  # straight in
+    notice = consent._notice
+    assert notice is not None and notice.isVisible()
+    assert any("A line in every meeting invite" in label.text() for label in notice.findChildren(QLabel))
+
+    notice.stop_button.click()  # the notice's Stop stops the recording
+    assert not window.record_view.is_recording and consent._notice is None
+
+
+def test_a_teams_meeting_records_automatically_without_taking_the_focus(window, monkeypatch):
+    processed, asked, forward = [], [], []
+    monkeypatch.setattr(window, "process", processed.append)
+    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: asked.append(detected) or True)
+    _record_automatically(window.db)
+    teams, poll = _watch(window, monkeypatch)
+    monkeypatch.setattr(window, "_bring_forward", lambda: forward.append(1))
+
+    teams["in_meeting"] = True
+    poll()
+    assert window.record_view.is_recording and window.record_view.detected
+    assert asked == [] and forward == []  # no reminder, and Teams keeps the focus
+    assert consent._notice is not None
+
+    teams["in_meeting"] = False
+    poll()
+    assert not window.record_view.is_recording and consent._notice is None
+    assert processed == [window.db.meetings()[0].folder]
+
+
+def test_automatic_recording_is_switched_on_only_with_the_notice_written_and_a_yes(window, monkeypatch):
+    warned, agreed = [], []
+    monkeypatch.setattr(settings_module.QMessageBox, "warning", staticmethod(lambda *a, **k: warned.append(1)))
+    answer = {"yes": False}
+    monkeypatch.setattr(settings_module, "confirm_auto_record", lambda parent=None: agreed.append(1) or answer["yes"])
+
+    dialog = SettingsDialog(window.db)
+    assert not dialog._auto.isChecked()  # off unless switched on
+    dialog._auto.setChecked(True)
+    dialog.accept()
+    assert warned == [1] and agreed == []  # nothing written: not saved
+    assert not consent.auto_record_on(window.db)
+
+    dialog._notice.setText("A line in every meeting invite")
+    dialog.accept()
+    assert agreed == [1] and not dialog._auto.isChecked()  # answered no: left off
+    assert not consent.auto_record_on(window.db)
+
+    dialog._auto.setChecked(True)
+    answer["yes"] = True
+    dialog.accept()
+    assert consent.auto_record_on(window.db)
+    assert consent.standing_notice(window.db) == "A line in every meeting invite"
+
+    again = SettingsDialog(window.db)
+    assert again._auto.isChecked() and again._notice.text() == "A line in every meeting invite"
+    again.accept()
+    assert agreed == [1, 1]  # asked once per switching on, not on every save
+
+    again = SettingsDialog(window.db)
+    again._auto.setChecked(False)
+    again.accept()
+    assert not consent.auto_record_on(window.db)
 
 
 def test_transcript_view_shows_lines_flags_and_names(window, tmp_path):

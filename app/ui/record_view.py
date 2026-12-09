@@ -32,7 +32,7 @@ from app.store.db import Database
 from app.store.paths import MEETING_JSON, MEETINGS_DIR, app_data_dir
 
 from . import theme
-from .consent import confirm_recording
+from .consent import auto_record_on, confirm_recording, hide_recording_notice, show_recording_notice, standing_notice
 from .widgets import LevelTrace, RecordButton, StatusPill
 
 if sys.platform == "win32":
@@ -344,9 +344,20 @@ class RecordView(QWidget):
         self._button_label.setText(word)
         self._pill.show_state(recording)
 
+    @property
+    def records_automatically(self) -> bool:
+        """Recording starts without the reminder, because attendees are told another way (Settings)."""
+        return auto_record_on(self._db)
+
     def start(self, detected: bool = False) -> None:
-        """Record, once the reminder is acknowledged. `detected`: offered because a Teams meeting started."""
-        if self.is_recording or not confirm_recording(self, detected):
+        """Record, once the reminder is acknowledged, or at once if recording is automatic.
+
+        `detected`: offered because a Teams meeting started.
+        """
+        if self.is_recording:
+            return
+        automatic = self.records_automatically
+        if not automatic and not confirm_recording(self, detected):
             return
         mic_name, output_name = self._mic.currentData(), self._output.currentData()
         try:
@@ -380,11 +391,15 @@ class RecordView(QWidget):
         self._status.setText(warning or "Recording.")
         self._warning = warning
         self._timer.start()
+        if automatic:
+            # No reminder was shown, so say that recording has started, in a note that needs no click.
+            show_recording_notice(standing_notice(self._db), detected, self.stop)
         self.recording_started.emit(str(folder))
 
     def stop(self) -> None:
         if self._recorder is None:
             return
+        hide_recording_notice()
         self._timer.stop()
         # Cleared before the prompt below: the meeting ending while it is open must not stop this twice.
         self._detected = False

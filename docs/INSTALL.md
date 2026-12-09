@@ -53,6 +53,15 @@ While Afterword is open, it notices when you join a Teams meeting and shows the 
 - A recording you started yourself with **Record** is never stopped for you.
 - To turn this off, open **Settings** and untick the box under **Teams meetings**.
 
+### Recording without the reminder
+
+If everyone in your meetings is always told beforehand, for example by a line in every meeting invite, you can skip the reminder:
+
+1. Open **Settings**. Under **Recording reminder**, tick the box and write how your attendees are told. **Copy a sample invite line** puts a sample sentence for your invites on the clipboard.
+2. Click **Save** and confirm. The app asks once, when you switch it on.
+
+From then on, recording starts as soon as you click **Record** or a Teams meeting starts. A note in the corner of the screen says so for ten seconds and has a **Stop** button. It does not take the focus from Teams. Nothing joins the call, so attendees only know they are recorded if you have told them. In some states, such as New South Wales, everyone must agree to be recorded. Check with your manager or privacy contact before using this in meetings with people outside your organisation. To bring the reminder back, untick the box.
+
 This works with the Teams app on Windows. It does not notice Teams in a web browser, or meetings in other apps.
 
 ## After you press Stop
