@@ -32,6 +32,7 @@ from app.store.db import Database
 
 from . import theme
 from .consent import AUTO_RECORD_SETTING, NOTICE_SETTING, SAMPLE_INVITE_LINE, confirm_auto_record, standing_notice
+from .record_view import COUNT_WHEN_NEEDED_SETTING, SHORT_MEETING_SECONDS
 from .widgets import FlowLayout
 
 
@@ -110,6 +111,19 @@ class SettingsDialog(QDialog):
                 "corner of the screen says so. Nothing joins the call, so attendees only know if you have told them."
             ),
             sample_row,
+        )
+
+        # The "how many people spoke" question on Stop: every time, unless switched to only when it helps
+        self._count_when_needed = QCheckBox()
+        self._count_when_needed.setChecked(db.get_setting(COUNT_WHEN_NEEDED_SETTING, "0") == "1")
+        count_section = self._section(
+            "After recording",
+            self._check_row(self._count_when_needed, "Ask how many people spoke only when it helps"),
+            self._note(
+                "Then it is asked only when no attendee names were typed in, and the meeting was a Teams call "
+                f"or shorter than {SHORT_MEETING_SECONDS // 60} minutes. Typed-in names help the app as much as "
+                "the number does. A call with one other person is processed much faster when you say so."
+            ),
         )
 
         # Starting at login (Windows only)
@@ -228,7 +242,7 @@ class SettingsDialog(QDialog):
         content.setContentsMargins(20, 16, 20, 16)
         content.setSpacing(18)
         sections = (
-            owner_section, detect_section, auto_section, login_section,
+            owner_section, detect_section, auto_section, count_section, login_section,
             vocabulary_section, voices_section, naming_section, updates_section,
         )
         for section in sections:
@@ -396,6 +410,7 @@ class SettingsDialog(QDialog):
             return
         self._db.set_setting(AUTO_RECORD_SETTING, "1" if self._auto.isChecked() else "0")
         self._db.set_setting(NOTICE_SETTING, self._notice.text().strip())
+        self._db.set_setting(COUNT_WHEN_NEEDED_SETTING, "1" if self._count_when_needed.isChecked() else "0")
         name = self._owner.text().strip()
         if name:
             self._db.set_owner(name)

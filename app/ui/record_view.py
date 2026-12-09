@@ -59,6 +59,14 @@ COUNT_PROMPTS = {
     ),
 }
 
+# "1" in the settings table: ask the question above only when it helps (`count_needed`).
+# Off unless switched on, so by default it is asked after every recording.
+COUNT_WHEN_NEEDED_SETTING = "ask_count_when_needed"
+# Without attendee names, a meeting shorter than this is still asked about. On the synthetic
+# test meetings (9 Dec 2026) a 2-minute call with nothing to go on split one voice in two;
+# an hour-long board-room meeting came out the same with or without the count.
+SHORT_MEETING_SECONDS = 15 * 60
+
 # The level traces show this many decibels below full scale.
 _METER_RANGE_DB = 60
 # In an online meeting, this long with no computer sound at all deserves a warning.
@@ -72,6 +80,20 @@ _CLOCK_AT_REST = "0:00:00"
 def parse_names(text: str) -> list[str]:
     """Attendee names, one per line."""
     return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+def count_needed(mode: str, names: list[str], owner: str | None, seconds: float) -> bool:
+    """With "ask only when it helps" on: is the "how many people spoke" question worth asking?
+
+    Attendee names typed in give the speaker separation an upper bound, which did as
+    well as the count in every test, and one other name on a call already marks it as
+    one-to-one. Without names, ask after a Teams call, which may be one-to-one and is
+    then processed much faster when the user says so, and after a short meeting.
+    """
+    others = [name for name in names if name != owner] if mode == "own-laptop" else names
+    if others:
+        return False
+    return mode == "own-laptop" or seconds < SHORT_MEETING_SECONDS
 
 
 def parse_speaker_count(text: str) -> int | None:
@@ -405,9 +427,11 @@ class RecordView(QWidget):
         self._detected = False
         duration = self._recorder.stop()
         errors = self._recorder.errors()
-        title, label = COUNT_PROMPTS[self.mode]
-        text, ok = QInputDialog.getText(self, title, label)
-        speaker_count = parse_speaker_count(text) if ok else None
+        speaker_count = None
+        if self._should_ask_count(duration):
+            title, label = COUNT_PROMPTS[self.mode]
+            text, ok = QInputDialog.getText(self, title, label)
+            speaker_count = parse_speaker_count(text) if ok else None
         self._write_meeting(speaker_count, round(duration, 1))
         folder, self._recorder = self._folder, None
         self._set_controls_enabled(True)
@@ -417,6 +441,13 @@ class RecordView(QWidget):
         self._clock.setText(_CLOCK_AT_REST)
         self._status.setText("; ".join(f"Problem writing the {name} track: {e}" for name, e in errors.items()) or "Ready.")
         self.recorded.emit(str(folder))
+
+    def _should_ask_count(self, seconds: float) -> bool:
+        """Every time, unless the user chose to be asked only when it helps (Settings)."""
+        if self._db.get_setting(COUNT_WHEN_NEEDED_SETTING, "0") != "1":
+            return True
+        owner = self._db.owner()
+        return count_needed(self.mode, parse_names(self._names.toPlainText()), owner.name if owner else None, seconds)
 
     def _write_meeting(self, speaker_count: int | None, duration: float | None) -> None:
         owner = self._db.owner()
