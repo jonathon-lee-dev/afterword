@@ -726,8 +726,10 @@ class MainWindow(QMainWindow):
     def _meeting_started(self) -> None:
         if self.record_view.is_recording:
             return
-        self._bring_forward()
         # The reminder is the offer: nothing is recorded until the user acknowledges it (F2).
+        # With automatic recording there is nothing to answer, so the window stays behind Teams.
+        if not self.record_view.records_automatically:
+            self._bring_forward()
         self.record_view.start(detected=True)
         if self.record_view.is_recording:
             self.show_record()
