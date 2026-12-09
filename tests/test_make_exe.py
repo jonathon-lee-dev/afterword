@@ -1,7 +1,6 @@
 """scripts/make_exe.py: Python under Afterword's name, so Task Manager shows "Afterword"."""
 
 import ctypes
-import shutil
 import struct
 import subprocess
 import sys
@@ -49,7 +48,8 @@ def test_the_icon_becomes_one_resource_per_size_and_a_group():
 def test_made_programs_show_as_afterword_and_run_python_in_the_venv(tmp_path):
     venv = tmp_path / ".venv"
     (venv / "Scripts").mkdir(parents=True)
-    shutil.copy(make_exe.VENV / "pyvenv.cfg", venv / "pyvenv.cfg")
+    # Its own, as the repository's .venv is not there in a git worktree: built on the Python running the tests.
+    (venv / "pyvenv.cfg").write_text(f"home = {sys.base_prefix}\ninclude-system-site-packages = false\n", encoding="utf-8")
 
     made = make_exe.make(venv)
 
