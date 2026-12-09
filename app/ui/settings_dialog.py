@@ -1,5 +1,5 @@
-"""Settings: the owner's name, Teams meeting detection, the vocabulary list, saved voices, the naming
-thresholds, and checking for a newer version."""
+"""Settings: the owner's name, Teams meeting detection, starting at login, the vocabulary list, saved voices,
+the naming thresholds, and checking for a newer version."""
 
 from PySide6.QtCore import Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import __version__, updates
+from app import __version__, autostart, updates
 from app.capture import teams
 from app.pipeline.voiceprints import MATCH_MARGIN, MATCH_THRESHOLD
 from app.store.db import Database
@@ -75,24 +75,30 @@ class SettingsDialog(QDialog):
         )
 
         # Teams meetings (the app can only notice them on Windows)
-        detect_text = "When a Teams meeting starts, offer to record it, and stop recording when it ends"
         self._detect = QCheckBox()
-        self._detect.setAccessibleName(detect_text)
         self._detect.setChecked(db.get_setting(teams.DETECT_SETTING, "1") == "1")
-        # The words are a label of their own so that they wrap in a narrow window; clicking them ticks the box.
-        detect_label = QLabel(detect_text)
-        detect_label.setWordWrap(True)
-        detect_label.mousePressEvent = lambda event: self._detect.toggle()
-        detect_row = QHBoxLayout()
-        detect_row.setSpacing(10)
-        detect_row.addWidget(self._detect, 0, Qt.AlignmentFlag.AlignTop)
-        detect_row.addWidget(detect_label, 1)
         detect_section = self._section(
             "Teams meetings",
-            detect_row,
-            self._note("Nothing is recorded until you confirm that everyone has been told. The app has to be open."),
+            self._check_row(self._detect, "When a Teams meeting starts, offer to record it, and stop recording when it ends"),
+            self._note(
+                "Nothing is recorded until you confirm that everyone has been told. The app has to be running: "
+                "open, or in the notification area by the clock."
+            ),
         )
         detect_section.setVisible(teams.available())
+
+        # Starting at login (Windows only)
+        self._at_login = QCheckBox()
+        self._at_login.setChecked(autostart.is_on())
+        login_section = self._section(
+            "Starting up",
+            self._check_row(self._at_login, "Start Afterword when I log in to Windows"),
+            self._note(
+                "It starts in the notification area by the clock, without opening its window, "
+                "so it is ready to notice a Teams meeting."
+            ),
+        )
+        login_section.setVisible(autostart.available())
 
         # Vocabulary
         self._vocabulary = QTableWidget(0, 2)
@@ -196,7 +202,8 @@ class SettingsDialog(QDialog):
         content = QVBoxLayout(inside)
         content.setContentsMargins(20, 16, 20, 16)
         content.setSpacing(18)
-        for section in (owner_section, detect_section, vocabulary_section, voices_section, naming_section, updates_section):
+        sections = (owner_section, detect_section, login_section, vocabulary_section, voices_section, naming_section, updates_section)
+        for section in sections:
             content.addWidget(section)
         content.addStretch(1)
         scroll = QScrollArea()
@@ -222,6 +229,25 @@ class SettingsDialog(QDialog):
         note.setProperty("role", "small")
         note.setWordWrap(True)
         return note
+
+    def _check_row(self, box: QCheckBox, text: str) -> QHBoxLayout:
+        """A tick box and its words. The words are a label of their own so that they wrap in a
+        narrow window; clicking them ticks the box."""
+        box.setAccessibleName(text)
+        label = QLabel(text)
+        label.setWordWrap(True)
+        # Through the dialog, not the box alone: a handler holding only the box left unparented
+        # dialogs to be destroyed after the application, which crashed Python as the tests ended.
+        label.mousePressEvent = lambda event: self._toggle(box)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        row.addWidget(box, 0, Qt.AlignmentFlag.AlignTop)
+        row.addWidget(label, 1)
+        return row
+
+    @staticmethod
+    def _toggle(box: QCheckBox) -> None:
+        box.toggle()
 
     @staticmethod
     def _section(heading: str, *contents) -> QWidget:
@@ -325,4 +351,10 @@ class SettingsDialog(QDialog):
         self._db.set_setting(teams.DETECT_SETTING, "1" if self._detect.isChecked() else "0")
         self._db.set_setting("match_threshold", round(self._threshold.value(), 2))
         self._db.set_setting("match_margin", round(self._margin.value(), 2))
+        if autostart.available() and self._at_login.isChecked() != autostart.is_on():
+            try:
+                (autostart.turn_on if self._at_login.isChecked() else autostart.turn_off)(self._db)
+            except autostart.AutostartError as error:
+                # The other settings are saved; this one is reported and the dialog closes as usual.
+                QMessageBox.warning(self, "Starting up", f"{error}\n\nThe other settings are saved.")
         super().accept()

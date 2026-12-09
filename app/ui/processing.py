@@ -217,6 +217,17 @@ class ProcessingView(QFrame):
             self._error = "The processing program could not be started."
             self._finished(1)
 
+    def cancel(self) -> None:
+        """Stop processing now, because the app is quitting. Nothing is reported: the meeting
+        shows as interrupted next time, with its recording kept."""
+        process, self._process = self._process, None
+        if process is None:
+            return
+        self._timer.stop()
+        process.kill()
+        process.waitForFinished(3000)
+        self.hide()
+
     def _finished(self, exit_code: int, *_) -> None:
         if self._process is None:
             return

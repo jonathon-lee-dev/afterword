@@ -10,7 +10,7 @@ import pytest
 import soundfile as sf
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontMetricsF
-from PySide6.QtWidgets import QApplication, QBoxLayout, QInputDialog, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QBoxLayout, QInputDialog, QLabel, QMessageBox, QPushButton, QWidget
 
 from app.capture import Device
 from app.main import use_own_icon
@@ -25,7 +25,10 @@ from app.ui.process_dialog import ProcessDialog, length_text
 from app.ui.processing import describe, estimate_text, pipeline_python, recording_seconds
 from app.ui.record_view import parse_names, parse_speaker_count
 from app.ui import transcript_view as transcript_module
+from app.ui import settings_dialog as settings_module
 from app.ui.settings_dialog import SettingsDialog
+from app.ui import tray as tray_module
+from app.ui.tray import IDLE, PROCESSING, RECORDING, Tray
 from app.ui.transcript_view import (
     AVATAR_ROLE,
     BADGES_ROLE,
@@ -73,6 +76,7 @@ def qapp():
 @pytest.fixture
 def window(qapp, tmp_path, monkeypatch):
     monkeypatch.setenv("AFTERWORD_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))  # Settings reads the Startup folder from here
     monkeypatch.setattr(record_module, "input_devices", lambda: [Device("Laptop mic", True), Device("Table mic", False)])
     monkeypatch.setattr(record_module, "system_capture", _FakeSystem)
     monkeypatch.setattr(record_module, "MicSource", _FakeSource)
@@ -277,6 +281,120 @@ def test_meeting_detection_can_be_switched_off_in_settings(window, monkeypatch):
     poll()
     assert asked == [True]
     window.record_view.stop()
+
+
+@pytest.fixture
+def tray(window, monkeypatch):
+    """The window with its icon in the notification area. `tray.notes` collects the notifications' titles."""
+    icon = Tray(window)
+    icon.notes = []
+    monkeypatch.setattr(icon, "notify", lambda title, text: icon.notes.append(title))
+    monkeypatch.setattr(window, "process", lambda folder: window.refresh_meetings())  # as processing does, without the models
+    window.use_tray(icon)
+    yield icon
+    icon.hide()
+
+
+def test_closing_the_window_hides_it_and_a_recording_carries_on(window, tray):
+    window.show()
+    window.record_view.start()
+    assert tray.state == RECORDING and tray.record_action.text() == "Stop recording"
+    assert tray.icon.toolTip() == "Afterword: recording"
+
+    assert not window.close()  # refused: the window hides instead
+    assert not window.isVisible() and window.record_view.is_recording
+    assert tray.notes == ["Afterword is still running"]  # how to quit, said once
+    window.show()
+    window.close()
+    assert tray.notes == ["Afterword is still running"]
+
+    tray.record_requested.emit()  # "Stop recording" on the icon's menu
+    assert window.isVisible() and not window.record_view.is_recording
+    assert tray.state == IDLE and tray.record_action.text() == "Start recording…"
+    assert [m.status for m in window.db.meetings()] == ["recorded"]
+    window.hide()
+
+
+def test_the_icon_and_a_second_copy_of_the_app_bring_the_hidden_window_back(window, tray):
+    window.hide()
+    tray.open_requested.emit()
+    assert window.isVisible()
+    window.hide()
+    window.handle_request(b"tray")  # a copy started at login asks for nothing
+    assert not window.isVisible()
+    window.handle_request(b"show")  # one started from a shortcut
+    assert window.isVisible()
+    window.hide()
+
+
+def test_a_teams_meeting_brings_the_hidden_window_back_with_the_reminder(window, tray, monkeypatch):
+    asked = []
+    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: asked.append(window.isVisible()) or True)
+    state = {"in_meeting": False}
+    window.watch_meetings(lambda: state["in_meeting"])
+    window._meeting_timer.stop()
+    window.hide()
+    state["in_meeting"] = True
+    for _ in range(10):
+        window._poll_meeting()
+    assert asked == [True]  # the window was in front before the reminder asked
+    assert window.record_view.is_recording and tray.state == RECORDING
+    window.record_view.stop()
+    window.hide()
+
+
+def test_a_transcript_finished_while_hidden_is_announced_and_opened_from_the_note(window, tray, tmp_path):
+    folder = _meeting_folder(tmp_path, window.db.owner().id)
+    window.db.add_meeting(folder, "2026-12-01T09:30:00+11:00", "own-laptop", "processing")
+    window.hide()
+    window._processing_finished(str(folder), True, "")
+    assert tray.notes == ["Transcript ready"]
+    window.show_record()
+    tray.message_clicked.emit()
+    assert window.isVisible() and window._stack.currentWidget() is window.transcript_view
+    window.hide()
+
+    window.show()  # in view, the transcript just opens: no note
+    window._processing_finished(str(folder), True, "")
+    assert tray.notes == ["Transcript ready"]
+    window.hide()
+
+
+def test_quit_asks_while_a_meeting_is_processing_then_stops_everything(window, tray, monkeypatch):
+    stopped, ended, answers = [], [], [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
+    monkeypatch.setattr(type(window.processing_view), "is_running", property(lambda view: True))
+    monkeypatch.setattr(window.processing_view, "cancel", lambda: stopped.append(1))
+    monkeypatch.setattr(main_module.QMessageBox, "question", staticmethod(lambda *a, **k: answers.pop(0)))
+    monkeypatch.setattr(main_module.QApplication, "quit", staticmethod(lambda: ended.append(1)))
+    window._update_tray()
+    assert tray.state == PROCESSING
+
+    window.quit_app()  # "No": nothing stops
+    assert stopped == [] and ended == []
+    window.db.meetings()  # the database is still open
+
+    window.quit_app()
+    assert stopped == [1] and ended == [1] and not tray.icon.isVisible()
+    with pytest.raises(Exception):
+        window.db.meetings()  # closed
+    window.shut_down()  # once only, also when the app's own quit signal follows
+    assert stopped == [1]
+
+
+def test_without_an_icon_closing_the_window_still_asks_and_ends_the_app(window, monkeypatch):
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    window.show()
+    window.record_view.start()
+    monkeypatch.setattr(main_module.QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.No))
+    assert not window.close() and window.record_view.is_recording
+    monkeypatch.setattr(main_module.QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+    assert window.close() and not window.record_view.is_recording
+
+
+def test_the_recording_icon_carries_a_red_light(qapp):
+    image = tray_module.recording_icon(32).pixmap(32, 32).toImage()
+    corner = image.pixelColor(image.width() - 8, image.height() - 8)
+    assert corner.red() > 200 and corner.green() < 120 and corner.blue() < 120
 
 
 def test_transcript_view_shows_lines_flags_and_names(window, tmp_path):
@@ -691,6 +809,42 @@ def test_settings_fit_a_narrow_window_and_the_teams_wording_ticks_its_box(window
     assert wording.wordWrap() and dialog._detect.isChecked()
     wording.mousePressEvent(None)  # clicking the words is clicking the box
     assert not dialog._detect.isChecked()
+
+
+def test_settings_turn_starting_at_login_on_and_off(window, monkeypatch):
+    from app import autostart
+
+    state, calls, warnings = {"on": False}, [], []
+    monkeypatch.setattr(autostart, "available", lambda: True)
+    monkeypatch.setattr(autostart, "is_on", lambda: state["on"])
+    monkeypatch.setattr(autostart, "turn_on", lambda db: (calls.append("on"), state.update(on=True)))
+    monkeypatch.setattr(autostart, "turn_off", lambda db: (calls.append("off"), state.update(on=False)))
+    monkeypatch.setattr(settings_module.QMessageBox, "warning", staticmethod(lambda parent, title, text: warnings.append(text)))
+
+    dialog = SettingsDialog(window.db)
+    assert not dialog._at_login.isChecked()
+    assert next(label for label in dialog.findChildren(QLabel) if label.text().startswith("Start Afterword when I log in"))
+    dialog.accept()
+    assert calls == []  # unchanged, so left alone
+    dialog = SettingsDialog(window.db)
+    dialog._at_login.setChecked(True)
+    dialog.accept()
+    dialog = SettingsDialog(window.db)
+    assert dialog._at_login.isChecked()
+    dialog._at_login.setChecked(False)
+    dialog.accept()
+    assert calls == ["on", "off"] and warnings == []
+
+    def fail(db):
+        raise autostart.AutostartError("The shortcut could not be made.")
+
+    monkeypatch.setattr(autostart, "turn_on", fail)
+    dialog = SettingsDialog(window.db)
+    dialog._at_login.setChecked(True)
+    dialog._owner.setText("Alexandra")
+    dialog.accept()
+    assert warnings and warnings[0].startswith("The shortcut could not be made.")
+    assert window.db.owner().name == "Alexandra"  # the other settings are saved
 
 
 def test_settings_save_owner_vocabulary_and_thresholds(window):
