@@ -13,6 +13,7 @@ import numpy as np
 
 from app.store.paths import DIARIZATION_DIR
 
+from . import onnx_models
 from .transcribe import ModelMissingError
 from .types import SpeakerSegment
 
@@ -45,9 +46,14 @@ _SAMPLE_RATE = 16_000
 
 
 class Embedder:
-    """The speaker-embedding model from the diarization pipeline (WeSpeaker ResNet34)."""
+    """The speaker-embedding model from the diarization pipeline (WeSpeaker ResNet34).
 
-    def __init__(self, models_dir: Path):
+    Its convolution layers run in ONNX Runtime when the converted file is there
+    (onnx_models.py), and in PyTorch otherwise. The voiceprints are the same
+    either way, so prints saved by one can be compared with prints from the other.
+    """
+
+    def __init__(self, models_dir: Path, onnx: bool = True):
         model_dir = models_dir / DIARIZATION_DIR / "embedding"
         if not model_dir.is_dir():
             raise ModelMissingError(f"Voiceprint model folder not found: {model_dir}. Run scripts/setup_models.py.")
@@ -56,6 +62,9 @@ class Embedder:
 
         self._model = Model.from_pretrained(str(model_dir))
         self._model.eval()
+        self._backbone = self._model.resnet.forward_frames
+        if onnx and onnx_models.ensure(model_dir.parent):
+            self._backbone = onnx_models.embedding_backbone(model_dir.parent)
 
     def embed(self, samples: np.ndarray) -> np.ndarray | None:
         """The voiceprint of 16 kHz mono audio, scaled to length one. None if there is too little."""
@@ -64,7 +73,8 @@ class Embedder:
         if len(samples) < _SAMPLE_RATE // 2:
             return None
         with torch.inference_mode():
-            vector = self._model(torch.from_numpy(np.ascontiguousarray(samples))[None, None, :])[0].numpy()
+            fbank = self._model.compute_fbank(torch.from_numpy(np.ascontiguousarray(samples))[None, None, :])
+            vector = self._model.resnet.forward_embedding(self._backbone(fbank))[1][0].numpy()
         norm = float(np.linalg.norm(vector))
         if not np.isfinite(norm) or norm == 0.0:
             return None

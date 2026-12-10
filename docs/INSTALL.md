@@ -83,7 +83,7 @@ This works with the Teams app on Windows. It does not notice Teams in a web brow
 
 ## After you press Stop
 
-The app works through the recording by itself. This takes about as long as the meeting did, so an hour-long meeting needs about an hour. You can keep using the laptop, and you can record another meeting or check an earlier transcript in the meantime.
+The app works through the recording by itself. This takes up to half as long as the meeting did, so an hour-long meeting needs up to half an hour. You can keep using the laptop, and you can record another meeting or check an earlier transcript in the meantime.
 
 A **Processing** panel under the list of meetings shows which step it is on and which meetings are waiting. The transcript opens when it is ready.
 

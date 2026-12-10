@@ -20,9 +20,10 @@ from app.store.paths import APP_EXE, MEETING_JSON, PROCESSING_EXE, REPO_ROOT, TR
 from . import theme
 from .widgets import BusyBar
 
-# Processing time for each second recorded, on the build PC (plan.md, the risks table): a 62-minute
-# board-room meeting took 55 minutes, nearly all of it speaker separation.
-PROCESSING_PER_RECORDED_SECOND = 0.9
+# Processing time for each second recorded. On the build PC (plan.md, the risks table) a 61-minute
+# board-room meeting takes 15 minutes, a quarter of its length. No laptop has been timed yet, so
+# the estimate allows twice that.
+PROCESSING_PER_RECORDED_SECOND = 0.5
 
 STAGE_TEXT = {
     "load": "Reading the recording",
@@ -77,7 +78,7 @@ def recording_seconds(folder: str | Path) -> float | None:
 def estimate_text(seconds: float | None) -> str:
     """Roughly how long processing a recording this long takes, in words: "about 25 minutes"."""
     if not seconds:
-        return "about as long as the meeting lasted"
+        return "about half as long as the meeting lasted"
     minutes = seconds * PROCESSING_PER_RECORDED_SECOND / 60
     # Exact to the minute only while it is short; beyond that, to five minutes, as the figure is rough.
     minutes = max(1, round(minutes)) if minutes < 10 else 5 * round(minutes / 5)
