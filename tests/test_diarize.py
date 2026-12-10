@@ -134,5 +134,10 @@ def test_a_voiceprint_is_the_same_in_both_runtimes():
 
     samples = (0.1 * np.random.default_rng(0).standard_normal(3 * RATE)).astype(np.float32)
     in_pytorch = Embedder(MODELS_DIR, onnx=False).embed(samples)
-    in_onnx = Embedder(MODELS_DIR).embed(samples)
+    in_onnx = Embedder(MODELS_DIR, fast=False).embed(samples)
     assert np.abs(in_onnx - in_pytorch).max() < 1e-4
+    # Without pyannote: the ONNX backbone with the filterbank, pooling and last layer done here.
+    without = Embedder(MODELS_DIR)
+    assert without._model is None
+    for clip in (samples, samples[: RATE // 2 + 1], np.tile(samples, 5)):
+        assert np.abs(without.embed(clip) - Embedder(MODELS_DIR, fast=False).embed(clip)).max() < 1e-5

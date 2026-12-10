@@ -110,3 +110,41 @@ def test_a_person_is_scored_by_their_best_voiceprint():
     known = [_Known(1, "Priya", [0, 1]), _Known(1, "Priya", [1, 0]), _Known(2, "Tom", [0.6, 0.8])]
     match = match_people(np.array([1, 0], dtype="float32"), known)
     assert (match.person_id, match.score, match.next_score) == (1, 1.0, 0.6)
+
+
+def test_voiceprints_made_during_the_meeting_are_used_and_not_made_again(tmp_path):
+    from app.pipeline import pieces
+
+    samples = _audio((4, 1), (1.5, 2), (4, 1), (5, 2))
+    segments = [
+        SpeakerSegment(0.0, 4.0, "A"),
+        SpeakerSegment(4.0, 5.5, "A"),
+        SpeakerSegment(5.5, 9.5, "A"),
+        SpeakerSegment(9.5, 14.5, "B"),
+    ]
+    prints = {"A": SpeakerPrint(np.array([0, 1, 0, 0], dtype="float32"), 4.0), "B": SpeakerPrint(np.array([0, 0, 1, 0], dtype="float32"), 5.0)}
+    # The worker printed the doubtful segment with edges 0.05 s off, and one segment the pipeline will not ask for.
+    made = pieces.PrintCache()
+    made.add(4.05, 5.45, np.array([0, 0, 1, 0], dtype="float32"))
+    made.add(20.0, 22.0, np.array([0, 1, 0, 0], dtype="float32"))
+    pieces.save_prints(tmp_path, "mic", made)
+    known = pieces.load_prints(tmp_path, "mic")
+
+    class Counting(_FakeEmbedder):
+        calls = 0
+
+        def embed(self, samples):
+            Counting.calls += 1
+            return super().embed(samples)
+
+    assert check_segments(Counting(), samples, segments, prints, known=known) == 1
+    assert [s.suggested for s in segments] == [None, "B", None, None]
+    assert (Counting.calls, known.reused) == (3, 1)  # three made now, one reused
+
+
+def test_only_settled_segments_long_enough_to_check_are_printed_during_the_meeting():
+    from app.pipeline.pieces import settled_segments
+
+    segments = [SpeakerSegment(0.0, 0.8, "A"), SpeakerSegment(1.0, 6.0, "B"), SpeakerSegment(6.5, 9.0, "A")]
+    # Scored to 9.5 s: the last segment could still grow.
+    assert settled_segments(segments, 9.5, 1.0) == [(1.0, 6.0)]

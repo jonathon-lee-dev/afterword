@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QBoxLayout, QInputDialog, QLabel, QM
 
 from app.capture import Device
 from app.main import use_own_icon
+from app.pipeline import transcribe as transcribe_module
 from app.store.db import Meeting
 from app.ui import people_view as people_module
 from app.ui import record_view as record_module
@@ -24,6 +25,7 @@ from app.ui import export_dialog as export_module
 from app.ui import main_window as main_module
 from app.ui.process_dialog import ProcessDialog, length_text
 from app.ui.processing import describe, estimate_text, pipeline_python, recording_seconds
+from app.ui.record_view import live_feed as _real_live_feed
 from app.ui.record_view import parse_names, parse_speaker_count
 from app.ui import transcript_view as transcript_module
 from app.ui import consent
@@ -82,6 +84,7 @@ def window(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(record_module, "input_devices", lambda: [Device("Laptop mic", True), Device("Table mic", False)])
     monkeypatch.setattr(record_module, "system_capture", _FakeSystem)
     monkeypatch.setattr(record_module, "MicSource", _FakeSource)
+    monkeypatch.setattr(record_module, "live_feed", lambda db, folder, mode, engine="parakeet": None)  # no live worker in these tests
     monkeypatch.setattr(people_module, "input_devices", lambda: [Device("Laptop mic", True), Device("Table mic", False)])
     monkeypatch.setattr(people_module, "MicSource", _FakeSource)
     monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: True)
@@ -285,6 +288,175 @@ def test_meeting_detection_can_be_switched_off_in_settings(window, monkeypatch):
     poll()
     assert asked == [True]
     window.record_view.stop()
+
+
+def test_processing_during_the_meeting_can_be_switched_off_in_settings(window, monkeypatch, tmp_path):
+    monkeypatch.setattr(record_module, "models_ready", lambda: True)
+    assert _real_live_feed(window.db, tmp_path, "own-laptop") is not None  # on unless switched off
+    dialog = SettingsDialog(window.db)
+    assert dialog._live.isChecked()
+    dialog._live.setChecked(False)
+    dialog.accept()
+    assert _real_live_feed(window.db, tmp_path, "own-laptop") is None
+
+    # Switched on, but the speech model is not installed: recording goes ahead without it.
+    window.db.set_setting("live_processing", "1")
+    monkeypatch.setattr(record_module, "models_ready", lambda: False)
+    assert _real_live_feed(window.db, tmp_path, "own-laptop") is None
+
+
+def test_the_speaker_model_and_the_faster_voiceprint_check_are_chosen_in_settings(window, monkeypatch, tmp_path):
+    monkeypatch.setattr(record_module, "models_ready", lambda: True)
+    dialog = SettingsDialog(window.db)
+    assert dialog._nemotron.isChecked() and dialog._fast_prints.isChecked()  # both on unless switched off
+    dialog.accept()
+    assert _real_live_feed(window.db, tmp_path, "board-room")._command({"mic": 48_000})[-2:] == ["--diarizer", "auto"]
+
+    dialog = SettingsDialog(window.db)
+    dialog._nemotron.setChecked(False)
+    dialog._fast_prints.setChecked(False)
+    dialog.accept()
+    assert window.db.get_setting("speaker_separation") == "pyannote"
+    assert window.db.get_setting("fast_voiceprints") == "0"
+    # The worker started with the next recording is told both.
+    command = _real_live_feed(window.db, tmp_path, "board-room")._command({"mic": 48_000})
+    assert command[-3:] == ["--diarizer", "pyannote", "--no-voiceprints"]
+
+    again = SettingsDialog(window.db)
+    assert not again._nemotron.isChecked() and not again._fast_prints.isChecked()
+
+
+def test_recording_hands_its_sound_to_the_live_worker_and_waits_for_it_on_stop(window, monkeypatch):
+    class Live:
+        def __init__(self):
+            self.events, self.blocks = [], 0
+
+        def start(self, rates):
+            self.events.append(("start", rates))
+            return True
+
+        def tap(self, track):
+            return lambda frames: setattr(self, "blocks", self.blocks + 1)
+
+        def close(self):
+            self.events.append("close")
+
+        def wait(self):
+            self.events.append("wait")
+
+    made = []
+    monkeypatch.setattr(
+        record_module, "live_feed", lambda db, folder, mode, engine: made.append((Live(), mode, engine)) or made[-1][0]
+    )
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    window.record_view.start()
+    window.record_view.stop()
+
+    (live, mode, engine), = made
+    assert (mode, engine) == ("own-laptop", "parakeet")
+    assert live.events == [("start", {"mic": 48_000, "system": 48_000}), "close", "wait"]
+    assert live.blocks >= 2  # each fake device delivers one block when it starts
+
+
+def test_the_smaller_speech_model_is_chosen_in_settings_and_kept_with_each_meeting(window, monkeypatch):
+    made = []
+    monkeypatch.setattr(record_module, "live_feed", lambda db, folder, mode, engine: made.append(engine))
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    dialog = SettingsDialog(window.db)
+    assert not dialog._int8.isChecked()
+    dialog._int8.setChecked(True)
+    dialog.accept()
+    assert window.db.get_setting("speech_engine") == "parakeet-int8"
+
+    # Used when installed; the full model otherwise, so recording never fails for want of it.
+    for installed, expected in ((True, "parakeet-int8"), (False, "parakeet")):
+        monkeypatch.setattr(transcribe_module, "int8_installed", lambda models_dir, installed=installed: installed)
+        window.record_view.start()
+        folder = window.record_view._folder
+        window.record_view.stop()
+        assert made[-1] == expected
+        assert json.loads((folder / "meeting.json").read_text(encoding="utf-8"))["speech_engine"] == expected
+
+
+def test_the_calendar_fills_in_the_attendees_and_tells_the_worker_about_a_one_to_one_call(window, monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.graph_calendar import CalendarMeeting, Invitee
+    from app.pipeline import pieces
+
+    meeting = CalendarMeeting(
+        "Budget catch-up",
+        datetime(2026, 12, 10, 1, 0, tzinfo=timezone.utc),
+        datetime(2026, 12, 10, 1, 30, tzinfo=timezone.utc),
+        True,
+        [Invitee("Me", "me@example.org", organizer=True), Invitee("Sam Wu", "sam@example.org")],
+    )
+
+    class Calendar:
+        def meeting_now(self, online=None):
+            assert online is True  # a Teams call: an online meeting is looked for
+            return meeting
+
+        def account(self):
+            return "me@example.org"
+
+    monkeypatch.setattr(record_module, "calendar_lookup", lambda db: Calendar)
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    view = window.record_view
+    view.start()
+    folder = view._folder
+    assert pieces.load_hints(folder) == []  # no names yet: the call track may hold several people
+    view._calendar_worker.wait(5000)
+    QApplication.processEvents()
+    assert view._names.toPlainText() == "Sam Wu"
+    assert pieces.load_hints(folder) == ["system"]  # one other person: no speaker separation needed
+    view.stop()
+    saved = json.loads((folder / "meeting.json").read_text(encoding="utf-8"))
+    assert saved["attendee_names"] == ["Sam Wu"]
+    assert saved["calendar"]["subject"] == "Budget catch-up" and saved["calendar"]["invitees"] == ["Sam Wu"]
+
+
+def test_names_typed_before_recording_win_over_the_calendar_and_a_failed_lookup_is_only_mentioned(window, monkeypatch):
+    from app.graph_calendar import CalendarError
+
+    def failing():
+        raise CalendarError("Could not reach Microsoft 365.")
+
+    monkeypatch.setattr(record_module, "calendar_lookup", lambda db: failing)
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    view = window.record_view
+    view._names.setPlainText("Ana\nBo")
+    view.start()
+    view._calendar_worker.wait(5000)
+    QApplication.processEvents()
+    assert view._names.toPlainText() == "Ana\nBo"
+    assert "Could not reach Microsoft 365." in view._status.text()
+    assert view.is_recording
+    view.stop()
+
+
+def test_signing_in_to_microsoft_365_from_settings(window, monkeypatch):
+    signed = []
+
+    class Calendar:
+        def sign_in(self):
+            return "me@example.org"
+
+    monkeypatch.setattr(settings_module, "open_calendar", lambda client_id, tenant: signed.append((client_id, tenant)) or Calendar())
+    dialog = SettingsDialog(window.db)
+    assert dialog._calendar_status.text() == "Not signed in." and not dialog._sign_out.isEnabled()
+    dialog._start_sign_in()
+    assert "application ID" in dialog._calendar_status.text()  # nothing to sign in with yet
+    dialog._client_id.setText("0000-app-id")
+    dialog._start_sign_in()
+    dialog._sign_in_worker.wait(5000)
+    QApplication.processEvents()
+    assert signed == [("0000-app-id", "organizations")]
+    assert dialog._calendar_status.text() == "Signed in as me@example.org."
+    assert window.db.get_setting("graph_account") == "me@example.org"
+    dialog._do_sign_out()
+    assert dialog._calendar_status.text() == "Not signed in."
+    assert window.db.get_setting("graph_account") == ""
 
 
 def _record_automatically(db, notice="A line in every meeting invite"):

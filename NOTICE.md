@@ -6,7 +6,8 @@ Afterword uses the models, libraries and fonts below. This file carries the attr
 
 | Model | Used for | From | Licence |
 |---|---|---|---|
-| speaker-diarization-community-1 | Speaker separation and voiceprints | pyannote (pyannoteAI) | CC-BY-4.0 |
+| Nemotron 3 Diarization | Speaker separation, starting while the meeting is recorded | NVIDIA | OpenMDW-1.1 |
+| speaker-diarization-community-1 | Voiceprints; speaker separation when Nemotron is not installed or more than eight people spoke | pyannote (pyannoteAI) | CC-BY-4.0 |
 | Parakeet TDT 0.6B v2 | Speech to text | NVIDIA | CC-BY-4.0 |
 | Silero VAD | Finding speech in audio | Silero Team | MIT |
 | Whisper large-v3 (optional comparison engine) | Speech to text | OpenAI, converted by Systran | MIT |
@@ -32,6 +33,10 @@ The speaker-separation model is included in the install zip unchanged. The other
 | RapidFuzz | MIT |
 | NumPy | BSD-3-Clause |
 | huggingface_hub | Apache-2.0 |
+| Transformers | Apache-2.0 |
+| MSAL for Python (Microsoft 365 sign-in) | MIT |
+| PyJWT | MIT |
+| cryptography | Apache-2.0 or BSD-3-Clause |
 | jiwer (scoring script only) | Apache-2.0 |
 | whisper-normalizer (scoring script only) | MIT |
 

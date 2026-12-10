@@ -1,0 +1,417 @@
+"""Starts on a meeting's processing while it is still being recorded.
+
+    python -m app.pipeline.live <meeting folder> --mode own-laptop --track mic=48000 --track system=48000
+
+The app starts this beside a recording and writes the sound to its standard
+input as it is captured (live_wire.py). It does the two jobs that can be done in
+order (pieces.py): the first pass of speaker separation, and speech to text for
+every piece that later sound can no longer change. What it finds is saved in
+the meeting's `live` folder every few seconds.
+
+When the recording stops the pipe closes, and this saves and exits at once,
+part way through or not. The pipeline (run.py) then picks up whatever is in the
+folder and does the rest. If this never ran, or crashed, the pipeline does
+everything, and the transcript is the same.
+
+It runs at low priority on a few processor cores, so the call being recorded
+keeps the computer. Like the pipeline, it has no access to the network.
+"""
+
+import argparse
+import json
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+from app.store.paths import MODELS_DIR
+
+from . import live_wire, pieces
+from .audio import MODEL_SAMPLE_RATE
+from .offline import block_network
+from .pieces import STRETCH_PADDING_SECONDS as STRETCH_PADDING
+from .voiceprints import MIN_CHECK_SECONDS
+from .transcribe import DEFAULT_ENGINE, PARAKEET_ENGINES
+from .run import MODES, diarized_tracks
+
+# What has been found is written to the meeting folder at least this often.
+SAVE_EVERY_SECONDS = 15.0
+
+# The most sound kept in memory while waiting for one speaker stretch to end.
+MAX_KEPT_SECONDS = 900.0
+
+# A worker this far behind the recording (a slow or busy computer) stops, so the
+# sound waiting for it does not fill the memory. The pipeline does the rest.
+MAX_BEHIND_SECONDS = 600.0
+
+
+def default_threads() -> int:
+    """Processor cores for the models: about half of the real ones, so the call is not starved."""
+    return max(1, (os.cpu_count() or 4) // 4)
+
+
+class Tail:
+    """The newest part of a track at 16 kHz: sound that has arrived and may still be needed."""
+
+    def __init__(self):
+        self.start = 0  # the track sample the kept audio begins at
+        self.samples = np.zeros(0, dtype=np.float32)
+
+    @property
+    def end(self) -> int:
+        return self.start + len(self.samples)
+
+    def append(self, samples: np.ndarray) -> None:
+        self.samples = np.concatenate([self.samples, samples])
+
+    def skip(self, count: int) -> None:
+        """Count `count` samples of silence as received without keeping them. Only while nothing is kept."""
+        self.start += count
+
+    def drop_before(self, sample: int) -> None:
+        if sample > self.start:
+            sample = min(sample, self.end)
+            self.samples, self.start = self.samples[sample - self.start :], sample
+
+
+class SingleTrack:
+    """A track with one speaker: speech to text, cut at pauses."""
+
+    def __init__(self, name: str, transcriber, detector):
+        self.name = name
+        self._transcript = pieces.PauseCutTranscript(transcriber, detector)
+        self._engine = transcriber.name
+        self._tail = Tail()
+        self._changed = False
+
+    def receive(self, samples: np.ndarray) -> None:
+        self._tail.append(samples)
+
+    def work(self) -> bool:
+        if not self._transcript.step(self._tail.samples, self._tail.start):
+            return False
+        self._tail.drop_before(self._transcript.done)
+        self._changed = True
+        return True
+
+    @property
+    def behind_seconds(self) -> float:
+        return (self._tail.end - self._transcript.done) / MODEL_SAMPLE_RATE
+
+    def save(self, folder: Path) -> None:
+        if self._changed:
+            pieces.save_single(folder, self.name, self._transcript, self._engine)
+            self._changed = False
+
+    def report(self) -> dict:
+        return {"transcribed": round(self._transcript.done / MODEL_SAMPLE_RATE, 1), "words": len(self._transcript.words)}
+
+
+class SpeakersTrack:
+    """A track with several speakers: the first pass of speaker separation, then speech to text for
+    each speaker stretch once it is settled, then the voiceprint of each settled speaker segment
+    that the check after the meeting will want (voiceprints.check_segments)."""
+
+    def __init__(self, name: str, nemotron, transcriber, embedder=None):
+        from .nemotron import SpeakerPass, segments_from_logits
+
+        self.name = name
+        self._segments_from_logits = segments_from_logits
+        self._pass = SpeakerPass(nemotron)
+        self._transcriber = transcriber
+        self._cache = pieces.ClipCache(transcriber.name)
+        self._tail = Tail()
+        self._silence = 0  # samples of digital silence at the start of the track, not yet given to the model
+        self._heard_sound = False
+        self._waiting: list[tuple[float, float, bool]] = []
+        self._handled: set[tuple[float, float, bool]] = set()
+        self._keep_from = 0.0
+        self._pass_changed = self._words_changed = self._prints_changed = False
+        self._embedder = embedder
+        self._prints = pieces.PrintCache()
+        self._to_print: list[tuple[float, float]] = []
+        self._printed: set[tuple[float, float]] = set()
+
+    def receive(self, samples: np.ndarray) -> None:
+        if not self._heard_sound:
+            if not samples.any():
+                # Nothing has played yet (Windows records exact silence then). The
+                # model is not run on an empty track; the silence is only counted.
+                self._silence += len(samples)
+                self._tail.skip(len(samples))
+                return
+            self._heard_sound = True
+            self._pass.feed(np.zeros(self._silence, dtype=np.float32))
+        self._pass.feed(samples)
+        self._tail.append(samples)
+
+    def work(self) -> bool:
+        if self._pass.step():
+            self._pass_changed = True
+            self._look_for_settled_pieces()
+            return True
+        while self._waiting:
+            start, end, is_speech = clip = self._waiting.pop(0)
+            self._handled.add(clip)
+            first, last = pieces.clip_bounds(start, end, self._tail.end)
+            if first < self._tail.start or last <= first:
+                continue  # its sound is no longer kept; the pipeline transcribes it afterwards
+            pieces.heard(self._transcriber, self._cache, self._tail.samples, first, last, is_speech, self._tail.start)
+            self._words_changed = True
+            self._drop_unneeded()
+            return True
+        while self._to_print:
+            segment = self._to_print.pop(0)
+            self._printed.add(segment)
+            first, last = int(segment[0] * MODEL_SAMPLE_RATE), int(segment[1] * MODEL_SAMPLE_RATE)
+            if first < self._tail.start or last > self._tail.end:
+                continue  # its sound is no longer kept; the pipeline makes this voiceprint afterwards
+            vector = self._embedder.embed(self._tail.samples[first - self._tail.start : last - self._tail.start])
+            if vector is not None:
+                self._prints.add(*segment, vector)
+                self._prints_changed = True
+            self._drop_unneeded()
+            return True
+        return False
+
+    def _drop_unneeded(self) -> None:
+        """Let go of the sound before everything still waiting to be transcribed or printed."""
+        needed = [self._keep_from] + [start for start, _ in self._to_print]
+        if self._waiting:
+            needed.append(min(start for start, _, _ in self._waiting) - STRETCH_PADDING)
+        self._tail.drop_before(int(max(min(needed), 0.0) * MODEL_SAMPLE_RATE))
+
+    def _look_for_settled_pieces(self) -> None:
+        segments = self._segments_from_logits(self._pass.logits()).full
+        clips, self._keep_from = pieces.settled_clips(segments, self._pass.scored_seconds)
+        # One person talking, or nobody, for longer than this is left for the pipeline.
+        self._keep_from = max(self._keep_from, self._pass.scored_seconds - MAX_KEPT_SECONDS)
+        self._waiting = [clip for clip in clips if clip not in self._handled]
+        if self._embedder is not None:
+            settled = pieces.settled_segments(segments, self._pass.scored_seconds, MIN_CHECK_SECONDS)
+            self._to_print = [segment for segment in settled if segment not in self._printed]
+        self._drop_unneeded()
+
+    @property
+    def behind_seconds(self) -> float:
+        return self._tail.end / MODEL_SAMPLE_RATE - self._pass.scored_seconds if self._heard_sound else 0.0
+
+    def save(self, folder: Path) -> None:
+        if self._pass_changed:
+            pieces.save_speaker_pass(folder, self.name, self._pass)
+            self._pass_changed = False
+        if self._words_changed:
+            pieces.save_clips(folder, self.name, self._cache)
+            self._words_changed = False
+        if self._prints_changed:
+            pieces.save_prints(folder, self.name, self._prints)
+            self._prints_changed = False
+
+    def report(self) -> dict:
+        return {
+            "speakers_scored": round(self._pass.scored_seconds, 1),
+            "transcribed": round(self._cache.transcribed_seconds, 1),
+            "pieces": len(self._cache),
+            "voiceprints": len(self._prints),
+        }
+
+
+class _Inbox:
+    """Blocks of sound read from the pipe by one thread and taken by another."""
+
+    def __init__(self):
+        self._blocks: list[tuple[int, np.ndarray]] = []
+        self._closed = False
+        self._condition = threading.Condition()
+
+    def read_from(self, stream) -> None:
+        try:
+            for block in live_wire.read_blocks(stream):
+                with self._condition:
+                    self._blocks.append(block)
+                    self._condition.notify()
+        finally:
+            with self._condition:
+                self._closed = True
+                self._condition.notify()
+
+    def take(self, wait: float = 0.0) -> tuple[list[tuple[int, np.ndarray]], bool]:
+        """Everything that has arrived, and whether the pipe has closed. Waits up to `wait` seconds for something."""
+        with self._condition:
+            if wait and not self._blocks and not self._closed:
+                self._condition.wait(wait)
+            blocks, self._blocks = self._blocks, []
+            return blocks, self._closed
+
+
+def follow(
+    folder: Path,
+    mode: str,
+    rates: dict[str, int],
+    stream,
+    models_dir: Path = MODELS_DIR,
+    threads: int | None = None,
+    report=lambda **_: None,
+    engine: str = DEFAULT_ENGINE,
+    diarizer: str = "auto",
+    voiceprints: bool = True,
+) -> None:
+    """Process the sound arriving on `stream` until it closes. `rates` gives each track's sample rate,
+    in the order the blocks number them.
+
+    `diarizer` is the pipeline's choice (run.DIARIZERS). With "pyannote", tracks with several speakers
+    are left for after the meeting, as pyannote reads a whole recording at once. `voiceprints=False`
+    leaves the voiceprints for after the meeting too."""
+    import soxr
+
+    from .nemotron import Nemotron, available
+    from .transcribe import SpeechDetector, create_transcriber
+
+    # Reading starts before the models are loaded, so the app is never kept waiting to hand over sound.
+    inbox = _Inbox()
+    threading.Thread(target=inbox.read_from, args=(stream,), daemon=True, name="live-reader").start()
+
+    threads = threads or default_threads()
+    names = list(rates)
+    transcriber = create_transcriber(engine, models_dir, threads=threads)
+    engine_name = transcriber.name
+    detector = SpeechDetector(models_dir)
+    # Read after the speech model has loaded, which gives the app a few seconds to
+    # learn from the calendar who was invited. A track known to hold one person is
+    # transcribed in pauses, as the pipeline will, and needs no speaker separation.
+    one_speaker = set(pieces.load_hints(folder))
+    several = [name for name in names if name in diarized_tracks(mode) and name not in one_speaker]
+    nemotron = Nemotron(models_dir, threads) if several and diarizer != "pyannote" and available(models_dir) else None
+    embedder = _embedder(models_dir, threads) if nemotron is not None and voiceprints else None
+
+    tracks: dict[str, SingleTrack | SpeakersTrack] = {}
+    for name in names:
+        if name not in several:
+            tracks[name] = SingleTrack(name, transcriber, detector)
+        elif nemotron is not None:
+            tracks[name] = SpeakersTrack(name, nemotron, transcriber, embedder)
+    if not tracks:
+        del transcriber, detector  # nothing to do during this meeting: give the memory back
+    resamplers = {
+        name: soxr.ResampleStream(rates[name], MODEL_SAMPLE_RATE, 1, dtype="float32", quality="VHQ") for name in tracks
+    }
+    report(
+        stage="ready",
+        tracks={name: type(track).__name__ for name, track in tracks.items()},
+        threads=threads,
+        engine=engine_name,
+        one_speaker=sorted(one_speaker),
+        diarizer=diarizer,
+        voiceprints=embedder is not None,
+    )
+
+    saved = time.monotonic()
+    idle = False
+    while True:
+        blocks, closed = inbox.take(wait=0.5 if idle else 0.0)
+        if closed:
+            break  # the recording has stopped: the pipeline takes over from what is saved
+        for index, samples in blocks:
+            name = names[index] if index < len(names) else None
+            if name in tracks:
+                tracks[name].receive(resamplers[name].resample_chunk(samples, last=False))
+        # One piece of work, then back to the pipe, so stopping never waits long.
+        idle = not any(track.work() for track in tracks.values())
+        if time.monotonic() - saved >= SAVE_EVERY_SECONDS:
+            for track in tracks.values():
+                track.save(folder)
+            saved = time.monotonic()
+            report(stage="saved", **{name: track.report() for name, track in tracks.items()})
+        if any(track.behind_seconds > MAX_BEHIND_SECONDS for track in tracks.values()):
+            report(stage="too far behind")
+            break
+    for track in tracks.values():
+        track.save(folder)
+    report(stage="stopped", **{name: track.report() for name, track in tracks.items()})
+
+
+def _embedder(models_dir: Path, threads: int):
+    """The voiceprint model, if it can run without pyannote (voiceprints.Embedder). Otherwise the
+    voiceprints are all made after the meeting: loading pyannote here would cost memory for little."""
+    from . import onnx_models
+    from .voiceprints import Embedder
+
+    from app.store.paths import DIARIZATION_DIR
+
+    if not onnx_models.embedding_ready(models_dir / DIARIZATION_DIR):
+        return None
+    try:
+        return Embedder(models_dir, threads=threads)
+    except Exception:  # noqa: BLE001 - the voiceprints are then made after the meeting
+        return None
+
+
+def lower_priority() -> None:
+    """Let every other program go first: this work can wait, the call cannot."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            below_normal = 0x00004000
+            kernel32 = ctypes.windll.kernel32
+            kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+            kernel32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+            kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), below_normal)
+        else:
+            os.nice(10)
+    except (OSError, AttributeError):
+        pass
+
+
+def _track(text: str) -> tuple[str, int]:
+    name, _, rate = text.partition("=")
+    if not name or not rate.isdigit() or int(rate) <= 0:
+        raise argparse.ArgumentTypeError(f"expected name=rate, such as mic=48000; got {text!r}")
+    return name, int(rate)
+
+
+def _emit(**fields) -> None:
+    print(json.dumps(fields), flush=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m app.pipeline.live", description="Start processing a meeting while it is being recorded."
+    )
+    parser.add_argument("folder", type=Path, help="the meeting folder being recorded into")
+    parser.add_argument("--mode", choices=MODES, required=True)
+    parser.add_argument(
+        "--track", type=_track, action="append", required=True, help="a track and its sample rate, as name=rate; in block order"
+    )
+    parser.add_argument("--models", type=Path, default=MODELS_DIR, help="folder holding the models")
+    parser.add_argument("--threads", type=int, help="processor cores to use (default: about half)")
+    parser.add_argument("--engine", choices=PARAKEET_ENGINES, default=DEFAULT_ENGINE, help="speech-to-text engine")
+    parser.add_argument(
+        "--diarizer",
+        choices=("auto", "nemotron", "pyannote"),
+        default="auto",
+        help="the pipeline's speaker-separation model; with pyannote, tracks with several speakers wait for the pipeline",
+    )
+    parser.add_argument("--no-voiceprints", action="store_true", help="leave the voiceprints for after the meeting")
+    args = parser.parse_args(argv)
+
+    block_network()
+    lower_priority()
+    from .transcribe import ModelMissingError
+
+    try:
+        follow(
+            args.folder, args.mode, dict(args.track), sys.stdin.buffer, args.models, args.threads,
+            report=_emit, engine=args.engine, diarizer=args.diarizer, voiceprints=not args.no_voiceprints,
+        )
+    except ModelMissingError as error:
+        _emit(stage="error", message=str(error))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

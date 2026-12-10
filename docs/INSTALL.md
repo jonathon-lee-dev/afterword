@@ -81,6 +81,21 @@ From then on, recording starts as soon as you click **Record** or a Teams meetin
 
 This works with the Teams app on Windows. It does not notice Teams in a web browser, or meetings in other apps.
 
+### Attendees from your Outlook calendar
+
+Afterword can read who was invited from your Microsoft 365 calendar, so you do not have to type the names. When you click **Record**, it looks for the calendar event happening now (or starting within ten minutes). If the **Attendees** box is empty, it fills it with the people invited, leaving out rooms, people who declined and you. Names you typed yourself are kept. A call with one other person is then processed faster, because nobody has to be told apart on the computer sound.
+
+Only your own calendar is read, and only the event's subject, times and invited people. Nothing about the recording is sent. If the calendar cannot be reached, recording goes ahead and the status line says why.
+
+To set it up, your IT team registers Afterword once for the organisation:
+
+1. In the Microsoft Entra admin centre, go to **App registrations > New registration**. Name it Afterword and choose **Accounts in this organizational directory only**.
+2. Under **Redirect URI**, choose **Public client/native (mobile & desktop)** and enter `http://localhost`.
+3. Under **API permissions**, add the Microsoft Graph delegated permission **Calendars.Read**. If staff may not consent to apps themselves, click **Grant admin consent**.
+4. Give each user the **Application (client) ID** and the **Directory (tenant) ID** from the registration's overview page.
+
+Then, in Afterword, open **Settings**. Under **Microsoft 365 calendar**, paste the two IDs, click **Sign in** and finish signing in in the browser. **Sign out** removes the saved sign-in from the computer.
+
 ## After you press Stop
 
 The app works through the recording by itself. This takes up to half as long as the meeting did, so an hour-long meeting needs up to half an hour. You can keep using the laptop, and you can record another meeting or check an earlier transcript in the meantime.
@@ -141,6 +156,12 @@ If voices were learned from that meeting, the confirmation names those people an
 Click **Settings** at the bottom left.
 
 - **Teams meetings.** Untick the box if you do not want the app to offer to record when a Teams meeting starts.
+- **Microsoft 365 calendar.** Sign in to have the attendees filled in from your calendar (see above).
+- **Processing.** Four boxes choose how a meeting is turned into a transcript. The first, second and fourth are ticked to begin with, and each can be changed at any time:
+  - **Start on the transcript while the meeting is still being recorded.** Untick it if calls stutter while you record: the app then does all the work after the meeting.
+  - **Separate the speakers with the newer model (Nemotron).** Untick it to go back to the earlier model, pyannote, which is slower.
+  - **Use the smaller speech model (8-bit).** It needs less memory. Its words differ from the full model's in a few places.
+  - **Use the faster voiceprint check.** Untick it to make every voiceprint after the meeting, the earlier way.
 - **Starting up.** Tick the box to start Afterword in the notification area each time you log in.
 - **Vocabulary.** If the app keeps writing a name or project name wrongly, add the wrong and right spellings here. It applies to the next meeting you process.
 - **Automatic naming.** How close a voice must be to a saved voiceprint before the app names it by itself. To make the app forget someone's voice, use the **People** page.
