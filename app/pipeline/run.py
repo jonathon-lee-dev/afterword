@@ -274,7 +274,12 @@ def run(
                 found = speaker_print(embedder, samples, clean_intervals(usable, label))
                 if found:
                     prints[name][label] = found
-            track_meta[name]["speaker_doubt_segments"] = check_segments(embedder, samples, usable, prints[name])
+            # Voiceprints the live worker made for these segments during the meeting are reused (pieces.py).
+            made_before = pieces.load_prints(folder, name) if use_live else None
+            track_meta[name]["speaker_doubt_segments"] = check_segments(
+                embedder, samples, usable, prints[name], known=made_before
+            )
+            track_meta[name]["checked_before_segments"] = made_before.reused if made_before is not None else 0
             stretches[name] = speaker_stretches(usable)
             spoken[name] = usable
         del detector

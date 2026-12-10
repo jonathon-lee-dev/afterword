@@ -22,6 +22,11 @@ import numpy as np
 SEGMENTATION_ONNX = Path("segmentation") / "model.onnx"
 EMBEDDING_ONNX = Path("embedding") / "backbone.onnx"
 
+# The embedding network's last layer (its weights and bias), so voiceprints can be
+# made from the ONNX backbone without loading pyannote at all (voiceprints.py).
+# Reading pyannote's checkpoint needs pyannote, which takes several seconds to import.
+EMBEDDING_HEAD = Path("embedding") / "head.npz"
+
 # The largest difference from PyTorch a converted network may show on the check
 # input. Real differences are near 0.00001; a wrong conversion is out by 0.1 or more.
 _TOLERANCE = 1e-3
@@ -82,6 +87,8 @@ def build(model_dir: Path) -> None:
         def forward(self, fbank):
             return self.resnet.forward_frames(fbank)
 
+    save_head(model_dir, embedding.resnet)
+
     # The embedding network takes audio of any length (a 10-second window, or one
     # speaker turn for a voiceprint), so the number of frames may vary as well.
     with torch.inference_mode():
@@ -132,12 +139,33 @@ def _export(module, example, path: Path, input_name: str, output_name: str, axes
         module.eval()
 
 
-def session(path: Path):
-    """An ONNX Runtime session on the processor, using every physical core."""
+def save_head(model_dir: Path, resnet) -> None:
+    """Keep the embedding network's last layer as plain numbers beside the ONNX backbone."""
+    path = model_dir / EMBEDDING_HEAD
+    if path.is_file():
+        return
+    partial = path.with_name("head.partial.npz")
+    np.savez(
+        partial,
+        weight=resnet.seg_1.weight.detach().numpy().astype(np.float32),
+        bias=resnet.seg_1.bias.detach().numpy().astype(np.float32),
+    )
+    os.replace(partial, path)
+
+
+def embedding_ready(model_dir: Path) -> bool:
+    """Whether voiceprints can be made without pyannote: the ONNX backbone and the last layer are both there."""
+    return (model_dir / EMBEDDING_ONNX).is_file() and (model_dir / EMBEDDING_HEAD).is_file()
+
+
+def session(path: Path, threads: int | None = None):
+    """An ONNX Runtime session on the processor, using every physical core unless `threads` says fewer."""
     import onnxruntime
 
     options = onnxruntime.SessionOptions()
     options.log_severity_level = 3  # errors only
+    if threads:
+        options.intra_op_num_threads = threads
     return onnxruntime.InferenceSession(str(path), sess_options=options, providers=["CPUExecutionProvider"])
 
 
@@ -153,11 +181,11 @@ def segmentation_forward(model_dir: Path) -> Callable:
     return forward
 
 
-def embedding_backbone(model_dir: Path) -> Callable:
+def embedding_backbone(model_dir: Path, threads: int | None = None) -> Callable:
     """The embedding network up to its pooling layer: fbank (batch, time, 80) in, frames out, as torch tensors."""
     import torch
 
-    run = session(model_dir / EMBEDDING_ONNX)
+    run = session(model_dir / EMBEDDING_ONNX, threads)
 
     def backbone(fbank):
         return torch.from_numpy(run.run(None, {"fbank": np.ascontiguousarray(fbank.numpy())})[0])

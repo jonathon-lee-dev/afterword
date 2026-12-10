@@ -32,6 +32,8 @@ from app.store.paths import MODELS_DIR
 from . import live_wire, pieces
 from .audio import MODEL_SAMPLE_RATE
 from .offline import block_network
+from .pieces import STRETCH_PADDING_SECONDS as STRETCH_PADDING
+from .voiceprints import MIN_CHECK_SECONDS
 from .transcribe import DEFAULT_ENGINE, PARAKEET_ENGINES
 from .run import MODES, diarized_tracks
 
@@ -110,9 +112,10 @@ class SingleTrack:
 
 class SpeakersTrack:
     """A track with several speakers: the first pass of speaker separation, then speech to text for
-    each speaker stretch once it is settled."""
+    each speaker stretch once it is settled, then the voiceprint of each settled speaker segment
+    that the check after the meeting will want (voiceprints.check_segments)."""
 
-    def __init__(self, name: str, nemotron, transcriber):
+    def __init__(self, name: str, nemotron, transcriber, embedder=None):
         from .nemotron import SpeakerPass, segments_from_logits
 
         self.name = name
@@ -126,7 +129,11 @@ class SpeakersTrack:
         self._waiting: list[tuple[float, float, bool]] = []
         self._handled: set[tuple[float, float, bool]] = set()
         self._keep_from = 0.0
-        self._pass_changed = self._words_changed = False
+        self._pass_changed = self._words_changed = self._prints_changed = False
+        self._embedder = embedder
+        self._prints = pieces.PrintCache()
+        self._to_print: list[tuple[float, float]] = []
+        self._printed: set[tuple[float, float]] = set()
 
     def receive(self, samples: np.ndarray) -> None:
         if not self._heard_sound:
@@ -154,10 +161,28 @@ class SpeakersTrack:
                 continue  # its sound is no longer kept; the pipeline transcribes it afterwards
             pieces.heard(self._transcriber, self._cache, self._tail.samples, first, last, is_speech, self._tail.start)
             self._words_changed = True
-            if not self._waiting:
-                self._tail.drop_before(int(self._keep_from * MODEL_SAMPLE_RATE))
+            self._drop_unneeded()
+            return True
+        while self._to_print:
+            segment = self._to_print.pop(0)
+            self._printed.add(segment)
+            first, last = int(segment[0] * MODEL_SAMPLE_RATE), int(segment[1] * MODEL_SAMPLE_RATE)
+            if first < self._tail.start or last > self._tail.end:
+                continue  # its sound is no longer kept; the pipeline makes this voiceprint afterwards
+            vector = self._embedder.embed(self._tail.samples[first - self._tail.start : last - self._tail.start])
+            if vector is not None:
+                self._prints.add(*segment, vector)
+                self._prints_changed = True
+            self._drop_unneeded()
             return True
         return False
+
+    def _drop_unneeded(self) -> None:
+        """Let go of the sound before everything still waiting to be transcribed or printed."""
+        needed = [self._keep_from] + [start for start, _ in self._to_print]
+        if self._waiting:
+            needed.append(min(start for start, _, _ in self._waiting) - STRETCH_PADDING)
+        self._tail.drop_before(int(max(min(needed), 0.0) * MODEL_SAMPLE_RATE))
 
     def _look_for_settled_pieces(self) -> None:
         segments = self._segments_from_logits(self._pass.logits()).full
@@ -165,8 +190,10 @@ class SpeakersTrack:
         # One person talking, or nobody, for longer than this is left for the pipeline.
         self._keep_from = max(self._keep_from, self._pass.scored_seconds - MAX_KEPT_SECONDS)
         self._waiting = [clip for clip in clips if clip not in self._handled]
-        if not self._waiting:
-            self._tail.drop_before(int(self._keep_from * MODEL_SAMPLE_RATE))
+        if self._embedder is not None:
+            settled = pieces.settled_segments(segments, self._pass.scored_seconds, MIN_CHECK_SECONDS)
+            self._to_print = [segment for segment in settled if segment not in self._printed]
+        self._drop_unneeded()
 
     @property
     def behind_seconds(self) -> float:
@@ -179,12 +206,16 @@ class SpeakersTrack:
         if self._words_changed:
             pieces.save_clips(folder, self.name, self._cache)
             self._words_changed = False
+        if self._prints_changed:
+            pieces.save_prints(folder, self.name, self._prints)
+            self._prints_changed = False
 
     def report(self) -> dict:
         return {
             "speakers_scored": round(self._pass.scored_seconds, 1),
             "transcribed": round(self._cache.transcribed_seconds, 1),
             "pieces": len(self._cache),
+            "voiceprints": len(self._prints),
         }
 
 
@@ -247,13 +278,14 @@ def follow(
     one_speaker = set(pieces.load_hints(folder))
     several = [name for name in names if name in diarized_tracks(mode) and name not in one_speaker]
     nemotron = Nemotron(models_dir, threads) if several and available(models_dir) else None
+    embedder = _embedder(models_dir, threads) if nemotron is not None else None
 
     tracks: dict[str, SingleTrack | SpeakersTrack] = {}
     for name in names:
         if name not in several:
             tracks[name] = SingleTrack(name, transcriber, detector)
         elif nemotron is not None:
-            tracks[name] = SpeakersTrack(name, nemotron, transcriber)
+            tracks[name] = SpeakersTrack(name, nemotron, transcriber, embedder)
     resamplers = {
         name: soxr.ResampleStream(rates[name], MODEL_SAMPLE_RATE, 1, dtype="float32", quality="VHQ") for name in tracks
     }
@@ -288,6 +320,22 @@ def follow(
     for track in tracks.values():
         track.save(folder)
     report(stage="stopped", **{name: track.report() for name, track in tracks.items()})
+
+
+def _embedder(models_dir: Path, threads: int):
+    """The voiceprint model, if it can run without pyannote (voiceprints.Embedder). Otherwise the
+    voiceprints are all made after the meeting: loading pyannote here would cost memory for little."""
+    from . import onnx_models
+    from .voiceprints import Embedder
+
+    from app.store.paths import DIARIZATION_DIR
+
+    if not onnx_models.embedding_ready(models_dir / DIARIZATION_DIR):
+        return None
+    try:
+        return Embedder(models_dir, threads=threads)
+    except Exception:  # noqa: BLE001 - the voiceprints are then made after the meeting
+        return None
 
 
 def lower_priority() -> None:

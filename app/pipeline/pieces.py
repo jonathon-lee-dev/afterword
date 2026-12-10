@@ -10,6 +10,9 @@ Two kinds of work do not need the whole recording:
   words of each piece are kept under the piece's start and end (`ClipCache`),
   and after the meeting only the pieces that changed are transcribed again.
   A track with one speaker is cut at pauses instead (`PauseCutTranscript`).
+- **The voiceprint check.** Each speaker segment of a second or more is compared
+  with the meeting's voices (voiceprints.check_segments). Its voiceprint
+  depends only on the segment's audio, so it is kept the same way (`PrintCache`).
 
 live.py does this work during the recording and leaves it in the meeting's
 `live` folder. run.py picks it up and does the rest. With nothing in that
@@ -168,6 +171,50 @@ def settled_clips(
     return sorted(clips), max(min(open_starts + [settled_until]), 0.0)
 
 
+def settled_segments(
+    segments: list[SpeakerSegment], scored_seconds: float, min_seconds: float
+) -> list[tuple[float, float]]:
+    """The speaker segments at least `min_seconds` long that audio still to come cannot change, as (start, end)."""
+    settled_until = scored_seconds - _SETTLE_SECONDS
+    return [(s.start, s.end) for s in segments if s.end <= settled_until and s.end - s.start >= min_seconds]
+
+
+class PrintCache:
+    """Voiceprints already made for speaker segments of one track, by where each segment starts and ends."""
+
+    def __init__(self, tolerance: float = CLIP_TOLERANCE_SECONDS):
+        self._tolerance = tolerance
+        self._items: list[tuple[float, float, np.ndarray]] = []
+        self.reused = 0
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def find(self, start: float, end: float) -> np.ndarray | None:
+        for item_start, item_end, vector in self._items:
+            if abs(item_start - start) <= self._tolerance and abs(item_end - end) <= self._tolerance:
+                self.reused += 1
+                return vector
+        return None
+
+    def add(self, start: float, end: float, vector: np.ndarray) -> None:
+        self._items.append((start, end, np.asarray(vector, dtype=np.float32)))
+
+    def arrays(self) -> dict[str, np.ndarray]:
+        return {
+            "version": np.array(_VERSION),
+            "edges": np.array([(start, end) for start, end, _ in self._items], dtype=np.float64).reshape(-1, 2),
+            "vectors": np.stack([vector for _, _, vector in self._items]) if self._items else np.zeros((0, 0), np.float32),
+        }
+
+    @classmethod
+    def from_arrays(cls, data) -> "PrintCache":
+        cache = cls()
+        for (start, end), vector in zip(data["edges"], data["vectors"], strict=True):
+            cache.add(float(start), float(end), vector)
+        return cache
+
+
 def find_cut(speech: list[tuple[float, float]], length: float) -> float | None:
     """Where to cut `length` seconds of one person's audio so that no word is cut in two.
 
@@ -285,6 +332,22 @@ def load_hints(folder: Path) -> list[str]:
     if not data or data.get("version") != _VERSION:
         return []
     return [name for name in data.get("one_speaker") or [] if isinstance(name, str)]
+
+
+def save_prints(folder: Path, track: str, cache: PrintCache) -> None:
+    arrays = cache.arrays()
+    _write(live_dir(folder) / f"{track}.prints.npz", lambda file: np.savez(file, **arrays))
+
+
+def load_prints(folder: Path, track: str) -> PrintCache | None:
+    path = live_dir(folder) / f"{track}.prints.npz"
+    try:
+        with np.load(path) as data:
+            if int(data["version"]) != _VERSION:
+                return None
+            return PrintCache.from_arrays(data)
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 def save_clips(folder: Path, track: str, cache: ClipCache) -> None:
