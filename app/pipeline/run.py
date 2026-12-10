@@ -34,12 +34,16 @@ from .align import (
     spoken_segments,
     uncovered,
 )
+from . import pieces
 from .audio import MODEL_SAMPLE_RATE, Track, load_track
 from .bleed import remove_bleed
 from .flags import LOW_CONFIDENCE_BELOW, flag_turns
+from .nemotron import MAX_SPEAKERS as NEMOTRON_MAX_SPEAKERS
+from .nemotron import available as nemotron_available
 from .offline import blocked as network_attempts
+from .pieces import STRETCH_PADDING_SECONDS
 from .transcribe import SpeechDetector, Transcriber, create_transcriber
-from .types import SpeakerSegment, Turn, Word
+from .types import SpeakerSegment, Turn
 from .vocabulary import Correction, apply_corrections, prompt_terms
 from .voiceprints import (
     MATCH_MARGIN,
@@ -55,12 +59,16 @@ from .voiceprints import (
 
 MODES = ("own-laptop", "board-room")
 
+# Which model separates the speakers. "auto" is Nemotron when its model is
+# installed, and pyannote when it is not or when more people spoke than Nemotron
+# can tell apart.
+DIARIZERS = ("auto", "nemotron", "pyannote")
+
+# The speech engine whose words are kept from the recording (live.py runs this one).
+LIVE_ENGINE = "parakeet"
+
 # The naming clip played for an unknown speaker (plan.md section 8).
 CLIP_SECONDS = 8.0
-
-# Extra audio kept on each side of a speaker stretch, so its first and last
-# sounds are not clipped.
-STRETCH_PADDING_SECONDS = 0.1
 
 # Label for the microphone track in own-laptop mode, where every line is the owner.
 _OWNER = "OWNER"
@@ -105,6 +113,14 @@ def one_speaker(hints: dict[str, int]) -> bool:
     return hints.get("num_speakers") == 1 or hints.get("max_speakers") == 1
 
 
+def choose_diarizer(requested: str, models_dir: Path, hints: dict[str, dict[str, int]]) -> str:
+    """Which speaker-separation model to use for these tracks: "nemotron" or "pyannote"."""
+    if requested != "auto":
+        return requested
+    crowded = any(hint.get("num_speakers", 0) > NEMOTRON_MAX_SPEAKERS for hint in hints.values())
+    return "nemotron" if nemotron_available(models_dir) and not crowded else "pyannote"
+
+
 def run(
     folder: Path,
     mode: str | None = None,
@@ -114,6 +130,8 @@ def run(
     corrections: list[Correction] | None = None,
     db_path: Path | None = None,
     progress: Progress = lambda **_: None,
+    diarizer: str = "auto",
+    use_live: bool = True,
 ) -> dict:
     """Transcribe a meeting folder and write its transcript files. Returns the transcript.
 
@@ -121,7 +139,12 @@ def run(
     and what to write instead. `db_path` is the app's database; when given, its
     vocabulary is added, and speakers are named from its saved voiceprints. The
     database is only read.
+
+    `diarizer` is one of DIARIZERS. `use_live=False` ignores the work done while
+    the meeting was recorded (pieces.py) and does everything again.
     """
+    if diarizer not in DIARIZERS:
+        raise PipelineError(f"Speaker separation must be one of {', '.join(DIARIZERS)}; got {diarizer!r}")
     corrections = list(corrections or [])
     clock = _Clock()
     timings: dict[str, float] = {}
@@ -194,18 +217,34 @@ def run(
     for name, hint in hints.items():
         track_meta[name]["speaker_hint"] = hint
     to_diarize = [name for name, hint in hints.items() if not one_speaker(hint)]
-    if to_diarize:
+    if to_diarize and choose_diarizer(diarizer, models_dir, {name: hints[name] for name in to_diarize}) == "nemotron":
+        from .nemotron import Nemotron
+
+        # Read each track twice (nemotron.py). The first reading may already be
+        # under way: live.py starts it while the meeting is recorded.
+        progress(stage="diarize", status="loading model")
+        nemotron = Nemotron(models_dir)
+        diarizer_name = nemotron.name
+        diarizer_settings = {"runtime": "pytorch", "tracks": {}}
+        for name in to_diarize:
+            progress(stage="diarize", track=name)
+            samples = tracks[name].samples
+            begun = pieces.load_speaker_pass(folder, name, nemotron, len(samples)) if use_live else None
+            result, diarizer_settings["tracks"][name] = nemotron.diarize(samples, begun)
+            segments[name], exclusive[name] = result.full, result.exclusive
+        del nemotron
+    elif to_diarize:
         from .diarize import Diarizer
 
         progress(stage="diarize", status="loading model")
-        diarizer = Diarizer(models_dir)
-        diarizer_name = diarizer.name
-        diarizer_settings = {"runtime": diarizer.runtime, "step": diarizer.step}
+        pyannote = Diarizer(models_dir)
+        diarizer_name = pyannote.name
+        diarizer_settings = {"runtime": pyannote.runtime, "step": pyannote.step}
         for name in to_diarize:
             progress(stage="diarize", track=name, **hints[name])
-            result = diarizer.diarize(tracks[name].samples, MODEL_SAMPLE_RATE, **hints[name])
+            result = pyannote.diarize(tracks[name].samples, MODEL_SAMPLE_RATE, **hints[name])
             segments[name], exclusive[name] = result.full, result.exclusive
-        del diarizer
+        del pyannote
     timings["diarize"] = clock.lap()
 
     # 3. Voiceprints, and a second look at the diarizer's work. Segments with no
@@ -240,29 +279,39 @@ def run(
     }
     timings["voiceprints"] = clock.lap()
 
-    # 4. Speech to text, then turns.
+    # 4. Speech to text, then turns. Pieces whose words were found while the
+    #    meeting was recorded are not transcribed again (pieces.py).
     engine_name = engine
     turns_by_track: dict[str, list[Turn]] = {}
     if tracks:
         progress(stage="transcribe", status="loading model")
         transcriber = create_transcriber(engine, models_dir, prompt_terms(attendees, corrections))
         engine_name = transcriber.name
+        reuse = use_live and engine == LIVE_ENGINE
+        detector = None
         for name, track in tracks.items():
             progress(stage="transcribe", track=name)
             if stretches.get(name):
-                track_turns = _transcribe_by_speaker(transcriber, track, stretches[name])
+                cache = (pieces.load_clips(folder, name, engine_name) if reuse else None) or pieces.ClipCache(engine_name)
+                track_turns = _transcribe_by_speaker(transcriber, track, stretches[name], cache)
                 track_meta[name]["speakers_detected"] = len({t.speaker for t in track_turns})
+                track_meta[name]["transcribed_before_seconds"] = round(cache.reused_seconds, 1)
             else:
                 # The owner's own track, a track known to hold one person, or one
-                # where no speaker was found. Cut at pauses and transcribed whole.
+                # where no speaker was found. Cut at pauses and transcribed piece by piece.
                 label = _OWNER if mode == "own-laptop" and name == "mic" else "SPEAKER_00"
-                found = transcriber.transcribe(track.samples, MODEL_SAMPLE_RATE)
+                detector = detector or SpeechDetector(models_dir)
+                samples = track.samples
+                begun = pieces.load_single(folder, name, transcriber, detector, engine_name, len(samples)) if reuse else None
+                transcript = begun or pieces.PauseCutTranscript(transcriber, detector)
+                found = transcript.finish(samples)
                 track_turns = build_turns(found, [label] * len(found), name)
+                track_meta[name]["transcribed_before_seconds"] = round(transcript.started_at / MODEL_SAMPLE_RATE, 1)
             track_meta[name]["words"] = sum(len(t.words) for t in track_turns)
             if not track_turns:
                 track_meta[name]["status"] = "no-speech"
             turns_by_track[name] = track_turns
-        del transcriber
+        del transcriber, detector
     timings["transcribe"] = clock.lap()
 
     # 5. Bleed removal: drop what the microphone heard of the remote attendees.
@@ -347,41 +396,37 @@ class _Clock:
         return round(time.perf_counter() - self._start, 1)
 
 
-def _transcribe_by_speaker(transcriber: Transcriber, track: Track, stretches: list[SpeakerSegment]) -> list[Turn]:
+def _transcribe_by_speaker(
+    transcriber: Transcriber,
+    track: Track,
+    stretches: list[SpeakerSegment],
+    cache: pieces.ClipCache | None = None,
+) -> list[Turn]:
     """Transcribe a track one speaker stretch at a time.
 
     Every word heard in a stretch belongs to that stretch's speaker. Audio the
     diarizer left out is transcribed as well, in case it missed speech; any words
     found there go to the speaker nearest in time.
+
+    A piece that `cache` already holds the words of is not transcribed again.
     """
+    samples = track.samples
     turns: list[Turn] = []
     for stretch in stretches:
-        clip, offset = _clip(track, stretch.start - STRETCH_PADDING_SECONDS, stretch.end + STRETCH_PADDING_SECONDS)
-        words = _shift(transcriber.transcribe(clip, MODEL_SAMPLE_RATE, is_speech=True), offset)
+        first, last = pieces.clip_bounds(
+            stretch.start - STRETCH_PADDING_SECONDS, stretch.end + STRETCH_PADDING_SECONDS, len(samples)
+        )
+        words = pieces.heard(transcriber, cache, samples, first, last, is_speech=True)
         found = build_turns(words, [stretch.speaker] * len(words), track.name)
         for turn in found:
             turn.suggested = stretch.suggested
         turns += found
     for start, end in uncovered(stretches, track.duration):
-        clip, offset = _clip(track, start, end)
-        words = _shift(transcriber.transcribe(clip, MODEL_SAMPLE_RATE), offset)
+        first, last = pieces.clip_bounds(start, end, len(samples))
+        words = pieces.heard(transcriber, cache, samples, first, last, is_speech=False)
         if words:
             turns += build_turns(words, assign_speakers(words, stretches), track.name)
     return coalesce_turns(turns)
-
-
-def _clip(track: Track, start: float, end: float) -> tuple:
-    """The samples between two times, and the time the clip really starts at."""
-    first = max(int(start * MODEL_SAMPLE_RATE), 0)
-    last = min(int(end * MODEL_SAMPLE_RATE), len(track.samples))
-    return track.samples[first:last], first / MODEL_SAMPLE_RATE
-
-
-def _shift(words: list[Word], offset: float) -> list[Word]:
-    for word in words:
-        word.start = round(word.start + offset, 2)
-        word.end = round(word.end + offset, 2)
-    return words
 
 
 def number_speakers(turns: list[Turn]) -> dict[tuple[str, str], str]:

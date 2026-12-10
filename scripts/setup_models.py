@@ -2,7 +2,8 @@
 
     python scripts/setup_models.py [--whisper]
 
-The speech models download freely. The speaker-separation model is gated on
+The speech models and the Nemotron speaker-separation model download freely.
+The pyannote speaker-separation model, which also makes the voiceprints, is gated on
 Hugging Face: accept its terms on the model page, create a read token, and
 either sign in with `hf auth login` or set the token as the HF_TOKEN
 environment variable before running this.
@@ -15,7 +16,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.store.paths import DIARIZATION_DIR, MODELS_DIR, PARAKEET_DIR, SILERO_VAD_DIR, WHISPER_DIR  # noqa: E402
+from app.store.paths import (  # noqa: E402
+    DIARIZATION_DIR,
+    MODELS_DIR,
+    NEMOTRON_DIR,
+    PARAKEET_DIR,
+    SILERO_VAD_DIR,
+    WHISPER_DIR,
+)
+
+NEMOTRON_REPO = "nvidia/Nemotron-3-Diarization"
+NEMOTRON_FILES = ("config.json", "model.safetensors", "processor_config.json")
 
 DIARIZATION_REPO = "pyannote/speaker-diarization-community-1"
 DIARIZATION_FILES = (
@@ -34,6 +45,27 @@ def download_speech_models() -> None:
     create_asr_resolver("nemo-parakeet-tdt-0.6b-v2", MODELS_DIR / PARAKEET_DIR, offline=False).resolve_model()
     print(f"Voice activity model (Silero VAD) -> {MODELS_DIR / SILERO_VAD_DIR}", flush=True)
     create_vad_resolver("silero", MODELS_DIR / SILERO_VAD_DIR, offline=False).resolve_model()
+
+
+def download_nemotron_model() -> bool:
+    """The speaker-separation model that can start during the meeting. Free to download, no account needed.
+
+    Without it the app still works: speaker separation then runs after the meeting with pyannote.
+    """
+    from huggingface_hub import snapshot_download
+    from huggingface_hub.errors import HfHubHTTPError
+
+    target = MODELS_DIR / NEMOTRON_DIR
+    print(f"Speaker-separation model (NVIDIA Nemotron 3 Diarization, about 400 MB) -> {target}", flush=True)
+    if all((target / name).is_file() for name in NEMOTRON_FILES):
+        print("  already here, nothing to download.", flush=True)
+        return True
+    try:
+        snapshot_download(NEMOTRON_REPO, local_dir=target, allow_patterns=list(NEMOTRON_FILES))
+    except (HfHubHTTPError, OSError) as error:
+        print(f"  could not download it ({error}). Speaker separation will run after the meeting instead.", flush=True)
+        return False
+    return True
 
 
 def download_diarization_model() -> bool:
@@ -95,6 +127,7 @@ def main() -> int:
     download_speech_models()
     if args.whisper:
         download_whisper_model()
+    download_nemotron_model()  # optional: the pyannote model below covers for it
     ok = download_diarization_model()
     if ok:
         convert_diarization_model()

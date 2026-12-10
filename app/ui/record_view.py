@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.capture import CaptureError, Device
+from app.capture.live_feed import LIVE_SETTING, LiveFeed, models_ready
 from app.capture.mic import MicSource, input_devices
 from app.capture.mic_check import CHECK_SECONDS, record_check
 from app.capture.recorder import Recorder
@@ -33,6 +34,7 @@ from app.store.paths import MEETING_JSON, MEETINGS_DIR, app_data_dir
 
 from . import theme
 from .consent import auto_record_on, confirm_recording, hide_recording_notice, show_recording_notice, standing_notice
+from .processing import pipeline_python
 from .widgets import LevelTrace, RecordButton, StatusPill
 
 if sys.platform == "win32":
@@ -67,6 +69,14 @@ _SILENT_WARNING_SECONDS = 30.0
 _STACK_BELOW = 760
 _WRAP_BELOW = 520
 _CLOCK_AT_REST = "0:00:00"
+
+
+def live_feed(db: Database, folder: Path, mode: str) -> LiveFeed | None:
+    """What starts on the processing while the meeting is recorded, so less is left to do afterwards.
+    None when that is switched off (the `live_processing` setting) or the speech model is not installed."""
+    if db.get_setting(LIVE_SETTING, "1") != "1" or not models_ready():
+        return None
+    return LiveFeed(folder, mode, python=pipeline_python())
 
 
 def parse_names(text: str) -> list[str]:
@@ -372,7 +382,7 @@ class RecordView(QWidget):
             warning = str(error)
 
         folder = app_data_dir() / MEETINGS_DIR / datetime.now().strftime("%Y-%m-%d_%H%M%S")
-        recorder = Recorder(folder, mic, system)
+        recorder = Recorder(folder, mic, system, live=live_feed(self._db, folder, self.mode))
         try:
             recorder.start()
         except CaptureError as error:
@@ -408,6 +418,8 @@ class RecordView(QWidget):
         title, label = COUNT_PROMPTS[self.mode]
         text, ok = QInputDialog.getText(self, title, label)
         speaker_count = parse_speaker_count(text) if ok else None
+        # The live worker was told to stop when the recording did; by now it has usually saved and gone.
+        self._recorder.finish_live()
         self._write_meeting(speaker_count, round(duration, 1))
         folder, self._recorder = self._folder, None
         self._set_controls_enabled(True)

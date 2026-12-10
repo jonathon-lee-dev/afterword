@@ -11,7 +11,7 @@ from pathlib import Path
 from app.store.paths import EXPORT_DIR, EXPORT_DOCX, EXPORT_TXT, MODELS_DIR, TRANSCRIPT_JSON
 
 from .offline import block_network
-from .run import MODES, PipelineError, run
+from .run import DIARIZERS, MODES, PipelineError, run
 from .transcribe import ENGINES, ModelMissingError
 from .vocabulary import load_corrections
 
@@ -40,6 +40,17 @@ def main(argv: list[str] | None = None) -> int:
         "--db", type=Path, help="the app's database: its vocabulary is applied and its saved voiceprints name speakers"
     )
     parser.add_argument("--models", type=Path, default=MODELS_DIR, help="folder holding the models")
+    parser.add_argument(
+        "--diarizer",
+        choices=DIARIZERS,
+        default="auto",
+        help="speaker-separation model; auto is nemotron when it is installed, otherwise pyannote",
+    )
+    parser.add_argument(
+        "--no-live",
+        action="store_true",
+        help="ignore the work done while the meeting was recorded (its live folder) and do everything again",
+    )
     args = parser.parse_args(argv)
     if args.speakers is not None and args.speakers < 1:
         parser.error("--speakers must be 1 or more")
@@ -52,7 +63,18 @@ def main(argv: list[str] | None = None) -> int:
     block_network()  # this process has no business on the network (F10, N1)
 
     try:
-        run(args.folder, args.mode, args.speakers, args.engine, args.models, corrections, args.db, progress=_emit)
+        run(
+            args.folder,
+            args.mode,
+            args.speakers,
+            args.engine,
+            args.models,
+            corrections,
+            args.db,
+            progress=_emit,
+            diarizer=args.diarizer,
+            use_live=not args.no_live,
+        )
     except (PipelineError, ModelMissingError) as error:
         _emit(stage="error", message=str(error))
         return 1

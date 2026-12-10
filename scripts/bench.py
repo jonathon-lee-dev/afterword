@@ -1,10 +1,12 @@
 """Time the pipeline on a meeting folder (plan.md section 14, check N3).
 
-    python scripts/bench.py <meeting folder> [--engine parakeet|whisper] [--record NAME]
+    python scripts/bench.py <meeting folder> [--engine parakeet|whisper] [--diarizer auto|nemotron|pyannote]
+                            [--no-live] [--record NAME]
 
 Runs the whole pipeline once and reports the seconds spent in each stage and
 how that compares with the length of the recording. It rewrites the folder's
-transcript files, as a normal run does.
+transcript files, as a normal run does. Work the live worker left in the folder
+during the recording is used, as the app uses it, unless --no-live is given.
 
 With --record the run is also added to benchmarks/results.json, scored against
 reference.json when the folder has one, and its raw output is copied to
@@ -18,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.pipeline.offline import block_network  # noqa: E402
-from app.pipeline.run import run  # noqa: E402
+from app.pipeline.run import DIARIZERS, run  # noqa: E402
 from app.pipeline.transcribe import ENGINES  # noqa: E402
 
 STAGES = (
@@ -33,17 +35,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Time the pipeline on a meeting folder.")
     parser.add_argument("folder", type=Path)
     parser.add_argument("--engine", choices=ENGINES, default="parakeet")
+    parser.add_argument("--diarizer", choices=DIARIZERS, default="auto", help="the speaker separation model")
+    parser.add_argument("--no-live", action="store_true", help="ignore work done while the meeting was recorded")
     parser.add_argument("--record", metavar="NAME", help="add the run to benchmarks/results.json under this name")
     parser.add_argument("--solution", help="with --record: the key in the results file's list of solutions")
     parser.add_argument("--note", action="append", default=[], help="with --record: something to remember about the run")
     args = parser.parse_args(argv)
 
     block_network()  # as the app runs it: any attempt to reach the network is refused and counted
-    meta = run(args.folder, engine=args.engine)["meta"]
+    meta = run(args.folder, engine=args.engine, diarizer=args.diarizer, use_live=not args.no_live)["meta"]
     seconds = meta["seconds"]
     recording = max((track.get("duration") or 0.0) for track in meta["tracks"].values())
 
-    print(f"\n{args.folder}  (engine: {meta['engine']})")
+    print(f"\n{args.folder}  (engine: {meta['engine']}, speakers: {meta.get('diarizer', 'pyannote')})")
     print(f"  Recording length:    {recording / 60:6.1f} min")
     for key, label in STAGES:
         print(f"  {label + ':':20} {seconds[key] / 60:6.1f} min")

@@ -1,5 +1,5 @@
-"""Settings: the owner's name, Teams meeting detection, automatic recording, starting at login, the vocabulary
-list, the naming thresholds, and checking for a newer version. The saved voices are on the People page."""
+"""Settings: the owner's name, Teams meeting detection, automatic recording, processing during the meeting,
+starting at login, the vocabulary list, the naming thresholds, and checking for a newer version. The saved voices are on the People page."""
 
 from PySide6.QtCore import Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from app import __version__, autostart, updates
 from app.capture import teams
+from app.capture.live_feed import LIVE_SETTING
 from app.pipeline.voiceprints import MATCH_MARGIN, MATCH_THRESHOLD
 from app.store.db import Database
 
@@ -107,6 +108,18 @@ class SettingsDialog(QDialog):
                 "corner of the screen says so. Nothing joins the call, so attendees only know if you have told them."
             ),
             sample_row,
+        )
+
+        # Starting on the processing during the meeting (app/pipeline/live.py)
+        self._live = QCheckBox()
+        self._live.setChecked(db.get_setting(LIVE_SETTING, "1") == "1")
+        live_section = self._section(
+            "Processing",
+            self._check_row(self._live, "Start on the transcript while the meeting is still being recorded"),
+            self._note(
+                "The transcript is then ready sooner after the meeting. This uses some of the computer's power "
+                "during the call, at low priority. Switch it off if calls stutter while you record."
+            ),
         )
 
         # Starting at login (Windows only)
@@ -212,7 +225,7 @@ class SettingsDialog(QDialog):
         content.setContentsMargins(20, 16, 20, 16)
         content.setSpacing(18)
         sections = (
-            owner_section, detect_section, auto_section, login_section,
+            owner_section, detect_section, auto_section, live_section, login_section,
             vocabulary_section, naming_section, updates_section,
         )
         for section in sections:
@@ -333,6 +346,7 @@ class SettingsDialog(QDialog):
             self._db.set_owner(name)
         self._db.replace_vocabulary(self.vocabulary_pairs())
         self._db.set_setting(teams.DETECT_SETTING, "1" if self._detect.isChecked() else "0")
+        self._db.set_setting(LIVE_SETTING, "1" if self._live.isChecked() else "0")
         self._db.set_setting("match_threshold", round(self._threshold.value(), 2))
         self._db.set_setting("match_margin", round(self._margin.value(), 2))
         if autostart.available() and self._at_login.isChecked() != autostart.is_on():

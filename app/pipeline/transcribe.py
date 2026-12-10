@@ -125,7 +125,8 @@ class ParakeetTranscriber:
 
     name = "parakeet-tdt-0.6b-v2"
 
-    def __init__(self, models_dir: Path):
+    def __init__(self, models_dir: Path, threads: int | None = None):
+        """`threads` limits how many processor cores the model uses (live.py does, to leave the call alone)."""
         model_dir = models_dir / PARAKEET_DIR
         vad_dir = models_dir / SILERO_VAD_DIR
         for folder in (model_dir, vad_dir):
@@ -134,7 +135,13 @@ class ParakeetTranscriber:
 
         import onnx_asr
 
-        model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v2", model_dir)
+        options = None
+        if threads:
+            import onnxruntime
+
+            options = onnxruntime.SessionOptions()
+            options.intra_op_num_threads = threads
+        model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v2", model_dir, sess_options=options)
         vad = onnx_asr.load_vad("silero", vad_dir)
         self._direct = model.with_timestamps()
         self._with_vad = model.with_vad(vad).with_timestamps()
@@ -219,10 +226,12 @@ def words_from_whisper(pieces: list) -> list[Word]:
 ENGINES = ("parakeet", "whisper")
 
 
-def create_transcriber(engine: str, models_dir: Path, terms: list[str] | None = None) -> Transcriber:
+def create_transcriber(
+    engine: str, models_dir: Path, terms: list[str] | None = None, threads: int | None = None
+) -> Transcriber:
     """Load a speech engine. `terms` are spellings to show an engine that accepts a prompt."""
     if engine == "parakeet":
-        return ParakeetTranscriber(models_dir)
+        return ParakeetTranscriber(models_dir, threads)
     if engine == "whisper":
         return WhisperTranscriber(models_dir, terms)
     raise ValueError(f"Unknown speech engine: {engine}")

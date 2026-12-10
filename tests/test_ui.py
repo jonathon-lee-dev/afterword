@@ -24,6 +24,7 @@ from app.ui import export_dialog as export_module
 from app.ui import main_window as main_module
 from app.ui.process_dialog import ProcessDialog, length_text
 from app.ui.processing import describe, estimate_text, pipeline_python, recording_seconds
+from app.ui.record_view import live_feed as _real_live_feed
 from app.ui.record_view import parse_names, parse_speaker_count
 from app.ui import transcript_view as transcript_module
 from app.ui import consent
@@ -82,6 +83,7 @@ def window(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(record_module, "input_devices", lambda: [Device("Laptop mic", True), Device("Table mic", False)])
     monkeypatch.setattr(record_module, "system_capture", _FakeSystem)
     monkeypatch.setattr(record_module, "MicSource", _FakeSource)
+    monkeypatch.setattr(record_module, "live_feed", lambda db, folder, mode: None)  # no live worker in these tests
     monkeypatch.setattr(people_module, "input_devices", lambda: [Device("Laptop mic", True), Device("Table mic", False)])
     monkeypatch.setattr(people_module, "MicSource", _FakeSource)
     monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: True)
@@ -285,6 +287,51 @@ def test_meeting_detection_can_be_switched_off_in_settings(window, monkeypatch):
     poll()
     assert asked == [True]
     window.record_view.stop()
+
+
+def test_processing_during_the_meeting_can_be_switched_off_in_settings(window, monkeypatch, tmp_path):
+    monkeypatch.setattr(record_module, "models_ready", lambda: True)
+    assert _real_live_feed(window.db, tmp_path, "own-laptop") is not None  # on unless switched off
+    dialog = SettingsDialog(window.db)
+    assert dialog._live.isChecked()
+    dialog._live.setChecked(False)
+    dialog.accept()
+    assert _real_live_feed(window.db, tmp_path, "own-laptop") is None
+
+    # Switched on, but the speech model is not installed: recording goes ahead without it.
+    window.db.set_setting("live_processing", "1")
+    monkeypatch.setattr(record_module, "models_ready", lambda: False)
+    assert _real_live_feed(window.db, tmp_path, "own-laptop") is None
+
+
+def test_recording_hands_its_sound_to_the_live_worker_and_waits_for_it_on_stop(window, monkeypatch):
+    class Live:
+        def __init__(self):
+            self.events, self.blocks = [], 0
+
+        def start(self, rates):
+            self.events.append(("start", rates))
+            return True
+
+        def tap(self, track):
+            return lambda frames: setattr(self, "blocks", self.blocks + 1)
+
+        def close(self):
+            self.events.append("close")
+
+        def wait(self):
+            self.events.append("wait")
+
+    made = []
+    monkeypatch.setattr(record_module, "live_feed", lambda db, folder, mode: made.append((Live(), mode)) or made[-1][0])
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    window.record_view.start()
+    window.record_view.stop()
+
+    (live, mode), = made
+    assert mode == "own-laptop"
+    assert live.events == [("start", {"mic": 48_000, "system": 48_000}), "close", "wait"]
+    assert live.blocks >= 2  # each fake device delivers one block when it starts
 
 
 def _record_automatically(db, notice="A line in every meeting invite"):
