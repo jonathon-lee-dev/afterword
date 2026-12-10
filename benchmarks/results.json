@@ -1,0 +1,6409 @@
+{
+ "about": "Afterword test runs: timings and accuracy, one entry per run. Read it in benchmarks/README.md. Add to it with scripts/bench.py --record or scripts/benchlog.py. Entries dated up to 2026-12-10 were gathered that day from kept outputs and session logs by test-data/benchmark-runs/import_history.py.",
+ "see_also": {
+  "raw_outputs": "test-data/benchmark-runs/ (never committed; exists only on the computer that ran the tests)",
+  "published_figures": "reports/ and research_notes/ hold other people's published benchmark figures, not tests run here"
+ },
+ "machines": {
+  "amd-ryzen-5-3600-6-core-processor": {
+   "cpu": "AMD Ryzen 5 3600 6-Core Processor",
+   "logical_cores": 12,
+   "memory_gb": 32,
+   "os": "Windows-11-10.0.26200-SP0",
+   "notes": "6 cores, 12 threads. No GPU used. Every run up to 2026-12-10 was made on this PC."
+  }
+ },
+ "recordings": {
+  "01-teams-call": {
+   "what": "Synthetic Teams call, 2.1 minutes (123.2 s), two tracks: Alex on the microphone, three remote voices on the computer sound. 329 reference words.",
+   "made_by": "test-data/make_fixtures.py"
+  },
+  "02-board-room": {
+   "what": "Synthetic board-room meeting, 1.9 minutes (112.1 s), five voices on one microphone, computer sound silent. 317 reference words.",
+   "made_by": "test-data/make_fixtures.py"
+  },
+  "03-board-room-hour": {
+   "what": "Synthetic board-room meeting, 61 minutes (3,649 s), the same five voices on one microphone: 569 turns, 44 overlaps, 8,932 reference words as the scorer counts them. Turn gaps average 1.1 s, slower than real talk.",
+   "made_by": "test-data/make_hour_meeting.py"
+  },
+  "hour-board-room-v1": {
+   "what": "The first hour-long test, 61.7 minutes: the 2-minute board-room meeting repeated 33 times. 10,461 reference words. Replaced by 03-board-room-hour on 1 December 2026.",
+   "made_by": "test-data/benchmark-runs/2026-11-30-first-builds/scripts/make_hour.py; the audio is kept beside its output"
+  },
+  "01-teams-call-bleed-12db": {
+   "what": "01-teams-call with the remote voices leaking into the microphone track 12 dB down, delayed and with room echo.",
+   "made_by": "test-data/benchmark-runs/2026-11-30-first-builds/scripts/make_bleed.py; the audio is kept beside its output"
+  },
+  "01-teams-call-bleed-24db": {
+   "what": "As above, 24 dB down.",
+   "made_by": "test-data/benchmark-runs/2026-11-30-first-builds/scripts/make_bleed.py; the audio is kept beside its output"
+  }
+ },
+ "solutions": {
+  "stand-in": {
+   "what": "No speaker model: speaker segments are read from reference.json. Checks transcription and assembly only.",
+   "status": "Plumbing check, 30 Nov 2026.",
+   "to_run_again": "test-data/benchmark-runs/2026-11-30-first-builds/scripts/standin_check.py"
+  },
+  "community-1-stock": {
+   "what": "pyannote speaker-diarization-community-1 exactly as pyannote runs it: PyTorch, a 10-second window every second, the voice network run once for every window and speaker slot.",
+   "status": "Shipped in app 0.1.0 to 0.2.9.",
+   "to_run_again": "Check out commit abeef78 (version 0.2.9). In later code, `Diarizer(models_dir, onnx=False)` gives the same speaker segments, only faster."
+  },
+  "community-1-stock-coarser-step": {
+   "what": "The stock pipeline with a window every 2 or 5 seconds, set by overwriting pyannote's settings after loading.",
+   "status": "Trial, 30 Nov 2026. Not adopted then.",
+   "to_run_again": "test-data/benchmark-runs/2026-11-30-first-builds/scripts/try_steps.py at commit abeef78 or earlier"
+  },
+  "community-1-onnx-embedding-swap": {
+   "what": "The stock pipeline with only the voice network swapped for pyannote's own ONNX WeSpeaker class, loading the public ONNX copy of the same weights (onnx-community/wespeaker-voxceleb-resnet34-LM). That class crops each speaker's frames before the network.",
+   "status": "Trial, 10 Dec 2026. About 5 times faster, but its labels differed from stock by up to 1.2% of speech time. Not adopted: community-1-onnx-step-0.1 is as fast and gives identical segments.",
+   "to_run_again": "test-data/benchmark-runs/2026-12-10-onnx-swap-trial/scripts/bench_swap.py --engine onnx"
+  },
+  "community-1-shared-windows": {
+   "what": "Same model, same 1-second step, PyTorch. The voice network runs once per window that has speech, and that window's speakers share the result.",
+   "status": "Tested 10 Dec 2026: speaker segments identical to stock.",
+   "to_run_again": "`Diarizer(models_dir, onnx=False)` in app/pipeline/diarize.py"
+  },
+  "community-1-onnx-step-0.1": {
+   "what": "As above, with both networks run by ONNX Runtime instead of PyTorch.",
+   "status": "The default from 10 Dec 2026 (branch speed-up-and-test-record). Speaker segments identical to stock on all three recordings; the hour takes 15 minutes instead of 54.",
+   "to_run_again": "`Diarizer(models_dir)`"
+  },
+  "community-1-diarize-fast": {
+   "what": "Another session's separate build of the same idea, made the same day: voice network once per window (11 windows at a time), both networks on ONNX Runtime, in app/pipeline/diarize_fast.py.",
+   "status": "Committed on the local branch faster-speaker-separation (bfa1591), 10 Dec 2026. Not merged. Its author reported identical segments on all three recordings.",
+   "to_run_again": "`git checkout faster-speaker-separation`, then `python scripts/bench_diarizer.py <folder>`. On that branch `AFTERWORD_DIARIZER=classic` runs pyannote unchanged."
+  },
+  "community-1-onnx-step-0.2": {
+   "what": "As above, with a window every 2 seconds instead of every second.",
+   "status": "Tested 10 Dec 2026 and not adopted. A third faster again and no worse on the hour recording, but on the 2-minute Teams call it merged two remote speakers and lost 19 of 329 words; the 30 Nov trial of the same step on the stock pipeline did the same.",
+   "to_run_again": "`Diarizer(models_dir, step=0.2)`, or set `SEGMENTATION_STEP = 0.2` in app/pipeline/diarize.py"
+  },
+  "engine-whisper-large-v3": {
+   "what": "Speech to text by Whisper large-v3 instead of Parakeet. Speaker separation is unaffected.",
+   "status": "Selectable since 30 Nov 2026. Takes 3 to 4 times the recording length on this PC.",
+   "to_run_again": "`python scripts/bench.py <folder> --engine whisper`"
+  },
+  "nemotron-3-offline": {
+   "what": "NVIDIA Nemotron 3 Diarization given the whole recording at once (30.4 s setting).",
+   "status": "Trial, 9-10 Dec 2026. Not in the app; needs its own Python environment.",
+   "to_run_again": "test-data/benchmark-runs/2026-12-10-nemotron/scripts/run_nemotron.py --mode offline"
+  },
+  "nemotron-3-streaming": {
+   "what": "Nemotron 3 Diarization fed piece by piece as a live meeting would be, at several delays.",
+   "status": "Trial, 9-10 Dec 2026. Not in the app.",
+   "to_run_again": "test-data/benchmark-runs/2026-12-10-nemotron/scripts/run_nemotron.py --mode low_latency (or --custom chunk,lookahead)"
+  },
+  "nemotron-3-two-pass": {
+   "what": "Nemotron run twice: the second pass starts with the speaker memory the first ended with. Our own technique, relying on the model's internals.",
+   "status": "Trial, 10 Dec 2026. Not in the app.",
+   "to_run_again": "test-data/benchmark-runs/2026-12-10-nemotron/scripts/two_pass.py or two_pass_builtin.py"
+  }
+ },
+ "runs": [
+  {
+   "id": "2026-11-30-01-teams-call-stand-in-first-try",
+   "when": "2026-11-30T06:04:14+00:00",
+   "kind": "pipeline",
+   "name": "Plumbing check, first try",
+   "solution": "stand-in",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session c6dc8655; the output was overwritten, so figures are as printed then (one decimal)",
+   "words": {
+    "wer_percent": 6.1,
+    "errors": 20,
+    "reference_words": 329,
+    "wrong": 11,
+    "missing": 8,
+    "extra": 1
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 309
+   },
+   "raw": null,
+   "notes": []
+  },
+  {
+   "id": "2026-11-30-02-board-room-stand-in-first-try",
+   "when": "2026-11-30T06:04:14+00:00",
+   "kind": "pipeline",
+   "name": "Plumbing check, first try",
+   "solution": "stand-in",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session c6dc8655; the output was overwritten, so figures are as printed then (one decimal)",
+   "words": {
+    "wer_percent": 9.5,
+    "errors": 30,
+    "reference_words": 317,
+    "wrong": 10,
+    "missing": 19,
+    "extra": 1
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 291
+   },
+   "raw": null,
+   "notes": []
+  },
+  {
+   "id": "2026-11-30-01-teams-call-stand-in",
+   "kind": "pipeline",
+   "name": "Plumbing check: speaker segments taken from the reference",
+   "solution": "stand-in",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-11-30T06:13:24+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "STAND-IN (reference turns)"
+   },
+   "recording_seconds": 123.21,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "words": 122
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "speakers_detected": 3,
+     "words": 196,
+     "segments": 21,
+     "der_percent": {
+      "no_collar": {
+       "der": 0.0,
+       "missed": 0.0,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      },
+      "collar_0.25": {
+       "der": 0.0,
+       "missed": 0.0,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 4.26,
+    "errors": 14,
+    "reference_words": 329,
+    "wrong": 10,
+    "missing": 3,
+    "extra": 1
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 318,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.0,
+     "wrong_words": 0
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-11-30-first-builds/plumbing/01-teams-call",
+   "notes": [
+    "Wrong-speaker share is 0 by construction.",
+    "Scored at the time: 4.3% word errors (14 of 329)."
+   ]
+  },
+  {
+   "id": "2026-11-30-02-board-room-stand-in",
+   "kind": "pipeline",
+   "name": "Plumbing check: speaker segments taken from the reference",
+   "solution": "stand-in",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-11-30T06:13:37+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "STAND-IN (reference turns)"
+   },
+   "recording_seconds": 112.14,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "speakers_detected": 5,
+     "words": 310,
+     "segments": 27,
+     "der_percent": {
+      "no_collar": {
+       "der": 0.0,
+       "missed": 0.0,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      },
+      "collar_0.25": {
+       "der": 0.0,
+       "missed": 0.0,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 5.05,
+    "errors": 16,
+    "reference_words": 317,
+    "wrong": 12,
+    "missing": 2,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 310,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.0,
+     "wrong_words": 0
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-11-30-first-builds/plumbing/02-board-room",
+   "notes": [
+    "Wrong-speaker share is 0 by construction.",
+    "Scored at the time: 5.4% word errors (17 of 317), then 5.0% (16) a minute later after a change to the scorer."
+   ]
+  },
+  {
+   "id": "2026-11-30-01-teams-call-first-real-run",
+   "when": "2026-11-30T06:24:00+00:00",
+   "kind": "pipeline",
+   "name": "First run with the real speaker model",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session c6dc8655; the output was overwritten, so figures are as printed then (one decimal)",
+   "words": {
+    "wer_percent": 3.6,
+    "errors": 12,
+    "reference_words": 329,
+    "wrong": 9,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 10.2,
+    "wrong_words": 33,
+    "words": 322
+   },
+   "raw": null,
+   "notes": []
+  },
+  {
+   "id": "2026-11-30-02-board-room-first-real-run",
+   "when": "2026-11-30T06:24:00+00:00",
+   "kind": "pipeline",
+   "name": "First run with the real speaker model",
+   "solution": "community-1-stock",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session c6dc8655; the output was overwritten, so figures are as printed then (one decimal)",
+   "words": {
+    "wer_percent": 4.1,
+    "errors": 13,
+    "reference_words": 317,
+    "wrong": 9,
+    "missing": 1,
+    "extra": 3
+   },
+   "speakers": {
+    "wrong_speaker_percent": 8.9,
+    "wrong_words": 28,
+    "words": 313
+   },
+   "raw": null,
+   "notes": []
+  },
+  {
+   "id": "2026-11-30-01-teams-call-second-real-run",
+   "when": "2026-11-30T06:29:33+00:00",
+   "kind": "pipeline",
+   "name": "Second run, timed from outside",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session c6dc8655; the output was overwritten, so figures are as printed then (one decimal)",
+   "seconds": {
+    "total": 129.1
+   },
+   "times_recording_length": 1.048,
+   "words": {
+    "wer_percent": 3.6,
+    "errors": 12,
+    "reference_words": 329,
+    "wrong": 9,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 10.0,
+    "wrong_words": 32,
+    "words": 321
+   },
+   "raw": null,
+   "notes": [
+    "Total is wall-clock time for the whole process, model loading included.",
+    "Run again at 22:34 with the same scores."
+   ]
+  },
+  {
+   "id": "2026-11-30-02-board-room-second-real-run",
+   "when": "2026-11-30T06:29:33+00:00",
+   "kind": "pipeline",
+   "name": "Second run, timed from outside",
+   "solution": "community-1-stock",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session c6dc8655; the output was overwritten, so figures are as printed then (one decimal)",
+   "seconds": {
+    "total": 110.2
+   },
+   "times_recording_length": 0.983,
+   "words": {
+    "wer_percent": 3.8,
+    "errors": 12,
+    "reference_words": 317,
+    "wrong": 9,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 8.0,
+    "wrong_words": 25,
+    "words": 311
+   },
+   "raw": null,
+   "notes": [
+    "Total is wall-clock time for the whole process, model loading included.",
+    "Run again at 22:34 with the same scores."
+   ]
+  },
+  {
+   "id": "2026-11-30-stock-separation-where-the-time-goes",
+   "when": "2026-11-30T22:19:00+00:00",
+   "kind": "diarization-timing",
+   "name": "Stock speaker separation: where the time goes, and whether it grows with length",
+   "solution": "community-1-stock",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session c6dc8655",
+   "method": "pyannote's pipeline called directly on the microphone track, 5 speakers given, 6 PyTorch threads; then on the same track repeated five times. Script: time_diarize.py in the 2026-11-30 archive.",
+   "results": {
+    "import_seconds": 14.1,
+    "model_load_seconds": 4.1,
+    "runs": [
+     {
+      "audio_minutes": 1.9,
+      "seconds": 82.0,
+      "times_recording_length": 0.73,
+      "segmentation_done_at_seconds": 2.9,
+      "voice_vectors_done_at_seconds": 81.9
+     },
+     {
+      "audio_minutes": 1.9,
+      "seconds": 81.1,
+      "times_recording_length": 0.72,
+      "segmentation_done_at_seconds": 2.2,
+      "voice_vectors_done_at_seconds": 81.0
+     },
+     {
+      "audio_minutes": 9.3,
+      "seconds": 445.4,
+      "times_recording_length": 0.79,
+      "segmentation_done_at_seconds": 11.7,
+      "voice_vectors_done_at_seconds": 445.1
+     }
+    ]
+   },
+   "notes": [
+    "About 97% of the time is the voice-vector network; clustering takes well under a second.",
+    "Time grows in step with length."
+   ]
+  },
+  {
+   "id": "2026-11-30-01-teams-call-bleed-12db",
+   "kind": "pipeline",
+   "name": "Remote voices leaking into the microphone, 12 dB down",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call-bleed-12db",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-11-30T22:37:01+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.7,
+    "vocabulary_corrections": 0
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 105.6,
+    "transcribe": 28.8,
+    "total": 134.7
+   },
+   "times_recording_length": 1.093,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "words": 311,
+     "bleed_words_removed": 189
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "speakers_detected": 3,
+     "words": 199,
+     "segments": 23,
+     "der_percent": {
+      "no_collar": {
+       "der": 17.31,
+       "missed": 3.28,
+       "false_alarm": 0.78,
+       "confusion": 13.25
+      },
+      "collar_0.25": {
+       "der": 10.61,
+       "missed": 0.81,
+       "false_alarm": 0.0,
+       "confusion": 9.8
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 3.95,
+    "errors": 13,
+    "reference_words": 329,
+    "wrong": 9,
+    "missing": 2,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 9.97,
+    "wrong_words": 32,
+    "words": 321,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 9.97,
+     "wrong_words": 32
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-11-30-first-builds/runs/bleed-12",
+   "notes": []
+  },
+  {
+   "id": "2026-11-30-01-teams-call-bleed-24db",
+   "kind": "pipeline",
+   "name": "Remote voices leaking into the microphone, 24 dB down",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call-bleed-24db",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-11-30T22:39:11+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.7,
+    "vocabulary_corrections": 0
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 100.2,
+    "transcribe": 27.3,
+    "total": 127.7
+   },
+   "times_recording_length": 1.036,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "words": 307,
+     "bleed_words_removed": 182
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "speakers_detected": 3,
+     "words": 199,
+     "segments": 23,
+     "der_percent": {
+      "no_collar": {
+       "der": 17.31,
+       "missed": 3.28,
+       "false_alarm": 0.78,
+       "confusion": 13.25
+      },
+      "collar_0.25": {
+       "der": 10.61,
+       "missed": 0.81,
+       "false_alarm": 0.0,
+       "confusion": 9.8
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 4.26,
+    "errors": 14,
+    "reference_words": 329,
+    "wrong": 8,
+    "missing": 2,
+    "extra": 4
+   },
+   "speakers": {
+    "wrong_speaker_percent": 9.88,
+    "wrong_words": 32,
+    "words": 324,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 9.88,
+     "wrong_words": 32
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-11-30-first-builds/runs/bleed-24",
+   "notes": []
+  },
+  {
+   "id": "2026-11-30-01-teams-call-parakeet-vocabulary",
+   "kind": "pipeline",
+   "name": "Parakeet with a five-entry vocabulary list",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-11-30T22:41:30+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.7,
+    "vocabulary_corrections": 2
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.3,
+    "diarize": 100.1,
+    "transcribe": 17.4,
+    "total": 117.8
+   },
+   "times_recording_length": 0.956,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "speakers_detected": 3,
+     "words": 199,
+     "segments": 23,
+     "der_percent": {
+      "no_collar": {
+       "der": 17.31,
+       "missed": 3.28,
+       "false_alarm": 0.78,
+       "confusion": 13.25
+      },
+      "collar_0.25": {
+       "der": 10.61,
+       "missed": 0.81,
+       "false_alarm": 0.0,
+       "confusion": 9.8
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 3.04,
+    "errors": 10,
+    "reference_words": 329,
+    "wrong": 7,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 9.97,
+    "wrong_words": 32,
+    "words": 321,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 9.97,
+     "wrong_words": 32
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-11-30-first-builds/runs/parakeet-vocab/01-teams-call",
+   "notes": [
+    "The list is test-data/benchmark-runs/2026-11-30-first-builds/scripts/vocabulary.json."
+   ]
+  },
+  {
+   "id": "2026-11-30-02-board-room-parakeet-vocabulary",
+   "kind": "pipeline",
+   "name": "Parakeet with a five-entry vocabulary list",
+   "solution": "community-1-stock",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-11-30T22:43:16+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.7,
+    "vocabulary_corrections": 2
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 91.7,
+    "transcribe": 12.6,
+    "total": 104.5
+   },
+   "times_recording_length": 0.932,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "speakers_detected": 5,
+     "words": 311,
+     "segments": 39,
+     "der_percent": {
+      "no_collar": {
+       "der": 11.99,
+       "missed": 4.74,
+       "false_alarm": 0.43,
+       "confusion": 6.82
+      },
+      "collar_0.25": {
+       "der": 7.54,
+       "missed": 2.58,
+       "false_alarm": 0.0,
+       "confusion": 4.96
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 3.15,
+    "errors": 10,
+    "reference_words": 317,
+    "wrong": 6,
+    "missing": 2,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 8.06,
+    "wrong_words": 25,
+    "words": 310,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 8.06,
+     "wrong_words": 25
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-11-30-first-builds/runs/parakeet-vocab/02-board-room",
+   "notes": [
+    "The list is test-data/benchmark-runs/2026-11-30-first-builds/scripts/vocabulary.json."
+   ]
+  },
+  {
+   "id": "2026-11-30-02-board-room-whisper-vocabulary",
+   "kind": "pipeline",
+   "name": "Whisper large-v3 with the vocabulary list as a prompt",
+   "solution": "community-1-stock",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-11-30T23:01:37+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "whisper-large-v3",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.7,
+    "vocabulary_corrections": 0
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 93.6,
+    "transcribe": 517.4,
+    "total": 611.2
+   },
+   "times_recording_length": 5.45,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "speakers_detected": 5,
+     "words": 311,
+     "segments": 39,
+     "der_percent": {
+      "no_collar": {
+       "der": 11.99,
+       "missed": 4.74,
+       "false_alarm": 0.43,
+       "confusion": 6.82
+      },
+      "collar_0.25": {
+       "der": 7.54,
+       "missed": 2.58,
+       "false_alarm": 0.0,
+       "confusion": 4.96
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 5.05,
+    "errors": 16,
+    "reference_words": 317,
+    "wrong": 7,
+    "missing": 3,
+    "extra": 6
+   },
+   "speakers": {
+    "wrong_speaker_percent": 9.0,
+    "wrong_words": 28,
+    "words": 311,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 9.0,
+     "wrong_words": 28
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-11-30-first-builds/runs/whisper-vocab/02-board-room",
+   "notes": [
+    "Engine: see engine-whisper-large-v3 in the solutions."
+   ]
+  },
+  {
+   "id": "2026-11-30-01-teams-call-whisper-vocabulary",
+   "kind": "pipeline",
+   "name": "Whisper large-v3 with the vocabulary list as a prompt",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-11-30T23:10:41+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "whisper-large-v3",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.7,
+    "vocabulary_corrections": 0
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 103.1,
+    "transcribe": 391.3,
+    "total": 494.6
+   },
+   "times_recording_length": 4.014,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "speakers_detected": 3,
+     "words": 195,
+     "segments": 23,
+     "der_percent": {
+      "no_collar": {
+       "der": 17.31,
+       "missed": 3.28,
+       "false_alarm": 0.78,
+       "confusion": 13.25
+      },
+      "collar_0.25": {
+       "der": 10.61,
+       "missed": 0.81,
+       "false_alarm": 0.0,
+       "confusion": 9.8
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 1.52,
+    "errors": 5,
+    "reference_words": 329,
+    "wrong": 3,
+    "missing": 1,
+    "extra": 1
+   },
+   "speakers": {
+    "wrong_speaker_percent": 9.46,
+    "wrong_words": 30,
+    "words": 317,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 9.46,
+     "wrong_words": 30
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-11-30-first-builds/runs/whisper-vocab/01-teams-call",
+   "notes": [
+    "Engine: see engine-whisper-large-v3 in the solutions.",
+    "A run earlier the same hour, since overwritten, scored 2.4% word errors (8 of 329) and 9.4% wrong speaker (30 of 320)."
+   ]
+  },
+  {
+   "id": "2026-11-30-01-teams-call-stock-step-0.2",
+   "kind": "pipeline",
+   "name": "Stock pipeline with a window every 2 seconds",
+   "solution": "community-1-stock-coarser-step",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-11-30T23:12:20+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.7,
+    "vocabulary_corrections": 0
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 69.8,
+    "transcribe": 25.6,
+    "total": 95.6
+   },
+   "times_recording_length": 0.776,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "speakers_detected": 3,
+     "words": 182,
+     "segments": 34,
+     "der_percent": {
+      "no_collar": {
+       "der": 28.65,
+       "missed": 3.2,
+       "false_alarm": 0.75,
+       "confusion": 24.7
+      },
+      "collar_0.25": {
+       "der": 23.7,
+       "missed": 0.78,
+       "false_alarm": 0.0,
+       "confusion": 22.92
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 11.25,
+    "errors": 37,
+    "reference_words": 329,
+    "wrong": 12,
+    "missing": 19,
+    "extra": 6
+   },
+   "speakers": {
+    "wrong_speaker_percent": 10.86,
+    "wrong_words": 33,
+    "words": 304,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 10.86,
+     "wrong_words": 33
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-11-30-first-builds/runs/step-0.2/01-teams-call",
+   "notes": [
+    "The step was changed by overwriting pyannote's settings after loading, not by the method used from 10 Dec."
+   ]
+  },
+  {
+   "id": "2026-11-30-02-board-room-stock-step-0.2",
+   "kind": "pipeline",
+   "name": "Stock pipeline with a window every 2 seconds",
+   "solution": "community-1-stock-coarser-step",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-11-30T23:13:18+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.7,
+    "vocabulary_corrections": 0
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 44.7,
+    "transcribe": 13.0,
+    "total": 57.8
+   },
+   "times_recording_length": 0.515,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "speakers_detected": 5,
+     "words": 313,
+     "segments": 39,
+     "der_percent": {
+      "no_collar": {
+       "der": 11.94,
+       "missed": 4.69,
+       "false_alarm": 0.47,
+       "confusion": 6.78
+      },
+      "collar_0.25": {
+       "der": 7.44,
+       "missed": 2.52,
+       "false_alarm": 0.0,
+       "confusion": 4.92
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 4.42,
+    "errors": 14,
+    "reference_words": 317,
+    "wrong": 9,
+    "missing": 1,
+    "extra": 4
+   },
+   "speakers": {
+    "wrong_speaker_percent": 8.31,
+    "wrong_words": 26,
+    "words": 313,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 8.31,
+     "wrong_words": 26
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-11-30-first-builds/runs/step-0.2/02-board-room",
+   "notes": [
+    "The step was changed by overwriting pyannote's settings after loading, not by the method used from 10 Dec."
+   ]
+  },
+  {
+   "id": "2026-11-30-01-teams-call-stock-step-0.5",
+   "kind": "pipeline",
+   "name": "Stock pipeline with a window every 5 seconds",
+   "solution": "community-1-stock-coarser-step",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-11-30T23:13:55+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.7,
+    "vocabulary_corrections": 0
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 19.1,
+    "transcribe": 17.5,
+    "total": 36.8
+   },
+   "times_recording_length": 0.299,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "speakers_detected": 2,
+     "words": 194,
+     "segments": 31,
+     "der_percent": {
+      "no_collar": {
+       "der": 28.24,
+       "missed": 4.63,
+       "false_alarm": 0.81,
+       "confusion": 22.8
+      },
+      "collar_0.25": {
+       "der": 21.7,
+       "missed": 2.16,
+       "false_alarm": 0.0,
+       "confusion": 19.54
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 5.78,
+    "errors": 19,
+    "reference_words": 329,
+    "wrong": 11,
+    "missing": 4,
+    "extra": 4
+   },
+   "speakers": {
+    "wrong_speaker_percent": 17.09,
+    "wrong_words": 54,
+    "words": 316,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 3,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 17.09,
+     "wrong_words": 54
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-11-30-first-builds/runs/step-0.5/01-teams-call",
+   "notes": [
+    "The step was changed by overwriting pyannote's settings after loading, not by the method used from 10 Dec."
+   ]
+  },
+  {
+   "id": "2026-11-30-02-board-room-stock-step-0.5",
+   "kind": "pipeline",
+   "name": "Stock pipeline with a window every 5 seconds",
+   "solution": "community-1-stock-coarser-step",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-11-30T23:14:26+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.7,
+    "vocabulary_corrections": 0
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 17.8,
+    "transcribe": 12.5,
+    "total": 30.5
+   },
+   "times_recording_length": 0.272,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "speakers_detected": 5,
+     "words": 312,
+     "segments": 44,
+     "der_percent": {
+      "no_collar": {
+       "der": 17.82,
+       "missed": 5.6,
+       "false_alarm": 0.37,
+       "confusion": 11.85
+      },
+      "collar_0.25": {
+       "der": 13.98,
+       "missed": 3.24,
+       "false_alarm": 0.0,
+       "confusion": 10.74
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 5.36,
+    "errors": 17,
+    "reference_words": 317,
+    "wrong": 9,
+    "missing": 3,
+    "extra": 5
+   },
+   "speakers": {
+    "wrong_speaker_percent": 15.71,
+    "wrong_words": 49,
+    "words": 312,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 15.71,
+     "wrong_words": 49
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-11-30-first-builds/runs/step-0.5/02-board-room",
+   "notes": [
+    "The step was changed by overwriting pyannote's settings after loading, not by the method used from 10 Dec."
+   ]
+  },
+  {
+   "id": "2026-11-30-01-teams-call-first-bench",
+   "when": "2026-11-30T23:19:07+00:00",
+   "kind": "pipeline",
+   "name": "First scripts/bench.py run",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session c6dc8655; the output was overwritten, so figures are as printed then (one decimal)",
+   "times_recording_length": 0.98,
+   "words": {
+    "wer_percent": 3.6,
+    "errors": 12,
+    "reference_words": 329,
+    "wrong": 9,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 10.0,
+    "wrong_words": 32,
+    "words": 321
+   },
+   "raw": null,
+   "notes": [
+    "bench.py printed minutes to one decimal: separation 1.7, speech to text 0.3, total 2.0 (0.98 x the recording length)."
+   ]
+  },
+  {
+   "id": "2026-11-30-02-board-room-first-bench",
+   "when": "2026-11-30T23:19:07+00:00",
+   "kind": "pipeline",
+   "name": "First scripts/bench.py run",
+   "solution": "community-1-stock",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session c6dc8655; the output was overwritten, so figures are as printed then (one decimal)",
+   "times_recording_length": 0.96,
+   "words": {
+    "wer_percent": 3.8,
+    "errors": 12,
+    "reference_words": 317,
+    "wrong": 9,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 8.0,
+    "wrong_words": 25,
+    "words": 311
+   },
+   "raw": null,
+   "notes": [
+    "bench.py printed minutes to one decimal: separation 1.6, speech to text 0.2, total 1.8 (0.96 x the recording length)."
+   ]
+  },
+  {
+   "id": "2026-11-30-01-teams-call-voiceprint-second-pass",
+   "kind": "pipeline",
+   "name": "After the voiceprint second pass was added",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-11-30T23:33:47+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.7,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 103.2,
+    "voiceprints": 2.9,
+    "transcribe": 22.9,
+    "total": 130.0
+   },
+   "times_recording_length": 1.055,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "speaker_doubt_segments": 4,
+     "speakers_detected": 3,
+     "words": 197,
+     "segments": 23,
+     "der_percent": {
+      "no_collar": {
+       "der": 17.31,
+       "missed": 3.28,
+       "false_alarm": 0.78,
+       "confusion": 13.25
+      },
+      "collar_0.25": {
+       "der": 10.61,
+       "missed": 0.81,
+       "false_alarm": 0.0,
+       "confusion": 9.8
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 4.26,
+    "errors": 14,
+    "reference_words": 329,
+    "wrong": 9,
+    "missing": 3,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 9.4,
+    "wrong_words": 30,
+    "words": 319,
+    "doubt_turns": 4,
+    "doubt_words": 24,
+    "wrong_words_in_doubt_turns": 24,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 1.88,
+     "wrong_words": 6
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-11-30-first-builds/runs/two-meetings/01-teams-call",
+   "notes": [
+    "Two meetings processed against one database (two_meetings.py)."
+   ]
+  },
+  {
+   "id": "2026-11-30-02-board-room-voiceprint-second-pass",
+   "kind": "pipeline",
+   "name": "After the voiceprint second pass was added",
+   "solution": "community-1-stock",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-11-30T23:35:27+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.7,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 3,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 83.8,
+    "voiceprints": 3.7,
+    "transcribe": 12.5,
+    "total": 100.1
+   },
+   "times_recording_length": 0.893,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "speaker_doubt_segments": 2,
+     "speakers_detected": 5,
+     "words": 311,
+     "segments": 39,
+     "der_percent": {
+      "no_collar": {
+       "der": 11.99,
+       "missed": 4.74,
+       "false_alarm": 0.43,
+       "confusion": 6.82
+      },
+      "collar_0.25": {
+       "der": 7.54,
+       "missed": 2.58,
+       "false_alarm": 0.0,
+       "confusion": 4.96
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 3.47,
+    "errors": 11,
+    "reference_words": 317,
+    "wrong": 8,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 8.04,
+    "wrong_words": 25,
+    "words": 311,
+    "doubt_turns": 1,
+    "doubt_words": 12,
+    "wrong_words_in_doubt_turns": 12,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 4.18,
+     "wrong_words": 13
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-11-30-first-builds/runs/two-meetings/02-board-room",
+   "notes": [
+    "Two meetings processed against one database (two_meetings.py)."
+   ]
+  },
+  {
+   "id": "2026-11-30-01-teams-call-through-the-app",
+   "kind": "pipeline",
+   "name": "End to end through the app",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-11-30T23:45:22+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.7,
+    "vocabulary_corrections": 2,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 118.4,
+    "voiceprints": 3.0,
+    "transcribe": 20.0,
+    "total": 142.3
+   },
+   "times_recording_length": 1.155,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "speaker_doubt_segments": 4,
+     "speakers_detected": 3,
+     "words": 197,
+     "segments": 23,
+     "der_percent": {
+      "no_collar": {
+       "der": 17.31,
+       "missed": 3.28,
+       "false_alarm": 0.78,
+       "confusion": 13.25
+      },
+      "collar_0.25": {
+       "der": 10.61,
+       "missed": 0.81,
+       "false_alarm": 0.0,
+       "confusion": 9.8
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 3.65,
+    "errors": 12,
+    "reference_words": 329,
+    "wrong": 7,
+    "missing": 3,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 9.4,
+    "wrong_words": 30,
+    "words": 319,
+    "doubt_turns": 4,
+    "doubt_words": 24,
+    "wrong_words_in_doubt_turns": 24,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 1.88,
+     "wrong_words": 6
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-11-30-first-builds/runs/app-data/meetings/01-teams-call",
+   "notes": [
+    "Run by app_end_to_end.py with the app's own database."
+   ]
+  },
+  {
+   "id": "2026-11-30-02-board-room-through-the-app",
+   "kind": "pipeline",
+   "name": "End to end through the app",
+   "solution": "community-1-stock",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-11-30T23:47:24+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.7,
+    "vocabulary_corrections": 2,
+    "voiceprints": {
+     "known_people": 4,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 99.2,
+    "voiceprints": 4.1,
+    "transcribe": 13.2,
+    "total": 116.7
+   },
+   "times_recording_length": 1.041,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "speaker_doubt_segments": 2,
+     "speakers_detected": 5,
+     "words": 311,
+     "segments": 39,
+     "der_percent": {
+      "no_collar": {
+       "der": 11.99,
+       "missed": 4.74,
+       "false_alarm": 0.43,
+       "confusion": 6.82
+      },
+      "collar_0.25": {
+       "der": 7.54,
+       "missed": 2.58,
+       "false_alarm": 0.0,
+       "confusion": 4.96
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 2.84,
+    "errors": 9,
+    "reference_words": 317,
+    "wrong": 5,
+    "missing": 2,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 8.06,
+    "wrong_words": 25,
+    "words": 310,
+    "doubt_turns": 1,
+    "doubt_words": 12,
+    "wrong_words_in_doubt_turns": 12,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 4.19,
+     "wrong_words": 13
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-11-30-first-builds/runs/app-data/meetings/02-board-room",
+   "notes": [
+    "Run by app_end_to_end.py with the app's own database."
+   ]
+  },
+  {
+   "id": "2026-11-30-01-teams-call-flags-added",
+   "when": "2026-11-30T23:54:09+00:00",
+   "kind": "pipeline",
+   "name": "After the voiceprint pass and review flags",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session c6dc8655; the output was overwritten, so figures are as printed then (one decimal)",
+   "seconds": {
+    "load": 0.2,
+    "diarize": 111.1,
+    "voiceprints": 3.0,
+    "transcribe": 18.7,
+    "total": 133.7
+   },
+   "times_recording_length": 1.085,
+   "words": {
+    "wer_percent": 4.3,
+    "errors": 14,
+    "reference_words": 329,
+    "wrong": 9,
+    "missing": 3,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 9.4,
+    "wrong_words": 30,
+    "words": 319,
+    "doubt_turns": 4,
+    "doubt_words": 24,
+    "wrong_words_in_doubt_turns": 24,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 1.9,
+     "wrong_words": 6
+    }
+   },
+   "raw": null,
+   "notes": [
+    "31 transcript lines, 15 with a flag: crosstalk 4, low-confidence 8, speaker-doubt 4."
+   ]
+  },
+  {
+   "id": "2026-11-30-02-board-room-flags-added",
+   "when": "2026-11-30T23:54:09+00:00",
+   "kind": "pipeline",
+   "name": "After the voiceprint pass and review flags",
+   "solution": "community-1-stock",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session c6dc8655; the output was overwritten, so figures are as printed then (one decimal)",
+   "seconds": {
+    "load": 0.2,
+    "diarize": 95.0,
+    "voiceprints": 3.9,
+    "transcribe": 13.1,
+    "total": 112.2
+   },
+   "times_recording_length": 1.001,
+   "words": {
+    "wer_percent": 3.5,
+    "errors": 11,
+    "reference_words": 317,
+    "wrong": 8,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 8.0,
+    "wrong_words": 25,
+    "words": 311,
+    "doubt_turns": 1,
+    "doubt_words": 12,
+    "wrong_words_in_doubt_turns": 12,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 4.2,
+     "wrong_words": 13
+    }
+   },
+   "raw": null,
+   "notes": [
+    "25 transcript lines, 11 with a flag: crosstalk 2, low-confidence 9, speaker-doubt 1."
+   ]
+  },
+  {
+   "id": "2026-12-01-hour-board-room-v1",
+   "kind": "pipeline",
+   "name": "First hour-long test",
+   "solution": "community-1-stock",
+   "recording": "hour-board-room-v1",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-12-01T01:12:18+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 3700.62,
+   "seconds": {
+    "load": 4.9,
+    "diarize": 2969.0,
+    "voiceprints": 59.1,
+    "transcribe": 260.9,
+    "total": 3294.2
+   },
+   "times_recording_length": 0.89,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 3700.62,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "speaker_doubt_segments": 105,
+     "speakers_detected": 5,
+     "words": 10253,
+     "segments": 1242,
+     "der_percent": {
+      "no_collar": {
+       "der": 12.62,
+       "missed": 4.7,
+       "false_alarm": 0.45,
+       "confusion": 7.47
+      },
+      "collar_0.25": {
+       "der": 8.34,
+       "missed": 2.56,
+       "false_alarm": 0.0,
+       "confusion": 5.78
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 3700.62
+    }
+   },
+   "words": {
+    "wer_percent": 4.13,
+    "errors": 432,
+    "reference_words": 10461,
+    "wrong": 323,
+    "missing": 43,
+    "extra": 66
+   },
+   "speakers": {
+    "wrong_speaker_percent": 8.9,
+    "wrong_words": 913,
+    "words": 10253,
+    "doubt_turns": 72,
+    "doubt_words": 583,
+    "wrong_words_in_doubt_turns": 583,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 3.22,
+     "wrong_words": 330
+    }
+   },
+   "peak_memory_gb": 3.1,
+   "raw": "test-data/benchmark-runs/2026-11-30-first-builds/runs/hour-board-room",
+   "notes": [
+    "Peak memory, and zero network attempts, are from scripts/bench.py at the time.",
+    "A 40-minute recorder soak test ran on the same PC at the same time."
+   ]
+  },
+  {
+   "id": "2026-12-01-recorder-soak-40-minutes",
+   "when": "2026-12-01T01:12:32+00:00",
+   "kind": "recorder",
+   "name": "Recorder soak test",
+   "solution": null,
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session c6dc8655",
+   "method": "The recorder ran for 40 minutes while the hour-long pipeline test used the processor. Script: soak_recorder.py in the 2026-11-30 archive.",
+   "results": {
+    "recorded_seconds": 2400.08,
+    "errors": 0
+   },
+   "notes": []
+  },
+  {
+   "id": "2026-12-01-01-teams-call-packaged-install",
+   "when": "2026-12-01T01:15:58+00:00",
+   "kind": "pipeline",
+   "name": "Packaged install, run from its own folder",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session c6dc8655; the output was overwritten, so figures are as printed then (one decimal)",
+   "seconds": {
+    "load": 0.3,
+    "diarize": 155.9,
+    "voiceprints": 2.5,
+    "transcribe": 15.9,
+    "total": 175.1
+   },
+   "times_recording_length": 1.421,
+   "network_attempts": 0,
+   "words": {
+    "wer_percent": 4.3,
+    "errors": 14,
+    "reference_words": 329,
+    "wrong": 9,
+    "missing": 3,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 9.4,
+    "wrong_words": 30,
+    "words": 319,
+    "doubt_turns": 4,
+    "doubt_words": 24,
+    "wrong_words_in_doubt_turns": 24
+   },
+   "raw": null,
+   "notes": [
+    "The hour-long test had finished three minutes earlier; the slow separation may reflect a PC still busy."
+   ]
+  },
+  {
+   "id": "2026-12-01-01-teams-call-bench-repo",
+   "when": "2026-12-01T01:17:58+00:00",
+   "kind": "pipeline",
+   "name": "scripts/bench.py from the repository",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session c6dc8655; the output was overwritten, so figures are as printed then (one decimal)",
+   "times_recording_length": 0.88,
+   "peak_memory_gb": 3.3,
+   "network_attempts": 0,
+   "raw": null,
+   "notes": [
+    "bench.py printed minutes to one decimal: separation 1.5, voiceprints 0.0, speech to text 0.2, total 1.8 (0.88 x the recording length)."
+   ]
+  },
+  {
+   "id": "2026-12-01-01-teams-call-bench-packaged-install",
+   "when": "2026-12-01T01:19:59+00:00",
+   "kind": "pipeline",
+   "name": "scripts/bench.py from the packaged install",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session c6dc8655; the output was overwritten, so figures are as printed then (one decimal)",
+   "times_recording_length": 0.86,
+   "peak_memory_gb": 3.3,
+   "network_attempts": 0,
+   "raw": null,
+   "notes": [
+    "bench.py printed minutes to one decimal: separation 1.5, voiceprints 0.0, speech to text 0.3, total 1.8 (0.86 x the recording length)."
+   ]
+  },
+  {
+   "id": "2026-12-01-01-teams-call-baseline",
+   "kind": "pipeline",
+   "name": "Baseline kept in test-data",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-12-01T02:25:48+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 89.7,
+    "voiceprints": 3.3,
+    "transcribe": 15.5,
+    "total": 109.4
+   },
+   "times_recording_length": 0.888,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 4,
+     "speakers_detected": 3,
+     "words": 197,
+     "segments": 23,
+     "der_percent": {
+      "no_collar": {
+       "der": 17.31,
+       "missed": 3.28,
+       "false_alarm": 0.78,
+       "confusion": 13.25
+      },
+      "collar_0.25": {
+       "der": 10.61,
+       "missed": 0.81,
+       "false_alarm": 0.0,
+       "confusion": 9.8
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 4.26,
+    "errors": 14,
+    "reference_words": 329,
+    "wrong": 9,
+    "missing": 3,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 9.4,
+    "wrong_words": 30,
+    "words": 319,
+    "doubt_turns": 4,
+    "doubt_words": 24,
+    "wrong_words_in_doubt_turns": 24,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 1.88,
+     "wrong_words": 6
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-01-test-data-baselines/01-teams-call",
+   "notes": []
+  },
+  {
+   "id": "2026-12-01-stock-01-teams-call-system-track-only",
+   "when": "2026-12-01T02:25:48+00:00",
+   "kind": "diarization-only",
+   "name": "Stock pipeline, for comparison with Nemotron",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call",
+   "track": "system",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "timing": {
+    "compute_seconds": 89.7,
+    "speed_times_real_time": 1.37
+   },
+   "speakers": {
+    "wrong_speaker_percent": 15.23,
+    "wrong_words": 30,
+    "words": 197,
+    "speakers_found": 3,
+    "speakers_in_reference": 3
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 17.31,
+     "missed": 3.28,
+     "false_alarm": 0.78,
+     "confusion": 13.25
+    },
+    "collar_0.25": {
+     "der": 10.61,
+     "missed": 0.81,
+     "false_alarm": 0.0,
+     "confusion": 9.8
+    }
+   },
+   "raw": "test-data/benchmark-runs/2026-12-01-test-data-baselines/01-teams-call",
+   "notes": [
+    "One track only, so the Teams call's figures differ from its whole-pipeline row, which also counts the microphone track."
+   ]
+  },
+  {
+   "id": "2026-12-01-unidentified-slow-run",
+   "when": "2026-12-01T02:27:00+00:00",
+   "kind": "pipeline",
+   "name": "A slow run the log does not identify",
+   "solution": "community-1-stock",
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session c6dc8655; the output was overwritten, so figures are as printed then (one decimal)",
+   "seconds": {
+    "load": 0.4,
+    "diarize": 165.8,
+    "voiceprints": 3.6,
+    "transcribe": 18.2,
+    "total": 188.6
+   },
+   "raw": null,
+   "notes": [
+    "Printed just before the two baseline runs kept in test-data; probably 01-teams-call while something else was running. Kept for completeness, not for comparison."
+   ]
+  },
+  {
+   "id": "2026-12-01-02-board-room-baseline",
+   "kind": "pipeline",
+   "name": "Baseline kept in test-data",
+   "solution": "community-1-stock",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-12-01T02:27:30+00:00",
+   "app_version": "0.1.0",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 84.7,
+    "voiceprints": 4.3,
+    "transcribe": 11.2,
+    "total": 100.3
+   },
+   "times_recording_length": 0.894,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 2,
+     "speakers_detected": 5,
+     "words": 311,
+     "segments": 39,
+     "der_percent": {
+      "no_collar": {
+       "der": 11.99,
+       "missed": 4.74,
+       "false_alarm": 0.43,
+       "confusion": 6.82
+      },
+      "collar_0.25": {
+       "der": 7.54,
+       "missed": 2.58,
+       "false_alarm": 0.0,
+       "confusion": 4.96
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 3.47,
+    "errors": 11,
+    "reference_words": 317,
+    "wrong": 8,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 8.04,
+    "wrong_words": 25,
+    "words": 311,
+    "doubt_turns": 1,
+    "doubt_words": 12,
+    "wrong_words_in_doubt_turns": 12,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 4.18,
+     "wrong_words": 13
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-01-test-data-baselines/02-board-room",
+   "notes": []
+  },
+  {
+   "id": "2026-12-01-stock-02-board-room-mic-track-only",
+   "when": "2026-12-01T02:27:30+00:00",
+   "kind": "diarization-only",
+   "name": "Stock pipeline, for comparison with Nemotron",
+   "solution": "community-1-stock",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "timing": {
+    "compute_seconds": 84.7,
+    "speed_times_real_time": 1.32
+   },
+   "speakers": {
+    "wrong_speaker_percent": 8.04,
+    "wrong_words": 25,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 11.99,
+     "missed": 4.74,
+     "false_alarm": 0.43,
+     "confusion": 6.82
+    },
+    "collar_0.25": {
+     "der": 7.54,
+     "missed": 2.58,
+     "false_alarm": 0.0,
+     "confusion": 4.96
+    }
+   },
+   "raw": "test-data/benchmark-runs/2026-12-01-test-data-baselines/02-board-room",
+   "notes": [
+    "One track only, so the Teams call's figures differ from its whole-pipeline row, which also counts the microphone track."
+   ]
+  },
+  {
+   "id": "2026-12-01-03-board-room-hour-baseline",
+   "kind": "pipeline",
+   "name": "Baseline kept in test-data: the 'before' for the December speed-up",
+   "solution": "community-1-stock",
+   "recording": "03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-12-01T07:39:34+00:00",
+   "app_version": "0.1.1",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 13,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 3648.95,
+   "seconds": {
+    "load": 4.6,
+    "diarize": 2851.5,
+    "voiceprints": 81.4,
+    "transcribe": 301.6,
+    "total": 3239.4
+   },
+   "times_recording_length": 0.888,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 3648.95,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 30,
+     "speakers_detected": 5,
+     "words": 8725,
+     "segments": 1374,
+     "der_percent": {
+      "no_collar": {
+       "der": 13.15,
+       "missed": 9.96,
+       "false_alarm": 0.27,
+       "confusion": 2.92
+      },
+      "collar_0.25": {
+       "der": 11.42,
+       "missed": 9.22,
+       "false_alarm": 0.0,
+       "confusion": 2.19
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 3648.95
+    }
+   },
+   "words": {
+    "wer_percent": 3.25,
+    "errors": 290,
+    "reference_words": 8932,
+    "wrong": 159,
+    "missing": 87,
+    "extra": 44
+   },
+   "speakers": {
+    "wrong_speaker_percent": 3.22,
+    "wrong_words": 281,
+    "words": 8715,
+    "doubt_turns": 28,
+    "doubt_words": 158,
+    "wrong_words_in_doubt_turns": 158,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 1.41,
+     "wrong_words": 123
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-01-test-data-baselines/03-board-room-hour",
+   "notes": [
+    "13 vocabulary corrections from the app's database were applied (the made-up name Harbourline). Later runs had none, which alone accounts for their word errors being about 0.3 points higher."
+   ]
+  },
+  {
+   "id": "2026-12-01-stock-03-board-room-hour-mic-track-only",
+   "when": "2026-12-01T07:39:34+00:00",
+   "kind": "diarization-only",
+   "name": "Stock pipeline, for comparison with Nemotron",
+   "solution": "community-1-stock",
+   "recording": "03-board-room-hour",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "timing": {
+    "compute_seconds": 2851.5,
+    "speed_times_real_time": 1.28
+   },
+   "speakers": {
+    "wrong_speaker_percent": 3.22,
+    "wrong_words": 281,
+    "words": 8715,
+    "speakers_found": 5,
+    "speakers_in_reference": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 13.15,
+     "missed": 9.96,
+     "false_alarm": 0.27,
+     "confusion": 2.92
+    },
+    "collar_0.25": {
+     "der": 11.42,
+     "missed": 9.22,
+     "false_alarm": 0.0,
+     "confusion": 2.19
+    }
+   },
+   "raw": "test-data/benchmark-runs/2026-12-01-test-data-baselines/03-board-room-hour",
+   "notes": [
+    "One track only, so the Teams call's figures differ from its whole-pipeline row, which also counts the microphone track."
+   ]
+  },
+  {
+   "id": "2026-12-09-01-teams-call-count",
+   "kind": "pipeline",
+   "name": "Speaker count given",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-12-09T01:01:19+00:00",
+   "app_version": "0.2.6",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": 3,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 109.6,
+    "voiceprints": 3.6,
+    "transcribe": 24.3,
+    "total": 138.5
+   },
+   "times_recording_length": 1.124,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "num_speakers": 3
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 4,
+     "speakers_detected": 3,
+     "words": 197,
+     "segments": 23,
+     "der_percent": {
+      "no_collar": {
+       "der": 17.31,
+       "missed": 3.28,
+       "false_alarm": 0.78,
+       "confusion": 13.25
+      },
+      "collar_0.25": {
+       "der": 10.61,
+       "missed": 0.81,
+       "false_alarm": 0.0,
+       "confusion": 9.8
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 4.26,
+    "errors": 14,
+    "reference_words": 329,
+    "wrong": 9,
+    "missing": 3,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 9.4,
+    "wrong_words": 30,
+    "words": 319,
+    "doubt_turns": 4,
+    "doubt_words": 24,
+    "wrong_words_in_doubt_turns": 24,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 1.88,
+     "wrong_words": 6
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-09-speaker-count/runs/01-teams-call--count",
+   "notes": [
+    "Speaker-count experiment (count_experiment.py)."
+   ]
+  },
+  {
+   "id": "2026-12-09-01-teams-call-names",
+   "kind": "pipeline",
+   "name": "No speaker count, attendee names typed in",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-12-09T01:03:13+00:00",
+   "app_version": "0.2.6",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 92.8,
+    "voiceprints": 3.4,
+    "transcribe": 15.1,
+    "total": 112.2
+   },
+   "times_recording_length": 0.911,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 4,
+     "speakers_detected": 3,
+     "words": 197,
+     "segments": 23,
+     "der_percent": {
+      "no_collar": {
+       "der": 17.31,
+       "missed": 3.28,
+       "false_alarm": 0.78,
+       "confusion": 13.25
+      },
+      "collar_0.25": {
+       "der": 10.61,
+       "missed": 0.81,
+       "false_alarm": 0.0,
+       "confusion": 9.8
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 4.26,
+    "errors": 14,
+    "reference_words": 329,
+    "wrong": 9,
+    "missing": 3,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 9.4,
+    "wrong_words": 30,
+    "words": 319,
+    "doubt_turns": 4,
+    "doubt_words": 24,
+    "wrong_words_in_doubt_turns": 24,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 1.88,
+     "wrong_words": 6
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-09-speaker-count/runs/01-teams-call--names",
+   "notes": [
+    "Speaker-count experiment (count_experiment.py)."
+   ]
+  },
+  {
+   "id": "2026-12-09-01-teams-call-nothing",
+   "kind": "pipeline",
+   "name": "No speaker count and no names",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-12-09T01:05:03+00:00",
+   "app_version": "0.2.6",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 87.6,
+    "voiceprints": 3.2,
+    "transcribe": 15.9,
+    "total": 107.6
+   },
+   "times_recording_length": 0.873,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {},
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 2,
+     "speakers_detected": 4,
+     "words": 197,
+     "segments": 32,
+     "der_percent": {
+      "no_collar": {
+       "der": 20.66,
+       "missed": 3.28,
+       "false_alarm": 0.78,
+       "confusion": 16.6
+      },
+      "collar_0.25": {
+       "der": 14.42,
+       "missed": 0.81,
+       "false_alarm": 0.0,
+       "confusion": 13.61
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 4.56,
+    "errors": 15,
+    "reference_words": 329,
+    "wrong": 10,
+    "missing": 1,
+    "extra": 4
+   },
+   "speakers": {
+    "wrong_speaker_percent": 6.27,
+    "wrong_words": 20,
+    "words": 319,
+    "doubt_turns": 2,
+    "doubt_words": 8,
+    "wrong_words_in_doubt_turns": 8,
+    "speakers_found": 5,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 3.76,
+     "wrong_words": 12
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-09-speaker-count/runs/01-teams-call--nothing",
+   "notes": [
+    "Speaker-count experiment (count_experiment.py)."
+   ]
+  },
+  {
+   "id": "2026-12-09-02-board-room-count",
+   "kind": "pipeline",
+   "name": "Speaker count given",
+   "solution": "community-1-stock",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-12-09T01:06:41+00:00",
+   "app_version": "0.2.6",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 81.8,
+    "voiceprints": 4.0,
+    "transcribe": 10.8,
+    "total": 96.8
+   },
+   "times_recording_length": 0.863,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 2,
+     "speakers_detected": 5,
+     "words": 311,
+     "segments": 39,
+     "der_percent": {
+      "no_collar": {
+       "der": 11.99,
+       "missed": 4.74,
+       "false_alarm": 0.43,
+       "confusion": 6.82
+      },
+      "collar_0.25": {
+       "der": 7.54,
+       "missed": 2.58,
+       "false_alarm": 0.0,
+       "confusion": 4.96
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 3.47,
+    "errors": 11,
+    "reference_words": 317,
+    "wrong": 8,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 8.04,
+    "wrong_words": 25,
+    "words": 311,
+    "doubt_turns": 1,
+    "doubt_words": 12,
+    "wrong_words_in_doubt_turns": 12,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 4.18,
+     "wrong_words": 13
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-09-speaker-count/runs/02-board-room--count",
+   "notes": [
+    "Speaker-count experiment (count_experiment.py)."
+   ]
+  },
+  {
+   "id": "2026-12-09-02-board-room-names",
+   "kind": "pipeline",
+   "name": "No speaker count, attendee names typed in",
+   "solution": "community-1-stock",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-12-09T01:08:18+00:00",
+   "app_version": "0.2.6",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 80.1,
+    "voiceprints": 4.1,
+    "transcribe": 11.2,
+    "total": 95.6
+   },
+   "times_recording_length": 0.853,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "max_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 2,
+     "speakers_detected": 5,
+     "words": 311,
+     "segments": 39,
+     "der_percent": {
+      "no_collar": {
+       "der": 11.99,
+       "missed": 4.74,
+       "false_alarm": 0.43,
+       "confusion": 6.82
+      },
+      "collar_0.25": {
+       "der": 7.54,
+       "missed": 2.58,
+       "false_alarm": 0.0,
+       "confusion": 4.96
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 3.47,
+    "errors": 11,
+    "reference_words": 317,
+    "wrong": 8,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 8.04,
+    "wrong_words": 25,
+    "words": 311,
+    "doubt_turns": 1,
+    "doubt_words": 12,
+    "wrong_words_in_doubt_turns": 12,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 4.18,
+     "wrong_words": 13
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-09-speaker-count/runs/02-board-room--names",
+   "notes": [
+    "Speaker-count experiment (count_experiment.py)."
+   ]
+  },
+  {
+   "id": "2026-12-09-02-board-room-nothing",
+   "kind": "pipeline",
+   "name": "No speaker count and no names",
+   "solution": "community-1-stock",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-12-09T01:09:56+00:00",
+   "app_version": "0.2.6",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.3,
+    "diarize": 81.1,
+    "voiceprints": 4.0,
+    "transcribe": 11.0,
+    "total": 96.3
+   },
+   "times_recording_length": 0.859,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {},
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 2,
+     "speakers_detected": 5,
+     "words": 311,
+     "segments": 39,
+     "der_percent": {
+      "no_collar": {
+       "der": 11.99,
+       "missed": 4.74,
+       "false_alarm": 0.43,
+       "confusion": 6.82
+      },
+      "collar_0.25": {
+       "der": 7.54,
+       "missed": 2.58,
+       "false_alarm": 0.0,
+       "confusion": 4.96
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 3.47,
+    "errors": 11,
+    "reference_words": 317,
+    "wrong": 8,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 8.04,
+    "wrong_words": 25,
+    "words": 311,
+    "doubt_turns": 1,
+    "doubt_words": 12,
+    "wrong_words_in_doubt_turns": 12,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 4.18,
+     "wrong_words": 13
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-09-speaker-count/runs/02-board-room--nothing",
+   "notes": [
+    "Speaker-count experiment (count_experiment.py)."
+   ]
+  },
+  {
+   "id": "2026-12-09-03-board-room-hour-count",
+   "kind": "pipeline",
+   "name": "Speaker count given",
+   "solution": "community-1-stock",
+   "recording": "03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-12-09T02:11:41+00:00",
+   "app_version": "0.2.6",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 3648.95,
+   "seconds": {
+    "load": 4.6,
+    "diarize": 3125.7,
+    "voiceprints": 82.7,
+    "transcribe": 299.2,
+    "total": 3512.6
+   },
+   "times_recording_length": 0.963,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 3648.95,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 30,
+     "speakers_detected": 5,
+     "words": 8725,
+     "segments": 1374,
+     "der_percent": {
+      "no_collar": {
+       "der": 13.15,
+       "missed": 9.96,
+       "false_alarm": 0.27,
+       "confusion": 2.92
+      },
+      "collar_0.25": {
+       "der": 11.42,
+       "missed": 9.22,
+       "false_alarm": 0.0,
+       "confusion": 2.19
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 3648.95
+    }
+   },
+   "words": {
+    "wer_percent": 3.5,
+    "errors": 313,
+    "reference_words": 8932,
+    "wrong": 172,
+    "missing": 87,
+    "extra": 54
+   },
+   "speakers": {
+    "wrong_speaker_percent": 3.23,
+    "wrong_words": 282,
+    "words": 8725,
+    "doubt_turns": 28,
+    "doubt_words": 158,
+    "wrong_words_in_doubt_turns": 158,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 1.42,
+     "wrong_words": 124
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-09-speaker-count/runs/03-board-room-hour--count",
+   "notes": [
+    "Speaker-count experiment (count_experiment.py)."
+   ]
+  },
+  {
+   "id": "2026-12-09-03-board-room-hour-names",
+   "kind": "pipeline",
+   "name": "No speaker count, attendee names typed in",
+   "solution": "community-1-stock",
+   "recording": "03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-12-09T03:05:48+00:00",
+   "app_version": "0.2.7",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 3648.95,
+   "seconds": {
+    "load": 4.5,
+    "diarize": 2909.5,
+    "voiceprints": 80.5,
+    "transcribe": 248.7,
+    "total": 3243.4
+   },
+   "times_recording_length": 0.889,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 3648.95,
+     "speaker_hint": {
+      "max_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 30,
+     "speakers_detected": 5,
+     "words": 8725,
+     "segments": 1374,
+     "der_percent": {
+      "no_collar": {
+       "der": 13.15,
+       "missed": 9.96,
+       "false_alarm": 0.27,
+       "confusion": 2.92
+      },
+      "collar_0.25": {
+       "der": 11.42,
+       "missed": 9.22,
+       "false_alarm": 0.0,
+       "confusion": 2.19
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 3648.95
+    }
+   },
+   "words": {
+    "wer_percent": 3.5,
+    "errors": 313,
+    "reference_words": 8932,
+    "wrong": 172,
+    "missing": 87,
+    "extra": 54
+   },
+   "speakers": {
+    "wrong_speaker_percent": 3.23,
+    "wrong_words": 282,
+    "words": 8725,
+    "doubt_turns": 28,
+    "doubt_words": 158,
+    "wrong_words_in_doubt_turns": 158,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 1.42,
+     "wrong_words": 124
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-09-speaker-count/runs/03-board-room-hour--names",
+   "notes": [
+    "Speaker-count experiment (count_experiment.py)."
+   ]
+  },
+  {
+   "id": "2026-12-09-03-board-room-hour-nothing",
+   "kind": "pipeline",
+   "name": "No speaker count and no names",
+   "solution": "community-1-stock",
+   "recording": "03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": null,
+   "when": "2026-12-09T04:00:49+00:00",
+   "app_version": "0.2.8",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 3648.95,
+   "seconds": {
+    "load": 4.5,
+    "diarize": 2908.9,
+    "voiceprints": 81.7,
+    "transcribe": 303.5,
+    "total": 3298.9
+   },
+   "times_recording_length": 0.904,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 3648.95,
+     "speaker_hint": {},
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 30,
+     "speakers_detected": 5,
+     "words": 8725,
+     "segments": 1374,
+     "der_percent": {
+      "no_collar": {
+       "der": 13.15,
+       "missed": 9.96,
+       "false_alarm": 0.27,
+       "confusion": 2.92
+      },
+      "collar_0.25": {
+       "der": 11.42,
+       "missed": 9.22,
+       "false_alarm": 0.0,
+       "confusion": 2.19
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 3648.95
+    }
+   },
+   "words": {
+    "wer_percent": 3.5,
+    "errors": 313,
+    "reference_words": 8932,
+    "wrong": 172,
+    "missing": 87,
+    "extra": 54
+   },
+   "speakers": {
+    "wrong_speaker_percent": 3.23,
+    "wrong_words": 282,
+    "words": 8725,
+    "doubt_turns": 28,
+    "doubt_words": 158,
+    "wrong_words_in_doubt_turns": 158,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 1.42,
+     "wrong_words": 124
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-09-speaker-count/runs/03-board-room-hour--nothing",
+   "notes": [
+    "Speaker-count experiment (count_experiment.py)."
+   ]
+  },
+  {
+   "id": "2026-12-09-nemotron-02-offline",
+   "when": "2026-12-09T23:04:09+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, offline",
+   "solution": "nemotron-3-offline",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 6,
+    "duration": 112.14,
+    "model_load_seconds": 21.18,
+    "compute_seconds": 3.28,
+    "speed_times_real_time": 34.21,
+    "logit_frames": 11215,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/02-offline.json",
+   "notes": [],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 4.29,
+     "missed": 3.92,
+     "false_alarm": 0.37,
+     "confusion": 0.0
+    },
+    "collar_0.25": {
+     "der": 2.78,
+     "missed": 2.78,
+     "false_alarm": 0.0,
+     "confusion": 0.0
+    }
+   }
+  },
+  {
+   "id": "2026-12-09-nemotron-02-low_latency",
+   "when": "2026-12-09T23:05:35+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, low latency",
+   "solution": "nemotron-3-streaming",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 6,
+    "duration": 112.14,
+    "model_load_seconds": 2.02,
+    "streaming_latency_ms": 1040,
+    "chunks": 156,
+    "step_seconds": 0.72,
+    "chunk_seconds_median": 0.4408,
+    "chunk_seconds_p95": 0.5645,
+    "chunk_seconds_max": 0.6385,
+    "chunk_seconds_first10_mean": 0.1252,
+    "chunk_seconds_last10_mean": 0.5074,
+    "worst_extra_lag_seconds": 0.638,
+    "compute_seconds": 64.5,
+    "speed_times_real_time": 1.74,
+    "logit_frames": 11214,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/02-low_latency.json",
+   "notes": [],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 4.91,
+     "missed": 4.54,
+     "false_alarm": 0.26,
+     "confusion": 0.11
+    },
+    "collar_0.25": {
+     "der": 3.07,
+     "missed": 3.03,
+     "false_alarm": 0.0,
+     "confusion": 0.04
+    }
+   }
+  },
+  {
+   "id": "2026-12-09-nemotron-02-ultra_low_latency",
+   "when": "2026-12-09T23:08:52+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, ultra low latency",
+   "solution": "nemotron-3-streaming",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 6,
+    "duration": 112.14,
+    "model_load_seconds": 1.87,
+    "streaming_latency_ms": 320,
+    "chunks": 467,
+    "step_seconds": 0.24,
+    "chunk_seconds_median": 0.4112,
+    "chunk_seconds_p95": 0.5479,
+    "chunk_seconds_max": 0.96,
+    "chunk_seconds_first10_mean": 0.0864,
+    "chunk_seconds_last10_mean": 0.4021,
+    "worst_extra_lag_seconds": 77.187,
+    "compute_seconds": 184.18,
+    "speed_times_real_time": 0.61,
+    "logit_frames": 11214,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/02-ultra_low_latency.json",
+   "notes": [],
+   "speakers": {
+    "wrong_speaker_percent": 0.32,
+    "wrong_words": 1,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 5.42,
+     "missed": 4.88,
+     "false_alarm": 0.46,
+     "confusion": 0.07
+    },
+    "collar_0.25": {
+     "der": 3.66,
+     "missed": 3.36,
+     "false_alarm": 0.3,
+     "confusion": 0.0
+    }
+   }
+  },
+  {
+   "id": "2026-12-09-nemotron-01-system-offline",
+   "when": "2026-12-09T23:09:06+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, offline",
+   "solution": "nemotron-3-offline",
+   "recording": "01-teams-call",
+   "track": "system",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 6,
+    "duration": 123.21,
+    "model_load_seconds": 1.83,
+    "compute_seconds": 3.06,
+    "speed_times_real_time": 40.23,
+    "logit_frames": 12322,
+    "speakers_found": 3
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/01-system-offline.json",
+   "notes": [],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 197,
+    "speakers_found": 3,
+    "speakers_in_reference": 3,
+    "speakers_given_words": 3
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 1.73,
+     "missed": 1.1,
+     "false_alarm": 0.63,
+     "confusion": 0.0
+    },
+    "collar_0.25": {
+     "der": 0.0,
+     "missed": 0.0,
+     "false_alarm": 0.0,
+     "confusion": 0.0
+    }
+   }
+  },
+  {
+   "id": "2026-12-09-nemotron-01-system-low_latency",
+   "when": "2026-12-09T23:10:20+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, low latency",
+   "solution": "nemotron-3-streaming",
+   "recording": "01-teams-call",
+   "track": "system",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 6,
+    "duration": 123.21,
+    "model_load_seconds": 1.79,
+    "streaming_latency_ms": 1040,
+    "chunks": 171,
+    "step_seconds": 0.72,
+    "chunk_seconds_median": 0.3969,
+    "chunk_seconds_p95": 0.5044,
+    "chunk_seconds_max": 0.5628,
+    "chunk_seconds_first10_mean": 0.1067,
+    "chunk_seconds_last10_mean": 0.4222,
+    "worst_extra_lag_seconds": 0.563,
+    "compute_seconds": 63.56,
+    "speed_times_real_time": 1.94,
+    "logit_frames": 12321,
+    "speakers_found": 3
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/01-system-low_latency.json",
+   "notes": [],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 197,
+    "speakers_found": 3,
+    "speakers_in_reference": 3,
+    "speakers_given_words": 3
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 1.67,
+     "missed": 1.15,
+     "false_alarm": 0.52,
+     "confusion": 0.0
+    },
+    "collar_0.25": {
+     "der": 0.0,
+     "missed": 0.0,
+     "false_alarm": 0.0,
+     "confusion": 0.0
+    }
+   }
+  },
+  {
+   "id": "2026-12-09-nemotron-03-offline",
+   "when": "2026-12-09T23:12:36+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, offline",
+   "solution": "nemotron-3-offline",
+   "recording": "03-board-room-hour",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 6,
+    "duration": 3648.95,
+    "model_load_seconds": 1.7,
+    "compute_seconds": 100.62,
+    "speed_times_real_time": 36.27,
+    "logit_frames": 364896,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/03-offline.json",
+   "notes": [
+    "Helen and Priya shared a label for about the first 17 minutes."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 2.48,
+    "wrong_words": 216,
+    "words": 8715,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 11.61,
+     "missed": 9.1,
+     "false_alarm": 0.66,
+     "confusion": 1.85
+    },
+    "collar_0.25": {
+     "der": 11.21,
+     "missed": 9.0,
+     "false_alarm": 0.39,
+     "confusion": 1.83
+    }
+   }
+  },
+  {
+   "id": "2026-12-09-nemotron-02-delay5s",
+   "when": "2026-12-09T23:14:51+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, delay5s",
+   "solution": "nemotron-3-streaming",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 1,
+    "duration": 112.14,
+    "model_load_seconds": 2.17,
+    "streaming_latency_ms": 5040,
+    "chunks": 25,
+    "step_seconds": 4.48,
+    "chunk_seconds_median": 1.8437,
+    "chunk_seconds_p95": 2.4172,
+    "chunk_seconds_max": 2.5535,
+    "chunk_seconds_first10_mean": 1.2772,
+    "chunk_seconds_last10_mean": 2.0715,
+    "worst_extra_lag_seconds": 2.553,
+    "peak_memory_mb": 797,
+    "compute_seconds": 43.04,
+    "speed_times_real_time": 2.61,
+    "logit_frames": 11214,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/02-delay5s.json",
+   "notes": [],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 4.21,
+     "missed": 3.93,
+     "false_alarm": 0.28,
+     "confusion": 0.0
+    },
+    "collar_0.25": {
+     "der": 2.82,
+     "missed": 2.82,
+     "false_alarm": 0.0,
+     "confusion": 0.0
+    }
+   }
+  },
+  {
+   "id": "2026-12-09-nemotron-02-delay10s",
+   "when": "2026-12-09T23:16:13+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, delay10s",
+   "solution": "nemotron-3-streaming",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 1,
+    "duration": 112.14,
+    "model_load_seconds": 1.99,
+    "streaming_latency_ms": 10000,
+    "chunks": 13,
+    "step_seconds": 8.96,
+    "chunk_seconds_median": 2.5127,
+    "chunk_seconds_p95": 2.9069,
+    "chunk_seconds_max": 3.1274,
+    "chunk_seconds_first10_mean": 2.1072,
+    "chunk_seconds_last10_mean": 2.6145,
+    "worst_extra_lag_seconds": 3.127,
+    "peak_memory_mb": 794,
+    "compute_seconds": 29.16,
+    "speed_times_real_time": 3.85,
+    "logit_frames": 11214,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/02-delay10s.json",
+   "notes": [],
+   "speakers": {
+    "wrong_speaker_percent": 10.61,
+    "wrong_words": 33,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 14.47,
+     "missed": 7.01,
+     "false_alarm": 0.29,
+     "confusion": 7.17
+    },
+    "collar_0.25": {
+     "der": 12.71,
+     "missed": 6.22,
+     "false_alarm": 0.0,
+     "confusion": 6.49
+    }
+   }
+  },
+  {
+   "id": "2026-12-09-nemotron-03-low_latency",
+   "when": "2026-12-09T23:47:43+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, low latency",
+   "solution": "nemotron-3-streaming",
+   "recording": "03-board-room-hour",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 6,
+    "duration": 3648.95,
+    "model_load_seconds": 1.66,
+    "streaming_latency_ms": 1040,
+    "chunks": 5068,
+    "step_seconds": 0.72,
+    "chunk_seconds_median": 0.4088,
+    "chunk_seconds_p95": 0.5324,
+    "chunk_seconds_max": 1.0802,
+    "chunk_seconds_first10_mean": 0.0939,
+    "chunk_seconds_last10_mean": 0.4909,
+    "worst_extra_lag_seconds": 1.09,
+    "peak_memory_mb": 2073,
+    "compute_seconds": 2093.12,
+    "speed_times_real_time": 1.74,
+    "logit_frames": 364895,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/03-low_latency.json",
+   "notes": [],
+   "speakers": {
+    "wrong_speaker_percent": 1.85,
+    "wrong_words": 161,
+    "words": 8715,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 11.39,
+     "missed": 9.6,
+     "false_alarm": 0.63,
+     "confusion": 1.16
+    },
+    "collar_0.25": {
+     "der": 11.0,
+     "missed": 9.43,
+     "false_alarm": 0.43,
+     "confusion": 1.14
+    }
+   }
+  },
+  {
+   "id": "2026-12-09-nemotron-03-delay5s",
+   "when": "2026-12-09T23:54:56+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, delay5s",
+   "solution": "nemotron-3-streaming",
+   "recording": "03-board-room-hour",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 6,
+    "duration": 3648.95,
+    "model_load_seconds": 1.69,
+    "streaming_latency_ms": 5040,
+    "chunks": 815,
+    "step_seconds": 4.48,
+    "chunk_seconds_median": 0.4406,
+    "chunk_seconds_p95": 0.5576,
+    "chunk_seconds_max": 1.1164,
+    "chunk_seconds_first10_mean": 0.2979,
+    "chunk_seconds_last10_mean": 0.4347,
+    "worst_extra_lag_seconds": 1.116,
+    "peak_memory_mb": 2073,
+    "compute_seconds": 363.06,
+    "speed_times_real_time": 10.05,
+    "logit_frames": 364895,
+    "speakers_found": 6
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/03-delay5s.json",
+   "notes": [
+    "Found a sixth speaker (4 s of speech). 125 of the 168 wrong words are Helen's given to Priya, nearly all in the first ten minutes, before the model had heard Helen as a separate voice."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 1.93,
+    "wrong_words": 168,
+    "words": 8715,
+    "speakers_found": 6,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 6
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 11.54,
+     "missed": 9.75,
+     "false_alarm": 0.33,
+     "confusion": 1.47
+    },
+    "collar_0.25": {
+     "der": 11.16,
+     "missed": 9.6,
+     "false_alarm": 0.11,
+     "confusion": 1.44
+    }
+   }
+  },
+  {
+   "id": "2026-12-09-nemotron-streaming-thread-count",
+   "when": "2026-12-09T23:55:13+00:00",
+   "kind": "diarization-timing",
+   "name": "Nemotron streaming: how many threads it needs to keep up",
+   "solution": "nemotron-3-streaming",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session 3f764bbd",
+   "method": "Nemotron low_latency mode (0.72 s pieces) on the 2-minute board-room recording with 1 to 4 threads. A piece must be done in under 0.72 s to keep up. The per-run rows are in the speaker-separation table (02-low_latency-t1 to t4).",
+   "results": {
+    "runs": [
+     {
+      "threads": 1,
+      "piece_seconds_median": 1.1621,
+      "piece_seconds_p95": 1.7531,
+      "worst_lag_seconds": 74.2,
+      "times_real_time": 0.63,
+      "peak_memory_mb": 800
+     },
+     {
+      "threads": 2,
+      "piece_seconds_median": 0.6653,
+      "piece_seconds_p95": 0.9878,
+      "worst_lag_seconds": 5.7,
+      "times_real_time": 1.09,
+      "peak_memory_mb": 809
+     },
+     {
+      "threads": 3,
+      "piece_seconds_median": 0.5956,
+      "piece_seconds_p95": 0.9302,
+      "worst_lag_seconds": 3.4,
+      "times_real_time": 1.25,
+      "peak_memory_mb": 801
+     },
+     {
+      "threads": 4,
+      "piece_seconds_median": 0.486,
+      "piece_seconds_p95": 0.6598,
+      "worst_lag_seconds": 0.7,
+      "times_real_time": 1.55,
+      "peak_memory_mb": 816
+     }
+    ]
+   },
+   "notes": []
+  },
+  {
+   "id": "2026-12-09-nemotron-02-low_latency-t1",
+   "when": "2026-12-09T23:58:20+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, low latency",
+   "solution": "nemotron-3-streaming",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 1,
+    "duration": 112.14,
+    "model_load_seconds": 1.57,
+    "streaming_latency_ms": 1040,
+    "chunks": 156,
+    "step_seconds": 0.72,
+    "chunk_seconds_median": 1.1621,
+    "chunk_seconds_p95": 1.7531,
+    "chunk_seconds_max": 2.1038,
+    "chunk_seconds_first10_mean": 0.1899,
+    "chunk_seconds_last10_mean": 1.6625,
+    "worst_extra_lag_seconds": 74.243,
+    "peak_memory_mb": 800,
+    "compute_seconds": 176.88,
+    "speed_times_real_time": 0.63,
+    "logit_frames": 11214,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/02-low_latency-t1.json",
+   "notes": [],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 4.91,
+     "missed": 4.54,
+     "false_alarm": 0.26,
+     "confusion": 0.11
+    },
+    "collar_0.25": {
+     "der": 3.07,
+     "missed": 3.03,
+     "false_alarm": 0.0,
+     "confusion": 0.04
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-02-low_latency-t2",
+   "when": "2026-12-10T00:00:15+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, low latency",
+   "solution": "nemotron-3-streaming",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 2,
+    "duration": 112.14,
+    "model_load_seconds": 1.85,
+    "streaming_latency_ms": 1040,
+    "chunks": 156,
+    "step_seconds": 0.72,
+    "chunk_seconds_median": 0.6653,
+    "chunk_seconds_p95": 0.9878,
+    "chunk_seconds_max": 1.1228,
+    "chunk_seconds_first10_mean": 0.1906,
+    "chunk_seconds_last10_mean": 0.7369,
+    "worst_extra_lag_seconds": 5.732,
+    "peak_memory_mb": 809,
+    "compute_seconds": 103.06,
+    "speed_times_real_time": 1.09,
+    "logit_frames": 11214,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/02-low_latency-t2.json",
+   "notes": [],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 4.91,
+     "missed": 4.54,
+     "false_alarm": 0.26,
+     "confusion": 0.11
+    },
+    "collar_0.25": {
+     "der": 3.07,
+     "missed": 3.03,
+     "false_alarm": 0.0,
+     "confusion": 0.04
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-02-low_latency-t3",
+   "when": "2026-12-10T00:01:55+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, low latency",
+   "solution": "nemotron-3-streaming",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 3,
+    "duration": 112.14,
+    "model_load_seconds": 1.56,
+    "streaming_latency_ms": 1040,
+    "chunks": 156,
+    "step_seconds": 0.72,
+    "chunk_seconds_median": 0.5956,
+    "chunk_seconds_p95": 0.9302,
+    "chunk_seconds_max": 1.0288,
+    "chunk_seconds_first10_mean": 0.1193,
+    "chunk_seconds_last10_mean": 0.8357,
+    "worst_extra_lag_seconds": 3.43,
+    "peak_memory_mb": 801,
+    "compute_seconds": 89.84,
+    "speed_times_real_time": 1.25,
+    "logit_frames": 11214,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/02-low_latency-t3.json",
+   "notes": [],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 4.91,
+     "missed": 4.54,
+     "false_alarm": 0.26,
+     "confusion": 0.11
+    },
+    "collar_0.25": {
+     "der": 3.07,
+     "missed": 3.03,
+     "false_alarm": 0.0,
+     "confusion": 0.04
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-02-low_latency-t4",
+   "when": "2026-12-10T00:03:17+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, low latency",
+   "solution": "nemotron-3-streaming",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 4,
+    "duration": 112.14,
+    "model_load_seconds": 1.58,
+    "streaming_latency_ms": 1040,
+    "chunks": 156,
+    "step_seconds": 0.72,
+    "chunk_seconds_median": 0.486,
+    "chunk_seconds_p95": 0.6598,
+    "chunk_seconds_max": 0.7072,
+    "chunk_seconds_first10_mean": 0.1133,
+    "chunk_seconds_last10_mean": 0.5697,
+    "worst_extra_lag_seconds": 0.707,
+    "peak_memory_mb": 816,
+    "compute_seconds": 72.54,
+    "speed_times_real_time": 1.55,
+    "logit_frames": 11214,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/02-low_latency-t4.json",
+   "notes": [],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 4.91,
+     "missed": 4.54,
+     "false_alarm": 0.26,
+     "confusion": 0.11
+    },
+    "collar_0.25": {
+     "der": 3.07,
+     "missed": 3.03,
+     "false_alarm": 0.0,
+     "confusion": 0.04
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-02-low_latency-t6-loaded",
+   "when": "2026-12-10T00:05:57+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, low latency",
+   "solution": "nemotron-3-streaming",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 6,
+    "duration": 112.14,
+    "model_load_seconds": 1.83,
+    "streaming_latency_ms": 1040,
+    "chunks": 156,
+    "step_seconds": 0.72,
+    "chunk_seconds_median": 0.5297,
+    "chunk_seconds_p95": 0.8002,
+    "chunk_seconds_max": 0.9679,
+    "chunk_seconds_first10_mean": 0.1406,
+    "chunk_seconds_last10_mean": 0.5854,
+    "worst_extra_lag_seconds": 1.454,
+    "peak_memory_mb": 842,
+    "compute_seconds": 81.23,
+    "speed_times_real_time": 1.38,
+    "logit_frames": 11214,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/02-low_latency-t6-loaded.json",
+   "notes": [
+    "Run while caption_load.py kept the processor busy transcribing, as live captions would."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 4.91,
+     "missed": 4.54,
+     "false_alarm": 0.26,
+     "confusion": 0.11
+    },
+    "collar_0.25": {
+     "der": 3.07,
+     "missed": 3.03,
+     "false_alarm": 0.0,
+     "confusion": 0.04
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-02-low_latency-t4-loaded",
+   "when": "2026-12-10T00:07:56+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, low latency",
+   "solution": "nemotron-3-streaming",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 4,
+    "duration": 112.14,
+    "model_load_seconds": 1.99,
+    "streaming_latency_ms": 1040,
+    "chunks": 156,
+    "step_seconds": 0.72,
+    "chunk_seconds_median": 0.6804,
+    "chunk_seconds_p95": 0.9243,
+    "chunk_seconds_max": 1.1146,
+    "chunk_seconds_first10_mean": 0.1727,
+    "chunk_seconds_last10_mean": 0.7657,
+    "worst_extra_lag_seconds": 4.23,
+    "peak_memory_mb": 815,
+    "compute_seconds": 101.31,
+    "speed_times_real_time": 1.11,
+    "logit_frames": 11214,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/02-low_latency-t4-loaded.json",
+   "notes": [
+    "Run while caption_load.py kept the processor busy transcribing, as live captions would."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 4.91,
+     "missed": 4.54,
+     "false_alarm": 0.26,
+     "confusion": 0.11
+    },
+    "collar_0.25": {
+     "der": 3.07,
+     "missed": 3.03,
+     "false_alarm": 0.0,
+     "confusion": 0.04
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-02-delay5s-t2-loaded",
+   "when": "2026-12-10T00:08:39+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, delay5s",
+   "solution": "nemotron-3-streaming",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 2,
+    "duration": 112.14,
+    "model_load_seconds": 1.88,
+    "streaming_latency_ms": 5040,
+    "chunks": 25,
+    "step_seconds": 4.48,
+    "chunk_seconds_median": 1.1304,
+    "chunk_seconds_p95": 1.5419,
+    "chunk_seconds_max": 1.5967,
+    "chunk_seconds_first10_mean": 0.7906,
+    "chunk_seconds_last10_mean": 1.2789,
+    "worst_extra_lag_seconds": 1.597,
+    "peak_memory_mb": 806,
+    "compute_seconds": 26.96,
+    "speed_times_real_time": 4.16,
+    "logit_frames": 11214,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/02-delay5s-t2-loaded.json",
+   "notes": [
+    "Run while caption_load.py kept the processor busy transcribing, as live captions would."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 4.21,
+     "missed": 3.93,
+     "false_alarm": 0.28,
+     "confusion": 0.0
+    },
+    "collar_0.25": {
+     "der": 2.82,
+     "missed": 2.82,
+     "false_alarm": 0.0,
+     "confusion": 0.0
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-02-low_latency-t6-loaded2",
+   "when": "2026-12-10T00:10:22+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, low latency",
+   "solution": "nemotron-3-streaming",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 6,
+    "duration": 112.14,
+    "model_load_seconds": 1.77,
+    "streaming_latency_ms": 1040,
+    "chunks": 156,
+    "step_seconds": 0.72,
+    "chunk_seconds_median": 0.4809,
+    "chunk_seconds_p95": 0.7425,
+    "chunk_seconds_max": 1.0699,
+    "chunk_seconds_first10_mean": 0.1213,
+    "chunk_seconds_last10_mean": 0.4707,
+    "worst_extra_lag_seconds": 1.08,
+    "peak_memory_mb": 842,
+    "compute_seconds": 73.55,
+    "speed_times_real_time": 1.52,
+    "logit_frames": 11214,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/02-low_latency-t6-loaded2.json",
+   "notes": [
+    "Run while caption_load.py kept the processor busy transcribing, as live captions would."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 4.91,
+     "missed": 4.54,
+     "false_alarm": 0.26,
+     "confusion": 0.11
+    },
+    "collar_0.25": {
+     "der": 3.07,
+     "missed": 3.03,
+     "false_alarm": 0.0,
+     "confusion": 0.04
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-01-teams-call-baseline-0.2.9",
+   "kind": "pipeline",
+   "name": "Baseline at app 0.2.9, just before the speed-up",
+   "solution": "community-1-stock",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": "abeef78",
+   "when": "2026-12-10T00:12:53+00:00",
+   "app_version": "0.2.9",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 109.1,
+    "voiceprints": 3.6,
+    "transcribe": 18.4,
+    "total": 132.1
+   },
+   "times_recording_length": 1.072,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 4,
+     "speakers_detected": 3,
+     "words": 197,
+     "segments": 23,
+     "der_percent": {
+      "no_collar": {
+       "der": 17.31,
+       "missed": 3.28,
+       "false_alarm": 0.78,
+       "confusion": 13.25
+      },
+      "collar_0.25": {
+       "der": 10.61,
+       "missed": 0.81,
+       "false_alarm": 0.0,
+       "confusion": 9.8
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 4.26,
+    "errors": 14,
+    "reference_words": 329,
+    "wrong": 9,
+    "missing": 3,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 9.4,
+    "wrong_words": 30,
+    "words": 319,
+    "doubt_turns": 4,
+    "doubt_words": 24,
+    "wrong_words_in_doubt_turns": 24,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 1.88,
+     "wrong_words": 6
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/community-1-baseline/01-teams-call",
+   "notes": []
+  },
+  {
+   "id": "2026-12-10-02-board-room-baseline-0.2.9",
+   "kind": "pipeline",
+   "name": "Baseline at app 0.2.9, just before the speed-up",
+   "solution": "community-1-stock",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": "abeef78",
+   "when": "2026-12-10T00:14:50+00:00",
+   "app_version": "0.2.9",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 95.5,
+    "voiceprints": 4.9,
+    "transcribe": 14.4,
+    "total": 115.0
+   },
+   "times_recording_length": 1.026,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 2,
+     "speakers_detected": 5,
+     "words": 311,
+     "segments": 39,
+     "der_percent": {
+      "no_collar": {
+       "der": 11.99,
+       "missed": 4.74,
+       "false_alarm": 0.43,
+       "confusion": 6.82
+      },
+      "collar_0.25": {
+       "der": 7.54,
+       "missed": 2.58,
+       "false_alarm": 0.0,
+       "confusion": 4.96
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 3.47,
+    "errors": 11,
+    "reference_words": 317,
+    "wrong": 8,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 8.04,
+    "wrong_words": 25,
+    "words": 311,
+    "doubt_turns": 1,
+    "doubt_words": 12,
+    "wrong_words_in_doubt_turns": 12,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 4.18,
+     "wrong_words": 13
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/community-1-baseline/02-board-room",
+   "notes": []
+  },
+  {
+   "id": "2026-12-10-nemotron-03-offline-first600s",
+   "when": "2026-12-10T01:29:04+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, offline",
+   "solution": "nemotron-3-offline",
+   "recording": "03-board-room-hour",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 6,
+    "duration": 600.0,
+    "model_load_seconds": 2.87,
+    "peak_memory_mb": 2073,
+    "compute_seconds": 17.37,
+    "speed_times_real_time": 34.55,
+    "logit_frames": 60001,
+    "speakers_found": 4
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/03-offline-first600s.json",
+   "notes": [
+    "Only the start of the recording. Its output matched the whole-recording run frame for frame (largest difference 0.0), so the model's answer for a moment does not depend on later audio.",
+    "Helen and Priya shared a label for about the first 17 minutes."
+   ]
+  },
+  {
+   "id": "2026-12-10-nemotron-03-offline-first1500s",
+   "when": "2026-12-10T01:29:56+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, offline",
+   "solution": "nemotron-3-offline",
+   "recording": "03-board-room-hour",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 6,
+    "duration": 1500.0,
+    "model_load_seconds": 1.69,
+    "peak_memory_mb": 2073,
+    "compute_seconds": 37.44,
+    "speed_times_real_time": 40.06,
+    "logit_frames": 150001,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/03-offline-first1500s.json",
+   "notes": [
+    "Only the start of the recording. Its output matched the whole-recording run frame for frame (largest difference 0.0), so the model's answer for a moment does not depend on later audio.",
+    "Helen and Priya shared a label for about the first 17 minutes."
+   ]
+  },
+  {
+   "id": "2026-12-10-thread-layouts-stock-separation",
+   "when": "2026-12-10T01:33:00+00:00",
+   "kind": "diarization-timing",
+   "name": "Stock speaker separation: one process with all threads against several with fewer",
+   "solution": "community-1-stock",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session 8dad7e9c",
+   "method": "pyannote's pipeline on the 2-minute board-room microphone track (104 windows, 312 window-speaker pairs, 105 of them silent), 5 speakers given. Throughput is recordings finished per second against one process with 6 threads. Scripts: diar_worker.py and diar_driver.py in the 2026-12-10 speed-up archive.",
+   "results": {
+    "layouts": [
+     {
+      "processes": 1,
+      "threads_each": 6,
+      "seconds_each": "79.1",
+      "segmentation_s": 2.7,
+      "voice_vectors_s": 76.3,
+      "wall_seconds_with_loading": 102.8,
+      "throughput": 1.0
+     },
+     {
+      "processes": 2,
+      "threads_each": 3,
+      "seconds_each": "131.5, 131.4",
+      "wall_seconds_with_loading": 144.0,
+      "throughput": 1.2
+     },
+     {
+      "processes": 3,
+      "threads_each": 2,
+      "seconds_each": "212.3, 212.1, 213.6",
+      "wall_seconds_with_loading": 238.5,
+      "throughput": 1.11
+     },
+     {
+      "processes": 1,
+      "threads_each": 12,
+      "seconds_each": "77.0",
+      "wall_seconds_with_loading": 90.4,
+      "throughput": 1.03
+     }
+    ]
+   },
+   "notes": [
+    "Another session was running Nemotron on the hour recording at the same time (its results are stamped 01:28 and 01:48 UTC), so every figure here may be slow and the ratios are approximate."
+   ],
+   "commit": "abeef78",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   }
+  },
+  {
+   "id": "2026-12-10-parakeet-batch-and-threads",
+   "when": "2026-12-10T01:44:37+00:00",
+   "kind": "component-timing",
+   "name": "Parakeet speech to text: batch size and thread count",
+   "solution": null,
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session 8dad7e9c",
+   "method": "Parakeet TDT 0.6B v2 (fp32, onnx-asr) on 30 speech pieces totalling 95.4 s, found by the voice-activity detector. Every layout produced the same 610 tokens. Script: asr_bench.py in the 2026-12-10 speed-up archive.",
+   "results": {
+    "layouts": [
+     {
+      "threads": "default",
+      "batch": 1,
+      "seconds": 12.0
+     },
+     {
+      "threads": "default",
+      "batch": 4,
+      "seconds": 9.4
+     },
+     {
+      "threads": "default",
+      "batch": 8,
+      "seconds": 9.9
+     },
+     {
+      "threads": 6,
+      "batch": 1,
+      "seconds": 10.0
+     },
+     {
+      "threads": 6,
+      "batch": 4,
+      "seconds": 8.5
+     },
+     {
+      "threads": 6,
+      "batch": 8,
+      "seconds": 8.9
+     },
+     {
+      "threads": 3,
+      "batch": 1,
+      "seconds": 12.5
+     },
+     {
+      "threads": 12,
+      "batch": 1,
+      "seconds": 14.3
+     }
+    ]
+   },
+   "notes": [
+    "Run a few minutes after the thread-layout test; the other session's Nemotron run may still have been going."
+   ],
+   "commit": "abeef78",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-two-pass",
+   "when": "2026-12-10T01:48:05+00:00",
+   "kind": "diarization-timing",
+   "name": "Nemotron two-pass: time and effect",
+   "solution": "nemotron-3-two-pass",
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session 3f764bbd",
+   "method": "two_pass.py: the recording is run twice, the second pass starting with the first pass's speaker memory.",
+   "results": {
+    "runs": [
+     {
+      "recording": "03-board-room-hour",
+      "pass_1_seconds": 195.7,
+      "pass_2_seconds": 126.5,
+      "wrong_speaker_percent_pass_1": 2.48,
+      "wrong_speaker_percent_pass_2": 0.17,
+      "wrong_words_pass_2": 15
+     },
+     {
+      "recording": "02-board-room",
+      "pass_1_seconds": 3.0,
+      "pass_2_seconds": 3.1,
+      "wrong_speaker_percent_pass_1": 0.0,
+      "wrong_speaker_percent_pass_2": 0.0
+     },
+     {
+      "recording": "01-teams-call (system track)",
+      "pass_1_seconds": 3.2,
+      "pass_2_seconds": 3.3,
+      "wrong_speaker_percent_pass_1": 0.0,
+      "wrong_speaker_percent_pass_2": 0.0
+     }
+    ]
+   },
+   "notes": [
+    "Another session's tests on this PC overlapped the hour run (the thread-layout test, 01:33 to about 01:41 UTC), so its times may be slow."
+   ]
+  },
+  {
+   "id": "2026-12-10-nemotron-03-two-pass1",
+   "when": "2026-12-10T01:52:26+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, two-pass, pass 1",
+   "solution": "nemotron-3-two-pass",
+   "recording": "03-board-room-hour",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "compute_seconds": 195.73,
+    "speed_times_real_time": 18.64,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/03-two-pass1.json",
+   "notes": [
+    "two_pass.py."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 2.48,
+    "wrong_words": 216,
+    "words": 8715,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 11.61,
+     "missed": 9.1,
+     "false_alarm": 0.66,
+     "confusion": 1.85
+    },
+    "collar_0.25": {
+     "der": 11.21,
+     "missed": 9.0,
+     "false_alarm": 0.39,
+     "confusion": 1.83
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-03-two-pass2",
+   "when": "2026-12-10T01:54:32+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, two-pass, pass 2",
+   "solution": "nemotron-3-two-pass",
+   "recording": "03-board-room-hour",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "compute_seconds": 126.5,
+    "speed_times_real_time": 28.85,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/03-two-pass2.json",
+   "notes": [
+    "two_pass.py.",
+    "The 15 wrong words are Priya's given to Helen, in three places."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 0.17,
+    "wrong_words": 15,
+    "words": 8715,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 9.52,
+     "missed": 9.01,
+     "false_alarm": 0.35,
+     "confusion": 0.16
+    },
+    "collar_0.25": {
+     "der": 9.12,
+     "missed": 8.91,
+     "false_alarm": 0.06,
+     "confusion": 0.15
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-02-two-pass1",
+   "when": "2026-12-10T01:54:48+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, two-pass, pass 1",
+   "solution": "nemotron-3-two-pass",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "compute_seconds": 3.02,
+    "speed_times_real_time": 37.1,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/02-two-pass1.json",
+   "notes": [
+    "two_pass.py."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 4.29,
+     "missed": 3.92,
+     "false_alarm": 0.37,
+     "confusion": 0.0
+    },
+    "collar_0.25": {
+     "der": 2.78,
+     "missed": 2.78,
+     "false_alarm": 0.0,
+     "confusion": 0.0
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-02-two-pass2",
+   "when": "2026-12-10T01:54:51+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, two-pass, pass 2",
+   "solution": "nemotron-3-two-pass",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "compute_seconds": 3.11,
+    "speed_times_real_time": 36.05,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/02-two-pass2.json",
+   "notes": [
+    "two_pass.py."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 4.25,
+     "missed": 3.72,
+     "false_alarm": 0.54,
+     "confusion": 0.0
+    },
+    "collar_0.25": {
+     "der": 2.69,
+     "missed": 2.69,
+     "false_alarm": 0.0,
+     "confusion": 0.0
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-01-two-pass1",
+   "when": "2026-12-10T01:55:05+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, two-pass, pass 1",
+   "solution": "nemotron-3-two-pass",
+   "recording": "01-teams-call",
+   "track": "system",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "compute_seconds": 3.17,
+    "speed_times_real_time": 38.88,
+    "speakers_found": 3
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/01-two-pass1.json",
+   "notes": [
+    "two_pass.py."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 197,
+    "speakers_found": 3,
+    "speakers_in_reference": 3,
+    "speakers_given_words": 3
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 1.73,
+     "missed": 1.1,
+     "false_alarm": 0.63,
+     "confusion": 0.0
+    },
+    "collar_0.25": {
+     "der": 0.0,
+     "missed": 0.0,
+     "false_alarm": 0.0,
+     "confusion": 0.0
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-01-two-pass2",
+   "when": "2026-12-10T01:55:08+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, two-pass, pass 2",
+   "solution": "nemotron-3-two-pass",
+   "recording": "01-teams-call",
+   "track": "system",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "compute_seconds": 3.26,
+    "speed_times_real_time": 37.77,
+    "speakers_found": 3
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/01-two-pass2.json",
+   "notes": [
+    "two_pass.py."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 197,
+    "speakers_found": 3,
+    "speakers_in_reference": 3,
+    "speakers_given_words": 3
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 1.77,
+     "missed": 1.11,
+     "false_alarm": 0.66,
+     "confusion": 0.0
+    },
+    "collar_0.25": {
+     "der": 0.0,
+     "missed": 0.0,
+     "false_alarm": 0.0,
+     "confusion": 0.0
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-onnx-embedding-swap-trial",
+   "when": "2026-12-10T02:10:00+00:00",
+   "kind": "diarization-timing",
+   "name": "Speaker separation: voice network swapped for pyannote's ONNX class",
+   "solution": "community-1-onnx-embedding-swap",
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session a570dbd4",
+   "method": "Speaker separation only, with the stock pipeline and then with only its voice network replaced by pyannote's ONNX WeSpeaker class. Scripts: bench_torch.py, bench_swap.py and compare.py in the 2026-12-10 ONNX swap archive; each run's segments are kept beside them.",
+   "results": {
+    "runs": [
+     {
+      "recording": "01-teams-call (system)",
+      "variant": "stock, PyTorch, through the test harness",
+      "seconds_each_run": "90.83",
+      "segmentation_s": 2.47,
+      "voice_vectors_s": 88.14,
+      "clustering_and_rest_s": 0.22,
+      "speakers": 3,
+      "segments": 23,
+      "der_percent": 17.31,
+      "file": "swap-torch-01.json"
+     },
+     {
+      "recording": "02-board-room (mic)",
+      "variant": "stock, PyTorch, through the test harness",
+      "seconds_each_run": "76.47",
+      "segmentation_s": 2.29,
+      "voice_vectors_s": 74.07,
+      "clustering_and_rest_s": 0.09,
+      "speakers": 5,
+      "segments": 39,
+      "der_percent": 11.99,
+      "file": "swap-torch-02.json"
+     },
+     {
+      "recording": "01-teams-call (system)",
+      "variant": "stock, PyTorch, called directly",
+      "seconds_each_run": "86.33, 84.52",
+      "segmentation_s": null,
+      "voice_vectors_s": null,
+      "clustering_and_rest_s": null,
+      "speakers": 3,
+      "segments": 23,
+      "der_percent": 17.31,
+      "file": "torch-01.json"
+     },
+     {
+      "recording": "02-board-room (mic)",
+      "variant": "stock, PyTorch, called directly",
+      "seconds_each_run": "95.79, 100.24",
+      "segmentation_s": null,
+      "voice_vectors_s": null,
+      "clustering_and_rest_s": null,
+      "speakers": 5,
+      "segments": 39,
+      "der_percent": 11.99,
+      "file": "torch-02.json"
+     },
+     {
+      "recording": "01-teams-call (system)",
+      "variant": "voice network on ONNX Runtime",
+      "seconds_each_run": "12.23, 12.06, 12.11",
+      "segmentation_s": 2.37,
+      "voice_vectors_s": 9.64,
+      "clustering_and_rest_s": 0.21,
+      "speakers": 3,
+      "segments": 24,
+      "der_percent": 16.41,
+      "file": "swap-onnx-01.json"
+     },
+     {
+      "recording": "02-board-room (mic)",
+      "variant": "voice network on ONNX Runtime",
+      "seconds_each_run": "15.11, 14.75, 14.82",
+      "segmentation_s": 2.23,
+      "voice_vectors_s": 12.77,
+      "clustering_and_rest_s": 0.11,
+      "speakers": 5,
+      "segments": 39,
+      "der_percent": 11.99,
+      "file": "swap-onnx-02.json"
+     },
+     {
+      "recording": "03-board-room-hour (mic)",
+      "variant": "voice network on ONNX Runtime",
+      "seconds_each_run": "549.84",
+      "segmentation_s": 67.16,
+      "voice_vectors_s": 470.95,
+      "clustering_and_rest_s": 11.55,
+      "speakers": 5,
+      "segments": 1368,
+      "der_percent": 13.26,
+      "file": "swap-onnx-03.json"
+     }
+    ],
+    "voice_vector_match_between_runtimes": "cosine 0.9999998 or better"
+   },
+   "notes": [
+    "That session measured the swap's labels as differing from stock by 0%, 1.2% and 0.3% of speech time on the three recordings.",
+    "Another job shared the processor for part of the hour run (549.8 s).",
+    "The same session's four Nemotron whole-recording runs are in the speaker-separation table (offline-repeat-01 to -03)."
+   ],
+   "commit": "abeef78",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-offline-repeat-01",
+   "when": "2026-12-10T02:15:02+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, offline",
+   "solution": "nemotron-3-offline",
+   "recording": "01-teams-call",
+   "track": "system",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 6,
+    "duration": 123.21,
+    "model_load_seconds": 0.65,
+    "peak_memory_mb": 863,
+    "compute_seconds": 3.68,
+    "speed_times_real_time": 33.5,
+    "logit_frames": 12322,
+    "speakers_found": 3
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-onnx-swap-trial/out/nemotron-01.json",
+   "notes": [],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 197,
+    "speakers_found": 3,
+    "speakers_in_reference": 3,
+    "speakers_given_words": 3
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 1.73,
+     "missed": 1.1,
+     "false_alarm": 0.63,
+     "confusion": 0.0
+    },
+    "collar_0.25": {
+     "der": 0.0,
+     "missed": 0.0,
+     "false_alarm": 0.0,
+     "confusion": 0.0
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-offline-repeat-02",
+   "when": "2026-12-10T02:15:19+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, offline",
+   "solution": "nemotron-3-offline",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 6,
+    "duration": 112.14,
+    "model_load_seconds": 0.76,
+    "peak_memory_mb": 830,
+    "compute_seconds": 3.7,
+    "speed_times_real_time": 30.28,
+    "logit_frames": 11215,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-onnx-swap-trial/out/nemotron-02.json",
+   "notes": [],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 4.29,
+     "missed": 3.92,
+     "false_alarm": 0.37,
+     "confusion": 0.0
+    },
+    "collar_0.25": {
+     "der": 2.78,
+     "missed": 2.78,
+     "false_alarm": 0.0,
+     "confusion": 0.0
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-offline-repeat-02b",
+   "when": "2026-12-10T02:15:35+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, offline",
+   "solution": "nemotron-3-offline",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 6,
+    "duration": 112.14,
+    "model_load_seconds": 0.76,
+    "peak_memory_mb": 830,
+    "compute_seconds": 3.48,
+    "speed_times_real_time": 32.24,
+    "logit_frames": 11215,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-onnx-swap-trial/out/nemotron-02b.json",
+   "notes": [],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 4.29,
+     "missed": 3.92,
+     "false_alarm": 0.37,
+     "confusion": 0.0
+    },
+    "collar_0.25": {
+     "der": 2.78,
+     "missed": 2.78,
+     "false_alarm": 0.0,
+     "confusion": 0.0
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-offline-repeat-03",
+   "when": "2026-12-10T02:18:07+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, offline",
+   "solution": "nemotron-3-offline",
+   "recording": "03-board-room-hour",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "threads": 6,
+    "duration": 3648.95,
+    "model_load_seconds": 0.8,
+    "peak_memory_mb": 3690,
+    "compute_seconds": 135.89,
+    "speed_times_real_time": 26.85,
+    "logit_frames": 364896,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-onnx-swap-trial/out/nemotron-03.json",
+   "notes": [],
+   "speakers": {
+    "wrong_speaker_percent": 2.48,
+    "wrong_words": 216,
+    "words": 8715,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 11.61,
+     "missed": 9.1,
+     "false_alarm": 0.66,
+     "confusion": 1.85
+    },
+    "collar_0.25": {
+     "der": 11.21,
+     "missed": 9.0,
+     "false_alarm": 0.39,
+     "confusion": 1.83
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-03-twop-pass1",
+   "when": "2026-12-10T02:21:04+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, two-pass (pieces second pass), pass 1",
+   "solution": "nemotron-3-two-pass",
+   "recording": "03-board-room-hour",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "compute_seconds": 108.76,
+    "speed_times_real_time": 33.55,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/03-twoP-pass1.json",
+   "notes": [
+    "two_pass_builtin.py, second pass fed piece by piece."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 2.48,
+    "wrong_words": 216,
+    "words": 8715,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 11.61,
+     "missed": 9.1,
+     "false_alarm": 0.66,
+     "confusion": 1.85
+    },
+    "collar_0.25": {
+     "der": 11.21,
+     "missed": 9.0,
+     "false_alarm": 0.39,
+     "confusion": 1.83
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-03-twop-pass2",
+   "when": "2026-12-10T02:24:05+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, two-pass (pieces second pass), pass 2",
+   "solution": "nemotron-3-two-pass",
+   "recording": "03-board-room-hour",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "compute_seconds": 180.39,
+    "speed_times_real_time": 20.23,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/03-twoP-pass2.json",
+   "notes": [
+    "two_pass_builtin.py, second pass fed piece by piece."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 0.17,
+    "wrong_words": 15,
+    "words": 8715,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 9.52,
+     "missed": 9.01,
+     "false_alarm": 0.35,
+     "confusion": 0.16
+    },
+    "collar_0.25": {
+     "der": 9.12,
+     "missed": 8.91,
+     "false_alarm": 0.06,
+     "confusion": 0.15
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-02-twob-pass1",
+   "when": "2026-12-10T02:24:28+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, two-pass (builtin second pass), pass 1",
+   "solution": "nemotron-3-two-pass",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "compute_seconds": 2.78,
+    "speed_times_real_time": 40.33,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/02-twoB-pass1.json",
+   "notes": [
+    "two_pass_builtin.py, second pass through the model's own whole-recording path."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 4.29,
+     "missed": 3.92,
+     "false_alarm": 0.37,
+     "confusion": 0.0
+    },
+    "collar_0.25": {
+     "der": 2.78,
+     "missed": 2.78,
+     "false_alarm": 0.0,
+     "confusion": 0.0
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-02-twob-pass2",
+   "when": "2026-12-10T02:24:31+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, two-pass (builtin second pass), pass 2",
+   "solution": "nemotron-3-two-pass",
+   "recording": "02-board-room",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "compute_seconds": 3.03,
+    "speed_times_real_time": 37.02,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/02-twoB-pass2.json",
+   "notes": [
+    "two_pass_builtin.py, second pass through the model's own whole-recording path."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 4.25,
+     "missed": 3.72,
+     "false_alarm": 0.54,
+     "confusion": 0.0
+    },
+    "collar_0.25": {
+     "der": 2.69,
+     "missed": 2.69,
+     "false_alarm": 0.0,
+     "confusion": 0.0
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-01-twob-pass1",
+   "when": "2026-12-10T02:24:44+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, two-pass (builtin second pass), pass 1",
+   "solution": "nemotron-3-two-pass",
+   "recording": "01-teams-call",
+   "track": "system",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "compute_seconds": 2.77,
+    "speed_times_real_time": 44.42,
+    "speakers_found": 3
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/01-twoB-pass1.json",
+   "notes": [
+    "two_pass_builtin.py, second pass through the model's own whole-recording path."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 197,
+    "speakers_found": 3,
+    "speakers_in_reference": 3,
+    "speakers_given_words": 3
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 1.73,
+     "missed": 1.1,
+     "false_alarm": 0.63,
+     "confusion": 0.0
+    },
+    "collar_0.25": {
+     "der": 0.0,
+     "missed": 0.0,
+     "false_alarm": 0.0,
+     "confusion": 0.0
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-01-twob-pass2",
+   "when": "2026-12-10T02:24:47+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, two-pass (builtin second pass), pass 2",
+   "solution": "nemotron-3-two-pass",
+   "recording": "01-teams-call",
+   "track": "system",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "compute_seconds": 2.96,
+    "speed_times_real_time": 41.65,
+    "speakers_found": 3
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/01-twoB-pass2.json",
+   "notes": [
+    "two_pass_builtin.py, second pass through the model's own whole-recording path."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 197,
+    "speakers_found": 3,
+    "speakers_in_reference": 3,
+    "speakers_given_words": 3
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 1.77,
+     "missed": 1.11,
+     "false_alarm": 0.66,
+     "confusion": 0.0
+    },
+    "collar_0.25": {
+     "der": 0.0,
+     "missed": 0.0,
+     "false_alarm": 0.0,
+     "confusion": 0.0
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-03-twob-pass1",
+   "when": "2026-12-10T02:38:50+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, two-pass (builtin second pass), pass 1",
+   "solution": "nemotron-3-two-pass",
+   "recording": "03-board-room-hour",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "compute_seconds": 135.3,
+    "speed_times_real_time": 26.97,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/03-twoB-pass1.json",
+   "notes": [
+    "two_pass_builtin.py, second pass through the model's own whole-recording path."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 2.48,
+    "wrong_words": 216,
+    "words": 8715,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 11.61,
+     "missed": 9.1,
+     "false_alarm": 0.66,
+     "confusion": 1.85
+    },
+    "collar_0.25": {
+     "der": 11.21,
+     "missed": 9.0,
+     "false_alarm": 0.39,
+     "confusion": 1.83
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-03-twob-pass2",
+   "when": "2026-12-10T02:40:54+00:00",
+   "kind": "diarization-only",
+   "name": "Nemotron 3, two-pass (builtin second pass), pass 2",
+   "solution": "nemotron-3-two-pass",
+   "recording": "03-board-room-hour",
+   "track": "mic",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "segments kept; timings as measured then, scores worked out again on 2026-12-10",
+   "timing": {
+    "compute_seconds": 123.62,
+    "speed_times_real_time": 29.52,
+    "speakers_found": 5
+   },
+   "raw": "test-data/benchmark-runs/2026-12-10-nemotron/nemotron-out/03-twoB-pass2.json",
+   "notes": [
+    "two_pass_builtin.py, second pass through the model's own whole-recording path."
+   ],
+   "speakers": {
+    "wrong_speaker_percent": 0.17,
+    "wrong_words": 15,
+    "words": 8715,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "speakers_given_words": 5
+   },
+   "der_percent": {
+    "no_collar": {
+     "der": 9.52,
+     "missed": 9.01,
+     "false_alarm": 0.35,
+     "confusion": 0.16
+    },
+    "collar_0.25": {
+     "der": 9.12,
+     "missed": 8.91,
+     "false_alarm": 0.06,
+     "confusion": 0.15
+    }
+   }
+  },
+  {
+   "id": "2026-12-10-nemotron-two-pass-builtin-timing",
+   "when": "2026-12-10T02:46:14+00:00",
+   "kind": "diarization-timing",
+   "name": "Nemotron two-pass through the model's own whole-recording path: time under load",
+   "solution": "nemotron-3-two-pass",
+   "recording": "03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session 3f764bbd",
+   "method": "two_pass_builtin.py --second builtin on the hour recording, run twice while other programs were using the processor.",
+   "results": {
+    "runs": [
+     {
+      "prepare_audio_seconds": 4.1,
+      "pass_1_seconds": 185.8,
+      "pass_2_seconds": 296.0,
+      "total_seconds": 485.8,
+      "cores_busy_elsewhere": "7 to 9",
+      "peak_memory_mb": 3696
+     },
+     {
+      "prepare_audio_seconds": 4.0,
+      "pass_1_seconds": 135.3,
+      "pass_2_seconds": 123.6,
+      "total_seconds": 262.9,
+      "cores_busy_elsewhere": "5 to 7",
+      "peak_memory_mb": 3696
+     }
+    ]
+   },
+   "notes": [
+    "Neither run had the PC to itself, so both overstate the time."
+   ]
+  },
+  {
+   "id": "2026-12-10-03-board-room-hour-diarize-fast-branch",
+   "when": "2026-12-10T03:17:46+00:00",
+   "kind": "pipeline",
+   "name": "The other build of the same speed-up (branch faster-speaker-separation)",
+   "solution": "community-1-diarize-fast",
+   "recording": "03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the message of commit bfa1591, written by another session",
+   "seconds": {
+    "diarize": 558.0,
+    "total": 954.0
+   },
+   "times_recording_length": 0.261,
+   "commit": "bfa1591",
+   "raw": null,
+   "notes": [
+    "The commit message gives minutes: speaker separation 9.3 (47.5 before), the whole meeting 15.9 (54.0 before), all 1,374 speaker segments identical to stock. The seconds here are those minutes times 60.",
+    "No word or speaker scores were reported, and no raw output was kept in the archive."
+   ]
+  },
+  {
+   "id": "2026-12-10-voice-network-pytorch-against-onnx",
+   "when": "2026-12-10T03:53:39+00:00",
+   "kind": "component-timing",
+   "name": "Voice network (WeSpeaker ResNet34): PyTorch against ONNX Runtime",
+   "solution": null,
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session 8dad7e9c",
+   "method": "The network's backbone timed on 16 ten-second pieces, and its output compared between the two runtimes. Scripts: backbone_check.py and backbone_random.py in the 2026-12-10 speed-up archive.",
+   "results": {
+    "features_ms_per_piece": 5.4,
+    "pytorch_ms_per_piece": {
+     "batch 16": 297
+    },
+    "onnx_runtime_ms_per_piece": {
+     "batch 1": 130,
+     "batch 2": 136,
+     "batch 4": 138,
+     "batch 8": 142,
+     "batch 16": 145
+    },
+    "largest_difference": {
+     "backbone output": 8.29e-06,
+     "final voice vector": 8.05e-07,
+     "on noise of 1, 3, 10 and 27 s": "2e-06 to 5e-06",
+     "segmentation network": 2.7e-05
+    },
+    "silent_speaker_slot": "the vector is exactly the last layer's bias in both, which is what the pipeline now fills in without running the network"
+   },
+   "notes": [
+    "ONNX Runtime is about 2.3 times faster per piece and fastest one piece at a time."
+   ],
+   "commit": "abeef78 + the speed-up, before it was committed (branch speed-up-and-test-record)",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   }
+  },
+  {
+   "id": "2026-12-10-speed-up-steps-compared",
+   "when": "2026-12-10T03:59:55+00:00",
+   "kind": "diarization-timing",
+   "name": "Speaker separation: each step of the speed-up against stock",
+   "solution": null,
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session 8dad7e9c",
+   "method": "Speaker separation only, on the 2-minute board-room microphone track, 5 speakers given, model already loaded. Voice vectors and speaker segments compared with stock. Script: equiv.py in the 2026-12-10 speed-up archive.",
+   "results": {
+    "variants": [
+     {
+      "variant": "stock",
+      "solution": "community-1-stock",
+      "seconds": 79.1,
+      "segmentation_s": 2.4,
+      "voice_vectors_s": 76.6,
+      "windows": 104,
+      "segments": 39,
+      "largest_vector_difference_from_stock": 0
+     },
+     {
+      "variant": "shared windows, PyTorch, step 0.1",
+      "solution": "community-1-shared-windows",
+      "seconds": 20.8,
+      "segmentation_s": 2.2,
+      "voice_vectors_s": 18.5,
+      "windows": 104,
+      "segments": 39,
+      "largest_vector_difference_from_stock": 1.31e-06,
+      "segments_identical_to_stock": true
+     },
+     {
+      "variant": "shared windows, ONNX Runtime, step 0.1",
+      "solution": "community-1-onnx-step-0.1",
+      "seconds": 15.7,
+      "segmentation_s": 1.5,
+      "voice_vectors_s": 14.1,
+      "windows": 104,
+      "segments": 39,
+      "largest_vector_difference_from_stock": 1.91e-06,
+      "segments_identical_to_stock": true
+     },
+     {
+      "variant": "shared windows, ONNX Runtime, step 0.2",
+      "solution": "community-1-onnx-step-0.2",
+      "seconds": 8.1,
+      "segmentation_s": 0.8,
+      "voice_vectors_s": 7.2,
+      "windows": 53,
+      "segments": 39
+     }
+    ]
+   },
+   "notes": [
+    "All four found 5 speakers."
+   ],
+   "commit": "abeef78 + the speed-up, before it was committed (branch speed-up-and-test-record)",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   }
+  },
+  {
+   "id": "2026-12-10-02-board-room-onnx-step-0.1",
+   "kind": "pipeline",
+   "name": "ONNX Runtime, shared windows, 1-second step",
+   "solution": "community-1-onnx-step-0.1",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": "abeef78 + the speed-up, before it was committed (branch speed-up-and-test-record)",
+   "when": "2026-12-10T04:01:55+00:00",
+   "app_version": "0.2.9",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "diarizer_settings": {
+     "runtime": "onnxruntime",
+     "step": 0.1
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 29.1,
+    "voiceprints": 3.3,
+    "transcribe": 12.7,
+    "total": 45.3
+   },
+   "times_recording_length": 0.404,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 2,
+     "speakers_detected": 5,
+     "words": 311,
+     "segments": 39,
+     "der_percent": {
+      "no_collar": {
+       "der": 11.99,
+       "missed": 4.74,
+       "false_alarm": 0.43,
+       "confusion": 6.82
+      },
+      "collar_0.25": {
+       "der": 7.54,
+       "missed": 2.58,
+       "false_alarm": 0.0,
+       "confusion": 4.96
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 3.47,
+    "errors": 11,
+    "reference_words": 317,
+    "wrong": 8,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 8.04,
+    "wrong_words": 25,
+    "words": 311,
+    "doubt_turns": 1,
+    "doubt_words": 12,
+    "wrong_words_in_doubt_turns": 12,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 4.18,
+     "wrong_words": 13
+    }
+   },
+   "peak_memory_gb": 4.06,
+   "raw": "test-data/benchmark-runs/2026-12-10-speed-up/runs/02-board-room--onnx-step0.1",
+   "notes": [
+    "Speaker segments identical to the 1 Dec baseline (39 segments)."
+   ],
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   }
+  },
+  {
+   "id": "2026-12-10-03-board-room-hour-onnx-step-0.1",
+   "kind": "pipeline",
+   "name": "ONNX Runtime, shared windows, 1-second step",
+   "solution": "community-1-onnx-step-0.1",
+   "recording": "03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": "abeef78 + the speed-up, before it was committed (branch speed-up-and-test-record)",
+   "when": "2026-12-10T04:17:03+00:00",
+   "app_version": "0.2.9",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "diarizer_settings": {
+     "runtime": "onnxruntime",
+     "step": 0.1
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 3648.95,
+   "seconds": {
+    "load": 4.7,
+    "diarize": 562.1,
+    "voiceprints": 59.9,
+    "transcribe": 265.4,
+    "total": 892.3
+   },
+   "times_recording_length": 0.245,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 3648.95,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 30,
+     "speakers_detected": 5,
+     "words": 8725,
+     "segments": 1374,
+     "der_percent": {
+      "no_collar": {
+       "der": 13.15,
+       "missed": 9.96,
+       "false_alarm": 0.27,
+       "confusion": 2.92
+      },
+      "collar_0.25": {
+       "der": 11.42,
+       "missed": 9.22,
+       "false_alarm": 0.0,
+       "confusion": 2.19
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 3648.95
+    }
+   },
+   "words": {
+    "wer_percent": 3.5,
+    "errors": 313,
+    "reference_words": 8932,
+    "wrong": 172,
+    "missing": 87,
+    "extra": 54
+   },
+   "speakers": {
+    "wrong_speaker_percent": 3.23,
+    "wrong_words": 282,
+    "words": 8725,
+    "doubt_turns": 28,
+    "doubt_words": 158,
+    "wrong_words_in_doubt_turns": 158,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 1.42,
+     "wrong_words": 124
+    }
+   },
+   "peak_memory_gb": 4.75,
+   "raw": "test-data/benchmark-runs/2026-12-10-speed-up/runs/03-board-room-hour--onnx-step0.1",
+   "notes": [
+    "Speaker segments identical to the 1 Dec baseline: 1,374 segments, 0.0% disagreement.",
+    "Text differs from that baseline in 12 places, all its vocabulary corrections; same 533 turns and speakers."
+   ],
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   }
+  },
+  {
+   "id": "2026-12-10-03-board-room-hour-onnx-step-0.2",
+   "kind": "pipeline",
+   "name": "ONNX Runtime, shared windows, 2-second step",
+   "solution": "community-1-onnx-step-0.2",
+   "recording": "03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "raw output kept; scored again on 2026-12-10 with scripts/score.py as at commit abeef78",
+   "commit": "abeef78 + the speed-up, before it was committed (branch speed-up-and-test-record)",
+   "when": "2026-12-10T04:27:11+00:00",
+   "app_version": "0.2.9",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "diarizer_settings": {
+     "runtime": "onnxruntime",
+     "step": 0.2
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 3648.95,
+   "seconds": {
+    "load": 4.5,
+    "diarize": 288.5,
+    "voiceprints": 62.8,
+    "transcribe": 247.8,
+    "total": 603.9
+   },
+   "times_recording_length": 0.165,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 3648.95,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 23,
+     "speakers_detected": 5,
+     "words": 8744,
+     "segments": 1363,
+     "der_percent": {
+      "no_collar": {
+       "der": 12.72,
+       "missed": 9.66,
+       "false_alarm": 0.31,
+       "confusion": 2.75
+      },
+      "collar_0.25": {
+       "der": 11.02,
+       "missed": 8.94,
+       "false_alarm": 0.0,
+       "confusion": 2.07
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 3648.95
+    }
+   },
+   "words": {
+    "wer_percent": 3.48,
+    "errors": 311,
+    "reference_words": 8932,
+    "wrong": 180,
+    "missing": 76,
+    "extra": 55
+   },
+   "speakers": {
+    "wrong_speaker_percent": 3.06,
+    "wrong_words": 268,
+    "words": 8744,
+    "doubt_turns": 22,
+    "doubt_words": 117,
+    "wrong_words_in_doubt_turns": 117,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 1.73,
+     "wrong_words": 151
+    }
+   },
+   "peak_memory_gb": 4.68,
+   "raw": "test-data/benchmark-runs/2026-12-10-speed-up/runs/03-board-room-hour--onnx-step0.2",
+   "notes": [
+    "Disagrees with the 1 Dec baseline on 1.49% of speech time; 1,363 segments against 1,374."
+   ],
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   }
+  },
+  {
+   "id": "2026-12-10-test-suite-after-speed-up",
+   "when": "2026-12-10T04:31:49+00:00",
+   "kind": "test-suite",
+   "name": "Automated tests after the speed-up",
+   "solution": null,
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "copied from the log of session 8dad7e9c",
+   "method": "`pytest` on the whole suite, then on tests/test_diarize.py alone.",
+   "results": {
+    "whole_suite": "212 passed in 250.67 s",
+    "tests/test_diarize.py": "5 passed in 29.91 s"
+   },
+   "notes": [],
+   "commit": "abeef78 + the speed-up, before it was committed (branch speed-up-and-test-record)",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   }
+  },
+  {
+   "id": "2026-12-10-01-teams-call-onnx-runtime-shared-windows-2-second-step",
+   "kind": "pipeline",
+   "name": "ONNX Runtime, shared windows, 2-second step",
+   "solution": "community-1-onnx-step-0.2",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "abeef78 + uncommitted changes (the speed-up, not yet committed)",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-10T04:53:24+00:00",
+   "app_version": "0.2.9",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "diarizer_settings": {
+     "runtime": "onnxruntime",
+     "step": 0.2
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.3,
+    "diarize": 52.5,
+    "voiceprints": 7.1,
+    "transcribe": 55.6,
+    "total": 116.6
+   },
+   "times_recording_length": 0.946,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 2,
+     "speakers_detected": 3,
+     "words": 182,
+     "segments": 34,
+     "der_percent": {
+      "no_collar": {
+       "der": 28.65,
+       "missed": 3.2,
+       "false_alarm": 0.75,
+       "confusion": 24.7
+      },
+      "collar_0.25": {
+       "der": 23.7,
+       "missed": 0.78,
+       "false_alarm": 0.0,
+       "confusion": 22.92
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 11.25,
+    "errors": 37,
+    "reference_words": 329,
+    "wrong": 12,
+    "missing": 19,
+    "extra": 6
+   },
+   "speakers": {
+    "wrong_speaker_percent": 10.86,
+    "wrong_words": 33,
+    "words": 304,
+    "doubt_turns": 2,
+    "doubt_words": 17,
+    "wrong_words_in_doubt_turns": 13,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 6.58,
+     "wrong_words": 20
+    }
+   },
+   "peak_memory_gb": 3.99,
+   "raw": "test-data/benchmark-runs/2026-12-10-01-teams-call-onnx-runtime-shared-windows-2-second-step",
+   "notes": [
+    "Two remote speakers were merged into one (Tom's words went to Priya's label) and 19 of 329 reference words are missing. This is why the 2-second step was not adopted.",
+    "Another session was using the processor (54% busy before, 79% after), so the times are slow; the scores are not affected."
+   ]
+  },
+  {
+   "id": "2026-12-10-02-board-room-onnx-runtime-shared-windows-2-second-step",
+   "kind": "pipeline",
+   "name": "ONNX Runtime, shared windows, 2-second step",
+   "solution": "community-1-onnx-step-0.2",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "abeef78 + uncommitted changes (the speed-up, not yet committed)",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-10T04:55:34+00:00",
+   "app_version": "0.2.9",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "diarizer_settings": {
+     "runtime": "onnxruntime",
+     "step": 0.2
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.3,
+    "diarize": 67.7,
+    "voiceprints": 9.4,
+    "transcribe": 44.7,
+    "total": 122.2
+   },
+   "times_recording_length": 1.09,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 2,
+     "speakers_detected": 5,
+     "words": 313,
+     "segments": 39,
+     "der_percent": {
+      "no_collar": {
+       "der": 11.94,
+       "missed": 4.69,
+       "false_alarm": 0.47,
+       "confusion": 6.78
+      },
+      "collar_0.25": {
+       "der": 7.44,
+       "missed": 2.52,
+       "false_alarm": 0.0,
+       "confusion": 4.92
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 4.1,
+    "errors": 13,
+    "reference_words": 317,
+    "wrong": 8,
+    "missing": 1,
+    "extra": 4
+   },
+   "speakers": {
+    "wrong_speaker_percent": 8.31,
+    "wrong_words": 26,
+    "words": 313,
+    "doubt_turns": 1,
+    "doubt_words": 12,
+    "wrong_words_in_doubt_turns": 12,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 4.47,
+     "wrong_words": 14
+    }
+   },
+   "peak_memory_gb": 3.7,
+   "raw": "test-data/benchmark-runs/2026-12-10-02-board-room-onnx-runtime-shared-windows-2-second-step",
+   "notes": [
+    "Another session was using the processor (54% busy before, 79% after), so the times are slow; the scores are not affected."
+   ]
+  },
+  {
+   "id": "2026-12-10-01-teams-call-onnx-runtime-shared-windows-1-second-step",
+   "kind": "pipeline",
+   "name": "ONNX Runtime, shared windows, 1-second step",
+   "solution": "community-1-onnx-step-0.1",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "abeef78 + uncommitted changes (the speed-up, not yet committed)",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-10T04:58:20+00:00",
+   "app_version": "0.2.9",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "pyannote/speaker-diarization-community-1",
+    "diarizer_settings": {
+     "runtime": "onnxruntime",
+     "step": 0.1
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15
+    }
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.3,
+    "diarize": 94.0,
+    "voiceprints": 11.8,
+    "transcribe": 52.6,
+    "total": 159.6
+   },
+   "times_recording_length": 1.295,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 4,
+     "speakers_detected": 3,
+     "words": 197,
+     "segments": 23,
+     "der_percent": {
+      "no_collar": {
+       "der": 17.31,
+       "missed": 3.28,
+       "false_alarm": 0.78,
+       "confusion": 13.25
+      },
+      "collar_0.25": {
+       "der": 10.61,
+       "missed": 0.81,
+       "false_alarm": 0.0,
+       "confusion": 9.8
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 4.26,
+    "errors": 14,
+    "reference_words": 329,
+    "wrong": 9,
+    "missing": 3,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 9.4,
+    "wrong_words": 30,
+    "words": 319,
+    "doubt_turns": 4,
+    "doubt_words": 24,
+    "wrong_words_in_doubt_turns": 24,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 1.88,
+     "wrong_words": 6
+    }
+   },
+   "peak_memory_gb": 4.28,
+   "raw": "test-data/benchmark-runs/2026-12-10-01-teams-call-onnx-runtime-shared-windows-1-second-step",
+   "notes": [
+    "Scores identical to the stock baselines of 1 and 10 Dec.",
+    "Another session was using the processor (54% busy before, 79% after), so the times are slow; the scores are not affected."
+   ]
+  }
+ ]
+}

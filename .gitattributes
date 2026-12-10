@@ -3,3 +3,5 @@
 # Mac and shell scripts need Unix line endings, even when checked out on Windows.
 *.command text eol=lf
 *.sh text eol=lf
+# The record of test runs is for developers; it stays out of the zip people install from.
+/benchmarks export-ignore

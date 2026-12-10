@@ -1,10 +1,14 @@
 """Time the pipeline on a meeting folder (plan.md section 14, check N3).
 
-    python scripts/bench.py <meeting folder> [--engine parakeet|whisper]
+    python scripts/bench.py <meeting folder> [--engine parakeet|whisper] [--record NAME]
 
 Runs the whole pipeline once and reports the seconds spent in each stage and
 how that compares with the length of the recording. It rewrites the folder's
 transcript files, as a normal run does.
+
+With --record the run is also added to benchmarks/results.json, scored against
+reference.json when the folder has one, and its raw output is copied to
+test-data/benchmark-runs/ so a later run cannot overwrite it.
 """
 
 import argparse
@@ -29,6 +33,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Time the pipeline on a meeting folder.")
     parser.add_argument("folder", type=Path)
     parser.add_argument("--engine", choices=ENGINES, default="parakeet")
+    parser.add_argument("--record", metavar="NAME", help="add the run to benchmarks/results.json under this name")
+    parser.add_argument("--solution", help="with --record: the key in the results file's list of solutions")
+    parser.add_argument("--note", action="append", default=[], help="with --record: something to remember about the run")
     args = parser.parse_args(argv)
 
     block_network()  # as the app runs it: any attempt to reach the network is refused and counted
@@ -45,6 +52,11 @@ def main(argv: list[str] | None = None) -> int:
     if memory is not None:
         print(f"  {'Peak memory:':20} {memory:6.1f} GB")
     print(f"  {'Network attempts:':20} {meta['network_attempts_blocked']:6d}")
+    if args.record:
+        import benchlog
+
+        record = benchlog.record_pipeline_run(args.folder, args.record, args.solution, args.note, memory)
+        print(f"  Recorded as:         {record['id']}  (raw output kept in {record['raw']})")
     return 0
 
 
