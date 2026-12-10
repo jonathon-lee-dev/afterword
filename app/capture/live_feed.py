@@ -43,13 +43,22 @@ def models_ready(models_dir: Path = MODELS_DIR) -> bool:
 
 class LiveFeed:
     def __init__(
-        self, folder: Path, mode: str, python: str | None = None, models_dir: Path = MODELS_DIR, engine: str = "parakeet"
+        self,
+        folder: Path,
+        mode: str,
+        python: str | None = None,
+        models_dir: Path = MODELS_DIR,
+        engine: str = "parakeet",
+        diarizer: str = "auto",
+        voiceprints: bool = True,
     ):
         self._folder = Path(folder)
         self._mode = mode
         self._python = python or sys.executable
         self._models_dir = models_dir
         self._engine = engine
+        self._diarizer = diarizer
+        self._voiceprints = voiceprints
         self._names: list[str] = []
         self._process: subprocess.Popen | None = None
         self._queue: queue.Queue = queue.Queue(maxsize=_MAX_WAITING_BLOCKS)
@@ -90,7 +99,8 @@ class LiveFeed:
         command = [self._python, "-m", "app.pipeline.live", str(self._folder), "--mode", self._mode]
         for name, rate in rates.items():
             command += ["--track", f"{name}={rate}"]
-        return command + ["--models", str(self._models_dir), "--engine", self._engine]
+        command += ["--models", str(self._models_dir), "--engine", self._engine, "--diarizer", self._diarizer]
+        return command if self._voiceprints else command + ["--no-voiceprints"]
 
     def tap(self, track: str) -> Callable[[np.ndarray], None]:
         """A function for the track's writer to call with each block of sound it writes."""

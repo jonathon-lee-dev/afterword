@@ -157,7 +157,11 @@ Click **Settings** at the bottom left.
 
 - **Teams meetings.** Untick the box if you do not want the app to offer to record when a Teams meeting starts.
 - **Microsoft 365 calendar.** Sign in to have the attendees filled in from your calendar (see above).
-- **Processing.** Untick the first box if calls stutter while you record: the app then does all the work after the meeting. The second box uses a smaller speech model that needs less memory.
+- **Processing.** Four boxes choose how a meeting is turned into a transcript. The first, second and fourth are ticked to begin with, and each can be changed at any time:
+  - **Start on the transcript while the meeting is still being recorded.** Untick it if calls stutter while you record: the app then does all the work after the meeting.
+  - **Separate the speakers with the newer model (Nemotron).** Untick it to go back to the earlier model, pyannote, which is slower.
+  - **Use the smaller speech model (8-bit).** It needs less memory. Its words differ from the full model's in a few places.
+  - **Use the faster voiceprint check.** Untick it to make every voiceprint after the meeting, the earlier way.
 - **Starting up.** Tick the box to start Afterword in the notification area each time you log in.
 - **Vocabulary.** If the app keeps writing a name or project name wrongly, add the wrong and right spellings here. It applies to the next meeting you process.
 - **Automatic naming.** How close a voice must be to a saved voiceprint before the app names it by itself. To make the app forget someone's voice, use the **People** page.

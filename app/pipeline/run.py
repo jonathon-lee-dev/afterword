@@ -46,6 +46,7 @@ from .transcribe import ENGINES, PARAKEET_ENGINES, SpeechDetector, Transcriber, 
 from .types import SpeakerSegment, Turn
 from .vocabulary import Correction, apply_corrections, prompt_terms
 from .voiceprints import (
+    FAST_SETTING,
     MATCH_MARGIN,
     MATCH_THRESHOLD,
     MIN_PRINT_SECONDS,
@@ -63,6 +64,20 @@ MODES = ("own-laptop", "board-room")
 # installed, and pyannote when it is not or when more people spoke than Nemotron
 # can tell apart.
 DIARIZERS = ("auto", "nemotron", "pyannote")
+DEFAULT_DIARIZER = "auto"
+# One of DIARIZERS in the settings table: "auto" unless pyannote was chosen in Settings.
+DIARIZER_SETTING = "speaker_separation"
+
+
+def chosen_diarizer(db) -> str:
+    """The speaker-separation model chosen in Settings; "auto" when nothing usable is saved."""
+    saved = db.get_setting(DIARIZER_SETTING, DEFAULT_DIARIZER)
+    return saved if saved in DIARIZERS else DEFAULT_DIARIZER
+
+
+def fast_voiceprints_chosen(db) -> bool:
+    """Whether the faster voiceprint check is on in Settings (voiceprints.FAST_SETTING)."""
+    return db.get_setting(FAST_SETTING, "1") == "1"
 
 
 # The naming clip played for an unknown speaker (plan.md section 8).
@@ -128,8 +143,9 @@ def run(
     corrections: list[Correction] | None = None,
     db_path: Path | None = None,
     progress: Progress = lambda **_: None,
-    diarizer: str = "auto",
+    diarizer: str | None = None,
     use_live: bool = True,
+    fast_voiceprints: bool | None = None,
 ) -> dict:
     """Transcribe a meeting folder and write its transcript files. Returns the transcript.
 
@@ -142,10 +158,13 @@ def run(
     meeting.json when recording started is used (the app's setting), so the
     work done during the meeting and after it use the same model.
 
-    `diarizer` is one of DIARIZERS. `use_live=False` ignores the work done while
-    the meeting was recorded (pieces.py) and does everything again.
+    `diarizer` is one of DIARIZERS, and `fast_voiceprints` says whether the
+    voiceprints are made without pyannote and reused from the meeting. Without
+    them, the choices saved in the database's settings are used, and without a
+    database "auto" and True. `use_live=False` ignores the work done while the
+    meeting was recorded (pieces.py) and does everything again.
     """
-    if diarizer not in DIARIZERS:
+    if diarizer is not None and diarizer not in DIARIZERS:
         raise PipelineError(f"Speaker separation must be one of {', '.join(DIARIZERS)}; got {diarizer!r}")
     corrections = list(corrections or [])
     clock = _Clock()
@@ -180,10 +199,16 @@ def run(
         known = db.voiceprints()
         threshold = float(db.get_setting("match_threshold", threshold))
         margin = float(db.get_setting("match_margin", margin))
+        diarizer = diarizer or chosen_diarizer(db)
+        if fast_voiceprints is None:
+            fast_voiceprints = fast_voiceprints_chosen(db)
         owner_person = db.owner()
         if owner_person:
             owner, owner_id = owner_person.name, owner_person.id
         db.close()
+    diarizer = diarizer or DEFAULT_DIARIZER
+    if fast_voiceprints is None:
+        fast_voiceprints = True
 
     # 1. Read the tracks.
     tracks = {}
@@ -261,7 +286,7 @@ def run(
     embedder = None
     if tracks:
         progress(stage="voiceprints", status="loading model")
-        embedder = Embedder(models_dir)
+        embedder = Embedder(models_dir, fast=fast_voiceprints)
         detector = SpeechDetector(models_dir) if to_diarize else None
         for name in to_diarize:
             progress(stage="voiceprints", track=name)
@@ -275,7 +300,7 @@ def run(
                 if found:
                     prints[name][label] = found
             # Voiceprints the live worker made for these segments during the meeting are reused (pieces.py).
-            made_before = pieces.load_prints(folder, name) if use_live else None
+            made_before = pieces.load_prints(folder, name) if use_live and fast_voiceprints else None
             track_meta[name]["speaker_doubt_segments"] = check_segments(
                 embedder, samples, usable, prints[name], known=made_before
             )
@@ -362,7 +387,12 @@ def run(
             "diarizer_settings": diarizer_settings,
             "low_confidence_below": LOW_CONFIDENCE_BELOW,
             "vocabulary_corrections": corrected,
-            "voiceprints": {"known_people": len({v.person_id for v in known}), "threshold": threshold, "margin": margin},
+            "voiceprints": {
+                "known_people": len({v.person_id for v in known}),
+                "threshold": threshold,
+                "margin": margin,
+                "fast": fast_voiceprints,
+            },
             # Attempts to reach the network that were refused during this run (offline.py). Should be 0.
             "network_attempts_blocked": len(network_attempts),
             "tracks": track_meta,

@@ -43,8 +43,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--diarizer",
         choices=DIARIZERS,
-        default="auto",
-        help="speaker-separation model; auto is nemotron when it is installed, otherwise pyannote",
+        help="speaker-separation model; auto is nemotron when it is installed, otherwise pyannote "
+        "(default: the one chosen in Settings when --db is given, otherwise auto)",
+    )
+    parser.add_argument(
+        "--voiceprints",
+        choices=("fast", "pyannote"),
+        help="how voiceprints are made: fast is without pyannote, reusing those made during the meeting "
+        "(default: as chosen in Settings when --db is given, otherwise fast)",
     )
     parser.add_argument(
         "--no-live",
@@ -74,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
             progress=_emit,
             diarizer=args.diarizer,
             use_live=not args.no_live,
+            fast_voiceprints=None if args.voiceprints is None else args.voiceprints == "fast",
         )
     except (PipelineError, ModelMissingError) as error:
         _emit(stage="error", message=str(error))

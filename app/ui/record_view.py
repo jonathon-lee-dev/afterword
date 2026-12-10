@@ -37,7 +37,13 @@ from app.capture.recorder import Recorder
 from app import graph_calendar
 from app.graph_calendar import CalendarError
 from app.pipeline import pieces
-from app.pipeline.run import diarized_tracks, one_speaker, speaker_hints
+from app.pipeline.run import (
+    chosen_diarizer,
+    diarized_tracks,
+    fast_voiceprints_chosen,
+    one_speaker,
+    speaker_hints,
+)
 from app.store.db import Database
 from app.pipeline.transcribe import DEFAULT_ENGINE, ENGINE_SETTING, usable_engine
 from app.store.paths import MEETING_JSON, MEETINGS_DIR, MODELS_DIR, app_data_dir
@@ -91,7 +97,14 @@ def live_feed(db: Database, folder: Path, mode: str, engine: str = DEFAULT_ENGIN
     None when that is switched off (the `live_processing` setting) or the speech model is not installed."""
     if db.get_setting(LIVE_SETTING, "1") != "1" or not models_ready():
         return None
-    return LiveFeed(folder, mode, python=pipeline_python(), engine=engine)
+    return LiveFeed(
+        folder,
+        mode,
+        python=pipeline_python(),
+        engine=engine,
+        diarizer=chosen_diarizer(db),
+        voiceprints=fast_voiceprints_chosen(db),
+    )
 
 
 def calendar_lookup(db: Database):

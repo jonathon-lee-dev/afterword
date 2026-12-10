@@ -256,9 +256,15 @@ def follow(
     threads: int | None = None,
     report=lambda **_: None,
     engine: str = DEFAULT_ENGINE,
+    diarizer: str = "auto",
+    voiceprints: bool = True,
 ) -> None:
     """Process the sound arriving on `stream` until it closes. `rates` gives each track's sample rate,
-    in the order the blocks number them."""
+    in the order the blocks number them.
+
+    `diarizer` is the pipeline's choice (run.DIARIZERS). With "pyannote", tracks with several speakers
+    are left for after the meeting, as pyannote reads a whole recording at once. `voiceprints=False`
+    leaves the voiceprints for after the meeting too."""
     import soxr
 
     from .nemotron import Nemotron, available
@@ -271,14 +277,15 @@ def follow(
     threads = threads or default_threads()
     names = list(rates)
     transcriber = create_transcriber(engine, models_dir, threads=threads)
+    engine_name = transcriber.name
     detector = SpeechDetector(models_dir)
     # Read after the speech model has loaded, which gives the app a few seconds to
     # learn from the calendar who was invited. A track known to hold one person is
     # transcribed in pauses, as the pipeline will, and needs no speaker separation.
     one_speaker = set(pieces.load_hints(folder))
     several = [name for name in names if name in diarized_tracks(mode) and name not in one_speaker]
-    nemotron = Nemotron(models_dir, threads) if several and available(models_dir) else None
-    embedder = _embedder(models_dir, threads) if nemotron is not None else None
+    nemotron = Nemotron(models_dir, threads) if several and diarizer != "pyannote" and available(models_dir) else None
+    embedder = _embedder(models_dir, threads) if nemotron is not None and voiceprints else None
 
     tracks: dict[str, SingleTrack | SpeakersTrack] = {}
     for name in names:
@@ -286,6 +293,8 @@ def follow(
             tracks[name] = SingleTrack(name, transcriber, detector)
         elif nemotron is not None:
             tracks[name] = SpeakersTrack(name, nemotron, transcriber, embedder)
+    if not tracks:
+        del transcriber, detector  # nothing to do during this meeting: give the memory back
     resamplers = {
         name: soxr.ResampleStream(rates[name], MODEL_SAMPLE_RATE, 1, dtype="float32", quality="VHQ") for name in tracks
     }
@@ -293,8 +302,10 @@ def follow(
         stage="ready",
         tracks={name: type(track).__name__ for name, track in tracks.items()},
         threads=threads,
-        engine=transcriber.name,
+        engine=engine_name,
         one_speaker=sorted(one_speaker),
+        diarizer=diarizer,
+        voiceprints=embedder is not None,
     )
 
     saved = time.monotonic()
@@ -378,6 +389,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--models", type=Path, default=MODELS_DIR, help="folder holding the models")
     parser.add_argument("--threads", type=int, help="processor cores to use (default: about half)")
     parser.add_argument("--engine", choices=PARAKEET_ENGINES, default=DEFAULT_ENGINE, help="speech-to-text engine")
+    parser.add_argument(
+        "--diarizer",
+        choices=("auto", "nemotron", "pyannote"),
+        default="auto",
+        help="the pipeline's speaker-separation model; with pyannote, tracks with several speakers wait for the pipeline",
+    )
+    parser.add_argument("--no-voiceprints", action="store_true", help="leave the voiceprints for after the meeting")
     args = parser.parse_args(argv)
 
     block_network()
@@ -387,7 +405,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         follow(
             args.folder, args.mode, dict(args.track), sys.stdin.buffer, args.models, args.threads,
-            report=_emit, engine=args.engine,
+            report=_emit, engine=args.engine, diarizer=args.diarizer, voiceprints=not args.no_voiceprints,
         )
     except ModelMissingError as error:
         _emit(stage="error", message=str(error))

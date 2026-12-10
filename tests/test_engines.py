@@ -54,4 +54,4 @@ def test_the_two_builds_load_with_their_own_names(tmp_path, monkeypatch):
 
 def test_the_live_worker_is_told_which_engine_to_use(tmp_path):
     command = LiveFeed(tmp_path, "own-laptop", python="python", engine="parakeet-int8")._command({"mic": 48_000})
-    assert command[-2:] == ["--engine", "parakeet-int8"]
+    assert command[command.index("--engine") + 1] == "parakeet-int8"

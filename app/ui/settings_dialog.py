@@ -28,8 +28,10 @@ from app import __version__, autostart, updates
 from app.capture import teams
 from app import graph_calendar
 from app.capture.live_feed import LIVE_SETTING
+from app.pipeline.nemotron import MAX_SPEAKERS as NEMOTRON_MAX_SPEAKERS
+from app.pipeline.run import DEFAULT_DIARIZER, DIARIZER_SETTING, chosen_diarizer, fast_voiceprints_chosen
 from app.pipeline.transcribe import DEFAULT_ENGINE, ENGINE_SETTING
-from app.pipeline.voiceprints import MATCH_MARGIN, MATCH_THRESHOLD
+from app.pipeline.voiceprints import FAST_SETTING, MATCH_MARGIN, MATCH_THRESHOLD
 from app.store.db import Database
 from app.store.paths import app_data_dir
 
@@ -174,6 +176,12 @@ class SettingsDialog(QDialog):
         self._int8 = QCheckBox()
         self._int8.setChecked(db.get_setting(ENGINE_SETTING, DEFAULT_ENGINE) == "parakeet-int8")
         int8_row = self._check_row(self._int8, "Use the smaller speech model (8-bit)")
+        # Which model separates the speakers (run.DIARIZERS): Nemotron unless pyannote is chosen
+        self._nemotron = QCheckBox()
+        self._nemotron.setChecked(chosen_diarizer(db) != "pyannote")
+        # Voiceprints without pyannote, and the check's during the meeting (voiceprints.FAST_SETTING)
+        self._fast_prints = QCheckBox()
+        self._fast_prints.setChecked(fast_voiceprints_chosen(db))
         live_section = self._section(
             "Processing",
             self._check_row(self._live, "Start on the transcript while the meeting is still being recorded"),
@@ -181,10 +189,22 @@ class SettingsDialog(QDialog):
                 "The transcript is then ready sooner after the meeting. This uses some of the computer's power "
                 "during the call, at low priority. Switch it off if calls stutter while you record."
             ),
+            self._check_row(self._nemotron, "Separate the speakers with the newer model (Nemotron)"),
+            self._note(
+                "On the test recordings it was faster than the earlier model (pyannote) and put fewer words under "
+                f"the wrong speaker. Pyannote is still used when more than {NEMOTRON_MAX_SPEAKERS} people spoke. "
+                "With this off, pyannote is always used, and a meeting with several speakers on one track is "
+                "processed only after it ends."
+            ),
             int8_row,
             self._note(
                 "It needs about 1.4 GB less memory and is a little faster. Its words differ from the full model's in "
                 "a few places, and on the test recordings it was as accurate. Applies to meetings recorded from now on."
+            ),
+            self._check_row(self._fast_prints, "Use the faster voiceprint check"),
+            self._note(
+                "Voiceprints are made by a lighter method, most of them during the meeting. The voiceprints are "
+                "the same. With this off they are all made after the meeting, the earlier way."
             ),
         )
 
@@ -457,6 +477,8 @@ class SettingsDialog(QDialog):
         self._db.set_setting(LIVE_SETTING, "1" if self._live.isChecked() else "0")
         self._save_calendar_settings()
         self._db.set_setting(ENGINE_SETTING, "parakeet-int8" if self._int8.isChecked() else DEFAULT_ENGINE)
+        self._db.set_setting(DIARIZER_SETTING, DEFAULT_DIARIZER if self._nemotron.isChecked() else "pyannote")
+        self._db.set_setting(FAST_SETTING, "1" if self._fast_prints.isChecked() else "0")
         self._db.set_setting("match_threshold", round(self._threshold.value(), 2))
         self._db.set_setting("match_margin", round(self._margin.value(), 2))
         if autostart.available() and self._at_login.isChecked() != autostart.is_on():

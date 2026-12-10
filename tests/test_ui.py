@@ -305,6 +305,27 @@ def test_processing_during_the_meeting_can_be_switched_off_in_settings(window, m
     assert _real_live_feed(window.db, tmp_path, "own-laptop") is None
 
 
+def test_the_speaker_model_and_the_faster_voiceprint_check_are_chosen_in_settings(window, monkeypatch, tmp_path):
+    monkeypatch.setattr(record_module, "models_ready", lambda: True)
+    dialog = SettingsDialog(window.db)
+    assert dialog._nemotron.isChecked() and dialog._fast_prints.isChecked()  # both on unless switched off
+    dialog.accept()
+    assert _real_live_feed(window.db, tmp_path, "board-room")._command({"mic": 48_000})[-2:] == ["--diarizer", "auto"]
+
+    dialog = SettingsDialog(window.db)
+    dialog._nemotron.setChecked(False)
+    dialog._fast_prints.setChecked(False)
+    dialog.accept()
+    assert window.db.get_setting("speaker_separation") == "pyannote"
+    assert window.db.get_setting("fast_voiceprints") == "0"
+    # The worker started with the next recording is told both.
+    command = _real_live_feed(window.db, tmp_path, "board-room")._command({"mic": 48_000})
+    assert command[-3:] == ["--diarizer", "pyannote", "--no-voiceprints"]
+
+    again = SettingsDialog(window.db)
+    assert not again._nemotron.isChecked() and not again._fast_prints.isChecked()
+
+
 def test_recording_hands_its_sound_to_the_live_worker_and_waits_for_it_on_stop(window, monkeypatch):
     class Live:
         def __init__(self):

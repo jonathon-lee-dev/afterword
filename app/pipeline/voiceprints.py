@@ -44,6 +44,11 @@ MATCH_MARGIN = 0.15
 
 _SAMPLE_RATE = 16_000
 
+# "1" or "0" in the settings table; on unless switched off. On: voiceprints are
+# made without loading pyannote, and the check's during the meeting (live.py).
+# Off: pyannote makes them all, after the meeting. The voiceprints are the same.
+FAST_SETTING = "fast_voiceprints"
+
 
 class Embedder:
     """The speaker-embedding model from the diarization pipeline (WeSpeaker ResNet34).
