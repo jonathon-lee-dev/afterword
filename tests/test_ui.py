@@ -357,6 +357,87 @@ def test_the_smaller_speech_model_is_chosen_in_settings_and_kept_with_each_meeti
         assert json.loads((folder / "meeting.json").read_text(encoding="utf-8"))["speech_engine"] == expected
 
 
+def test_the_calendar_fills_in_the_attendees_and_tells_the_worker_about_a_one_to_one_call(window, monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.graph_calendar import CalendarMeeting, Invitee
+    from app.pipeline import pieces
+
+    meeting = CalendarMeeting(
+        "Budget catch-up",
+        datetime(2026, 12, 10, 1, 0, tzinfo=timezone.utc),
+        datetime(2026, 12, 10, 1, 30, tzinfo=timezone.utc),
+        True,
+        [Invitee("Me", "me@example.org", organizer=True), Invitee("Sam Wu", "sam@example.org")],
+    )
+
+    class Calendar:
+        def meeting_now(self, online=None):
+            assert online is True  # a Teams call: an online meeting is looked for
+            return meeting
+
+        def account(self):
+            return "me@example.org"
+
+    monkeypatch.setattr(record_module, "calendar_lookup", lambda db: Calendar)
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    view = window.record_view
+    view.start()
+    folder = view._folder
+    assert pieces.load_hints(folder) == []  # no names yet: the call track may hold several people
+    view._calendar_worker.wait(5000)
+    QApplication.processEvents()
+    assert view._names.toPlainText() == "Sam Wu"
+    assert pieces.load_hints(folder) == ["system"]  # one other person: no speaker separation needed
+    view.stop()
+    saved = json.loads((folder / "meeting.json").read_text(encoding="utf-8"))
+    assert saved["attendee_names"] == ["Sam Wu"]
+    assert saved["calendar"]["subject"] == "Budget catch-up" and saved["calendar"]["invitees"] == ["Sam Wu"]
+
+
+def test_names_typed_before_recording_win_over_the_calendar_and_a_failed_lookup_is_only_mentioned(window, monkeypatch):
+    from app.graph_calendar import CalendarError
+
+    def failing():
+        raise CalendarError("Could not reach Microsoft 365.")
+
+    monkeypatch.setattr(record_module, "calendar_lookup", lambda db: failing)
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    view = window.record_view
+    view._names.setPlainText("Ana\nBo")
+    view.start()
+    view._calendar_worker.wait(5000)
+    QApplication.processEvents()
+    assert view._names.toPlainText() == "Ana\nBo"
+    assert "Could not reach Microsoft 365." in view._status.text()
+    assert view.is_recording
+    view.stop()
+
+
+def test_signing_in_to_microsoft_365_from_settings(window, monkeypatch):
+    signed = []
+
+    class Calendar:
+        def sign_in(self):
+            return "me@example.org"
+
+    monkeypatch.setattr(settings_module, "open_calendar", lambda client_id, tenant: signed.append((client_id, tenant)) or Calendar())
+    dialog = SettingsDialog(window.db)
+    assert dialog._calendar_status.text() == "Not signed in." and not dialog._sign_out.isEnabled()
+    dialog._start_sign_in()
+    assert "application ID" in dialog._calendar_status.text()  # nothing to sign in with yet
+    dialog._client_id.setText("0000-app-id")
+    dialog._start_sign_in()
+    dialog._sign_in_worker.wait(5000)
+    QApplication.processEvents()
+    assert signed == [("0000-app-id", "organizations")]
+    assert dialog._calendar_status.text() == "Signed in as me@example.org."
+    assert window.db.get_setting("graph_account") == "me@example.org"
+    dialog._do_sign_out()
+    assert dialog._calendar_status.text() == "Not signed in."
+    assert window.db.get_setting("graph_account") == ""
+
+
 def _record_automatically(db, notice="A line in every meeting invite"):
     db.set_setting(consent.AUTO_RECORD_SETTING, "1")
     db.set_setting(consent.NOTICE_SETTING, notice)

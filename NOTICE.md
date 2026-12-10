@@ -34,6 +34,9 @@ The speaker-separation model is included in the install zip unchanged. The other
 | NumPy | BSD-3-Clause |
 | huggingface_hub | Apache-2.0 |
 | Transformers | Apache-2.0 |
+| MSAL for Python (Microsoft 365 sign-in) | MIT |
+| PyJWT | MIT |
+| cryptography | Apache-2.0 or BSD-3-Clause |
 | jiwer (scoring script only) | Apache-2.0 |
 | whisper-normalizer (scoring script only) | MIT |
 

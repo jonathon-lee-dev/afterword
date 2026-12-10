@@ -274,6 +274,19 @@ def _read_json(path: Path) -> dict | None:
         return None
 
 
+def save_hints(folder: Path, one_speaker: list[str]) -> None:
+    """What the app knows when recording starts: the tracks that hold one person (from the attendees)."""
+    text = json.dumps({"version": _VERSION, "one_speaker": sorted(one_speaker)})
+    _write(live_dir(folder) / "hints.json", lambda file: file.write(text.encode("utf-8")))
+
+
+def load_hints(folder: Path) -> list[str]:
+    data = _read_json(live_dir(folder) / "hints.json")
+    if not data or data.get("version") != _VERSION:
+        return []
+    return [name for name in data.get("one_speaker") or [] if isinstance(name, str)]
+
+
 def save_clips(folder: Path, track: str, cache: ClipCache) -> None:
     text = json.dumps(cache.to_json(), ensure_ascii=False)
     _write(live_dir(folder) / f"{track}.clips.json", lambda file: file.write(text.encode("utf-8")))

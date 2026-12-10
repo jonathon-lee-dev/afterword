@@ -1,4 +1,9 @@
-"""The record view: mode, devices, attendee names, level traces, Record and Stop (plan.md section 6)."""
+"""The record view: mode, devices, attendee names, level traces, Record and Stop (plan.md section 6).
+
+When the user has signed in to Microsoft 365 (Settings), pressing Record also
+looks up the calendar event happening now, and its invited people fill the
+Attendees box if it is empty (graph_calendar.py).
+"""
 
 import json
 import sys
@@ -29,6 +34,10 @@ from app.capture.live_feed import LIVE_SETTING, LiveFeed, models_ready
 from app.capture.mic import MicSource, input_devices
 from app.capture.mic_check import CHECK_SECONDS, record_check
 from app.capture.recorder import Recorder
+from app import graph_calendar
+from app.graph_calendar import CalendarError
+from app.pipeline import pieces
+from app.pipeline.run import diarized_tracks, one_speaker, speaker_hints
 from app.store.db import Database
 from app.pipeline.transcribe import DEFAULT_ENGINE, ENGINE_SETTING, usable_engine
 from app.store.paths import MEETING_JSON, MEETINGS_DIR, MODELS_DIR, app_data_dir
@@ -85,6 +94,22 @@ def live_feed(db: Database, folder: Path, mode: str, engine: str = DEFAULT_ENGIN
     return LiveFeed(folder, mode, python=pipeline_python(), engine=engine)
 
 
+def calendar_lookup(db: Database):
+    """A function that opens the user's Microsoft 365 calendar, to be called off the window's thread,
+    or None when they have not signed in (Settings)."""
+    found = graph_calendar.calendar_settings(db)
+    if found is None:
+        return None
+    client_id, tenant = found
+    data_dir = app_data_dir()
+    return lambda: graph_calendar.open_signed_in(client_id, tenant, data_dir)
+
+
+def one_speaker_tracks(mode: str, attendees: list[str], owner: str | None) -> list[str]:
+    """The tracks the attendee names say hold one person, decided as the pipeline decides it (run.py)."""
+    return [track for track in diarized_tracks(mode) if one_speaker(speaker_hints(mode, track, None, attendees, owner))]
+
+
 def parse_names(text: str) -> list[str]:
     """Attendee names, one per line."""
     return [line.strip() for line in text.splitlines() if line.strip()]
@@ -110,6 +135,26 @@ class _MicCheckWorker(QThread):
             self.done.emit(error)
 
 
+class _CalendarWorker(QThread):
+    """Asks the calendar off the window's thread: the answer can take a few seconds."""
+
+    done = Signal(object)  # (CalendarMeeting or None, the account's email), or a CalendarError
+
+    def __init__(self, open_calendar, online: bool, parent=None):
+        super().__init__(parent)
+        self._open_calendar = open_calendar
+        self._online = online
+
+    def run(self) -> None:
+        try:
+            calendar = self._open_calendar()
+            self.done.emit((calendar.meeting_now(online=self._online), calendar.account()))
+        except CalendarError as error:
+            self.done.emit(error)
+        except Exception as error:  # noqa: BLE001 - a failed lookup must never disturb the recording
+            self.done.emit(CalendarError(f"The calendar could not be read ({type(error).__name__})."))
+
+
 class RecordView(QWidget):
     recording_started = Signal(str)  # meeting folder
     recorded = Signal(str)  # meeting folder, once Stop is pressed and meeting.json is written
@@ -120,6 +165,9 @@ class RecordView(QWidget):
         self._recorder: Recorder | None = None
         self._folder: Path | None = None
         self._engine = DEFAULT_ENGINE
+        self._calendar_worker: _CalendarWorker | None = None
+        self._calendar_meeting = None  # graph_calendar.CalendarMeeting for the recording, if one was found
+        self._me: str | None = None  # the signed-in Microsoft 365 account
         self._started_at: str | None = None
         self._check_worker: _MicCheckWorker | None = None
         self._warning: str | None = None
@@ -402,8 +450,11 @@ class RecordView(QWidget):
         self._db.set_setting(f"mic_device.{self.mode}", mic.device_name)
         if system is not None:
             self._db.set_setting("output_device", system.device_name)
+        self._calendar_meeting = None
         # Written now as well as at Stop, so a recording survives a crash and can still be processed.
         self._write_meeting(speaker_count=None, duration=None)
+        self._write_hints()
+        self._look_up_calendar()
         self._set_controls_enabled(False)
         self._show_state(recording=True)
         self._status.setText(warning or "Recording.")
@@ -450,7 +501,43 @@ class RecordView(QWidget):
             "owner": owner.name if owner else None,
             "speech_engine": self._engine,
         }
+        if self._calendar_meeting is not None:
+            meeting["calendar"] = self._calendar_meeting.to_json(self._me)
         (self._folder / MEETING_JSON).write_text(json.dumps(meeting, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    def _write_hints(self) -> None:
+        """Tell the live worker which tracks hold one person, from the names known now."""
+        owner = self._db.owner()
+        attendees = parse_names(self._names.toPlainText())
+        try:
+            pieces.save_hints(self._folder, one_speaker_tracks(self.mode, attendees, owner.name if owner else None))
+        except OSError:
+            pass  # the worker then separates speakers; the pipeline still decides correctly afterwards
+
+    def _look_up_calendar(self) -> None:
+        open_calendar = calendar_lookup(self._db)
+        if open_calendar is None:
+            return
+        self._calendar_worker = _CalendarWorker(open_calendar, online=self.mode == "own-laptop", parent=self)
+        self._calendar_worker.done.connect(self._calendar_answered)
+        self._calendar_worker.start()
+
+    def _calendar_answered(self, result) -> None:
+        if self._recorder is None:
+            return  # the recording has already stopped
+        if isinstance(result, CalendarError):
+            self._status.setText(f"{self._status.text()} Calendar: {result}".strip())
+            return
+        meeting, self._me = result
+        if meeting is None:
+            return
+        self._calendar_meeting = meeting
+        names = meeting.names(self._me)
+        if names and not parse_names(self._names.toPlainText()):
+            self._names.setPlainText("\n".join(names))
+            self._status.setText(f"{self._status.text()} Attendees from the calendar: {meeting.subject}.".strip())
+        self._write_meeting(speaker_count=None, duration=None)
+        self._write_hints()
 
     def _set_controls_enabled(self, enabled: bool) -> None:
         for widget in (*self._modes.values(), self._mic, self._check_button):

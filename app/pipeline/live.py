@@ -239,9 +239,13 @@ def follow(
 
     threads = threads or default_threads()
     names = list(rates)
-    several = [name for name in names if name in diarized_tracks(mode)]
     transcriber = create_transcriber(engine, models_dir, threads=threads)
     detector = SpeechDetector(models_dir)
+    # Read after the speech model has loaded, which gives the app a few seconds to
+    # learn from the calendar who was invited. A track known to hold one person is
+    # transcribed in pauses, as the pipeline will, and needs no speaker separation.
+    one_speaker = set(pieces.load_hints(folder))
+    several = [name for name in names if name in diarized_tracks(mode) and name not in one_speaker]
     nemotron = Nemotron(models_dir, threads) if several and available(models_dir) else None
 
     tracks: dict[str, SingleTrack | SpeakersTrack] = {}
@@ -253,7 +257,13 @@ def follow(
     resamplers = {
         name: soxr.ResampleStream(rates[name], MODEL_SAMPLE_RATE, 1, dtype="float32", quality="VHQ") for name in tracks
     }
-    report(stage="ready", tracks={name: type(track).__name__ for name, track in tracks.items()}, threads=threads)
+    report(
+        stage="ready",
+        tracks={name: type(track).__name__ for name, track in tracks.items()},
+        threads=threads,
+        engine=transcriber.name,
+        one_speaker=sorted(one_speaker),
+    )
 
     saved = time.monotonic()
     idle = False
