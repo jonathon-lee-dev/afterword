@@ -152,3 +152,16 @@ def test_speakers_are_numbered_in_speaking_order_and_text_export_matches():
     assert render_txt(transcript) == (
         "[00:00:01] Alex: Morning everyone.\n[01:01:40] Speaker 1: Yes.\n[01:02:00] Speaker 2: Hi.\n"
     )
+
+
+def test_a_voice_is_compared_with_the_invited_people_first():
+    turns = [Turn(0.0, 9.0, "SPEAKER_00", "system", [Word("Hello.", 0.0, 9.0)])]
+    prints = {"system": {"SPEAKER_00": SpeakerPrint(np.array([1.0, 0.0], dtype="float32"), 9.0)}}
+    # Priya was invited; Dana, who was not, sounds nearly as close.
+    known = [_Known(7, "Priya", [0.96, 0.28]), _Known(8, "Dana", [0.9, 0.436])]
+    ids = number_speakers(turns)
+    unsure = _speakers(turns, ids, prints, known, None, None, 0.7, 0.15)
+    assert unsure[0]["name"] is None
+    named = _speakers(turns, ids, prints, known, None, None, 0.7, 0.15, {7})
+    assert (named[0]["name"], named[0]["auto_named"]) == ("Priya", True)
+    assert named[0]["match"] == {"score": 0.96, "next": None, "invited": True}

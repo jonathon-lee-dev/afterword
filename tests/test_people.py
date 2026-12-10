@@ -312,3 +312,29 @@ def test_in_a_narrow_window_the_list_sits_above_the_person(page):
     page.resize(480, 700)
     assert page._body.direction() == QBoxLayout.Direction.TopToBottom
     assert page.minimumSizeHint().width() <= 480  # nothing in it forces the window wide
+
+
+def test_a_persons_email_is_shown_saved_checked_and_cleared(page, db, monkeypatch):
+    shown = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text: shown.append((title, text))))
+    priya = _add(page, monkeypatch, "Priya")
+    assert page._email.text() == ""
+    page._email.setText(" Priya.Shah@Example.org ")
+    page.save_name()
+    assert db.person(priya.id).email == "priya.shah@example.org" and page._email.text() == "priya.shah@example.org"
+
+    page._email.setText("not an address")
+    page.save_name()
+    assert shown[-1][0] == "Email" and db.person(priya.id).email == "priya.shah@example.org"
+
+    tom = _add(page, monkeypatch, "Tom")
+    page._email.setText("priya.shah@example.org")
+    page.save_name()
+    assert shown[-1] == ("Email already used", "Priya already has the email priya.shah@example.org. Two people cannot share one.")
+    assert db.person(tom.id).email is None
+
+    page.select_person(priya.id)
+    page._email.setText("")
+    page._name.setText("Priya Shah")  # the name and the email are saved together
+    page.save_name()
+    assert (db.person(priya.id).name, db.person(priya.id).email) == ("Priya Shah", None)

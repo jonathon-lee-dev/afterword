@@ -63,7 +63,11 @@ CREATE TABLE IF NOT EXISTS settings (
 # "ALTER TABLE meetings ADD COLUMN title TEXT;", and never changes once released. The database
 # records its layout number (SQLite's user_version), and opening it runs whichever upgrades it
 # has not had yet, after saving a copy of it.
-_UPGRADES: list[str] = []
+_UPGRADES: list[str] = [
+    # 2: a person's work email, from a Microsoft 365 calendar invite (graph_calendar.py). It tells two people
+    # with the same first name apart, and lets the pipeline compare a voice with the invited people first.
+    "ALTER TABLE people ADD COLUMN email TEXT;",
+]
 LAYOUT = 1 + len(_UPGRADES)
 
 
@@ -76,6 +80,7 @@ class Person:
     id: int
     name: str
     is_owner: bool
+    email: str | None = None  # lower case; None until a calendar invite or the user gives it
 
 
 @dataclass(frozen=True)
@@ -85,6 +90,7 @@ class Voiceprint:
     name: str
     embedding: np.ndarray
     track_type: str | None
+    email: str | None = None  # the person's
 
 
 @dataclass(frozen=True)
@@ -110,6 +116,19 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def normal_email(email: str | None) -> str | None:
+    """An email address as it is stored and compared: trimmed and lower case, or None when blank."""
+    email = (email or "").strip().lower()
+    return email or None
+
+
+_PERSON = "SELECT id, name, is_owner, email FROM people"
+
+
+def _person(row) -> "Person | None":
+    return Person(row[0], row[1], bool(row[2]), row[3]) if row else None
+
+
 class Database:
     def __init__(self, path: Path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -129,10 +148,16 @@ class Database:
                 f"The data in {path.parent} was saved by a newer version of Afterword, which this older "
                 "version cannot use without damaging it. Install the newer version again."
             )
+        new = False
         if layout == 0:  # a new database, or one from before the layout was numbered, which is layout 1
+            new = self._db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'people'").fetchone() is None
             self._db.executescript(_SCHEMA + "PRAGMA user_version = 1;")
             layout = 1
         if layout == LAYOUT:
+            return
+        if new:  # nothing in it yet, so there is nothing to keep a copy of
+            for number in range(layout, LAYOUT):
+                self._db.executescript(f"BEGIN;\n{_UPGRADES[number - 1]}\nPRAGMA user_version = {number + 1};\nCOMMIT;")
             return
         # A copy first, so the data can be got back if an upgrade goes wrong: app-layout-1.db and so on.
         copy = sqlite3.connect(str(path.with_name(f"{path.stem}-layout-{layout}{path.suffix}")))
@@ -154,16 +179,27 @@ class Database:
     # People
 
     def people(self) -> list[Person]:
-        rows = self._db.execute("SELECT id, name, is_owner FROM people ORDER BY name COLLATE NOCASE")
-        return [Person(id, name, bool(is_owner)) for id, name, is_owner in rows]
+        return [_person(row) for row in self._db.execute(f"{_PERSON} ORDER BY name COLLATE NOCASE")]
 
     def person(self, person_id: int) -> Person | None:
-        row = self._db.execute("SELECT id, name, is_owner FROM people WHERE id = ?", (person_id,)).fetchone()
-        return Person(row[0], row[1], bool(row[2])) if row else None
+        return _person(self._db.execute(f"{_PERSON} WHERE id = ?", (person_id,)).fetchone())
 
     def owner(self) -> Person | None:
-        row = self._db.execute("SELECT id, name, is_owner FROM people WHERE is_owner = 1").fetchone()
-        return Person(row[0], row[1], True) if row else None
+        return _person(self._db.execute(f"{_PERSON} WHERE is_owner = 1").fetchone())
+
+    def person_with_email(self, email: str | None) -> Person | None:
+        email = normal_email(email)
+        return _person(self._db.execute(f"{_PERSON} WHERE email = ?", (email,)).fetchone()) if email else None
+
+    def set_email(self, person_id: int, email: str | None) -> bool:
+        """Give a person their email, or clear it with None. False, and nothing changes, when someone else has it."""
+        email = normal_email(email)
+        other = self.person_with_email(email)
+        if other is not None and other.id != person_id:
+            return False
+        with self._db:
+            self._db.execute("UPDATE people SET email = ? WHERE id = ?", (email, person_id))
+        return True
 
     def set_owner(self, name: str) -> Person:
         """Name the laptop's owner. An existing person of that name becomes the owner."""
@@ -186,18 +222,30 @@ class Database:
         return max(highest, int(self.get_setting(_LAST_PERSON_ID, "0"))) + 1
 
     def person_named(self, name: str) -> Person | None:
-        row = self._db.execute(
-            "SELECT id, name, is_owner FROM people WHERE name = ? COLLATE NOCASE", (name.strip(),)
-        ).fetchone()
-        return Person(row[0], row[1], bool(row[2])) if row else None
+        return _person(self._db.execute(f"{_PERSON} WHERE name = ? COLLATE NOCASE", (name.strip(),)).fetchone())
 
-    def get_or_add_person(self, name: str) -> Person:
-        found = self.person_named(name)
+    def get_or_add_person(self, name: str, email: str | None = None) -> Person:
+        """The person of this email, else of this name, else someone new.
+
+        With an email (from a calendar invite) the person who has it is found
+        even under another spelling of their name ("Priya" and "Priya Shah"),
+        and someone found by name alone is given it if they have none yet.
+        """
+        email = normal_email(email)
+        found = self.person_with_email(email)
         if found:
             return found
+        found = self.person_named(name)
+        if found:
+            if email and found.email is None:
+                self.set_email(found.id, email)
+                return self.person(found.id)
+            return found
         with self._db:
-            cursor = self._db.execute("INSERT INTO people (id, name) VALUES (?, ?)", (self._next_person_id(), name.strip()))
-        return Person(cursor.lastrowid, name.strip(), False)
+            cursor = self._db.execute(
+                "INSERT INTO people (id, name, email) VALUES (?, ?, ?)", (self._next_person_id(), name.strip(), email)
+            )
+        return Person(cursor.lastrowid, name.strip(), False, email)
 
     def rename_person(self, person_id: int, name: str) -> bool:
         """Change a person's name. False, and nothing changes, when the name is blank or someone else has it."""
@@ -228,12 +276,12 @@ class Database:
 
     def voiceprints(self) -> list[Voiceprint]:
         rows = self._db.execute(
-            "SELECT v.id, v.person_id, p.name, v.embedding, v.track_type "
+            "SELECT v.id, v.person_id, p.name, v.embedding, v.track_type, p.email "
             "FROM voiceprints v JOIN people p ON p.id = v.person_id ORDER BY v.id"
         )
         return [
-            Voiceprint(id, person_id, name, np.frombuffer(blob, dtype=np.float32).copy(), track_type)
-            for id, person_id, name, blob, track_type in rows
+            Voiceprint(id, person_id, name, np.frombuffer(blob, dtype=np.float32).copy(), track_type, email)
+            for id, person_id, name, blob, track_type, email in rows
         ]
 
     def voiceprint_counts(self) -> dict[int, int]:

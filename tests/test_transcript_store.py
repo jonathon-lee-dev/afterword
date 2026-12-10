@@ -147,3 +147,77 @@ def test_export_matches_the_corrected_transcript(folder, db):
     assert lines[0] == "Meeting transcript"  # the heading, then a blank line, then one line per turn
     assert lines[lines.index("") + 2] == "[00:00:05] Priya: Yes, loud and clear."
     assert [p.text for p in Document(str(word)).paragraphs] == lines
+
+
+# Names and emails from Microsoft 365
+
+
+def _invite(folder, *people):
+    meeting = json.loads((folder / "meeting.json").read_text(encoding="utf-8"))
+    meeting["calendar"] = {"subject": "Budget", "people": [{"name": name, "email": email} for name, email in people]}
+    (folder / "meeting.json").write_text(json.dumps(meeting), encoding="utf-8")
+
+
+def test_naming_a_voice_after_an_invited_person_keeps_their_email(folder, db):
+    _invite(folder, ("Priya Shah", "priya.shah@example.org"), ("Tom Reid", "tom@example.org"))
+    MeetingTranscript(folder).name_speaker("S2", "priya shah", db)
+    assert db.person_with_email("priya.shah@example.org").name == "priya shah"
+    MeetingTranscript(folder).name_speaker("S3", "Someone Else", db)
+    assert db.person_named("Someone Else").email is None  # not on the invite
+
+
+def test_a_person_known_under_a_short_name_is_found_by_the_invites_email(folder, db):
+    priya = db.get_or_add_person("Priya", "priya.shah@example.org")
+    _invite(folder, ("Priya Shah", "priya.shah@example.org"))
+    transcript = MeetingTranscript(folder)
+    transcript.name_speaker("S2", "Priya Shah", db)
+    assert (transcript.speaker("S2")["person_id"], transcript.speaker("S2")["name"]) == (priya.id, "Priya")
+    assert [p.name for p in db.people()] == ["Alex", "Priya"]  # no second Priya
+
+
+def _teams(speaker_id, name, seconds=30.0, share=0.95):
+    from app.teams_names import TeamsName
+
+    return TeamsName(speaker_id, name, seconds, share)
+
+
+def test_teams_names_the_remote_voices_and_their_voiceprints_are_kept(folder, db):
+    _invite(folder, ("Priya Shah", "priya.shah@example.org"))
+    transcript = MeetingTranscript(folder)
+    given = transcript.name_from_teams([_teams("S2", "Priya Shah"), _teams("S3", "Tom Reid")], db, meeting_id=7)
+    assert given == ["Priya Shah", "Tom Reid"]
+    saved = _reload(folder)
+    priya = saved.speaker("S2")
+    assert (priya["name"], priya["auto_named"], priya["named_from"]) == ("Priya Shah", True, "teams")
+    assert priya["teams"] == {"name": "Priya Shah", "seconds": 30.0, "share": 0.95}
+    assert db.person_with_email("priya.shah@example.org").id == priya["person_id"]
+    # Priya's voice is kept; Tom's speaker has one second of sound, too little for a voiceprint.
+    assert [(v.name, v.track_type) for v in db.voiceprints()] == [("Priya Shah", "system")]
+    assert db.meeting_voices(7) == ["Priya Shah"]
+
+
+def test_a_name_the_user_gave_is_not_changed_by_teams_and_a_guess_is(folder, db):
+    transcript = MeetingTranscript(folder)
+    transcript.name_speaker("S2", "Priya", db)  # typed by the user
+    guessed = transcript.speaker("S3")
+    guessed.update(person_id=db.get_or_add_person("Dana").id, name="Dana", auto_named=True, match={"score": 0.8, "next": 0.2})
+    transcript.save()
+    transcript = MeetingTranscript(folder)
+    assert transcript.name_from_teams([_teams("S2", "Priya Shah"), _teams("S3", "Tom Reid"), _teams("S9", "Nobody")], db) == ["Tom Reid"]
+    saved = _reload(folder)
+    assert (saved.speaker("S2")["name"], saved.speaker("S2")["auto_named"]) == ("Priya", False)
+    assert saved.speaker("S3")["name"] == "Tom Reid" and "match" not in saved.speaker("S3")
+    # Confirming the name Teams gave makes it the user's own.
+    saved.name_speaker("S3", "Tom Reid", db)
+    assert "named_from" not in _reload(folder).speaker("S3") and not _reload(folder).speaker("S3")["auto_named"]
+
+
+def test_two_voices_that_come_out_as_one_person_are_flagged_not_merged(folder, db):
+    transcript = MeetingTranscript(folder)
+    transcript.name_speaker("S2", "Priya Shah", db)
+    transcript = MeetingTranscript(folder)
+    assert transcript.name_from_teams([_teams("S3", "Priya Shah")], db) == ["Priya Shah"]
+    saved = _reload(folder)
+    assert [s["id"] for s in saved.speakers] == ["S1", "S2", "S3"]
+    assert saved.speaker("S2")["flags"] == ["same-person"] and saved.speaker("S3")["flags"] == ["same-person"]
+    assert saved.speaker("S1")["flags"] == []

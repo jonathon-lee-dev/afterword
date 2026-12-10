@@ -47,7 +47,7 @@ from app.pipeline.flags import CROSSTALK, LOW_CONFIDENCE, SPEAKER_DOUBT
 from app.store.db import Database
 from app.store.transcript import MeetingTranscript
 
-from . import theme
+from . import teams_naming, theme
 from .badges import badge_width, draw_badge
 from .export_dialog import ExportDialog
 from .record_view import MODE_LABELS
@@ -55,6 +55,15 @@ from .widgets import FlowLayout, LevelTrace
 
 TIME, SPEAKER, TEXT, CHECK = range(4)
 NEW_SPEAKER = "New speaker…"
+
+
+def how_named(speaker: dict) -> str:
+    """Beside a name the app gave by itself: where the name came from, so the user knows how far to trust it."""
+    if speaker.get("named_from") == "teams":
+        return "(named from the Teams transcript)"
+    if (speaker.get("match") or {}).get("invited") is False:
+        return "(named automatically; not on the invite)"
+    return "(named automatically)"
 
 # Every cell is in the app's one typeface at one size; the time only has its digits set to one width.
 _PAD_X, _PAD_Y = 10, 12  # space around the words in every cell; above and below, room for the avatar
@@ -484,6 +493,7 @@ class ClipPlayer:
 
 class TranscriptView(QWidget):
     reprocess_requested = Signal(str)  # meeting folder
+    teams_names_requested = Signal(str)  # meeting folder: ask Teams' transcript who the remote voices are
 
     def __init__(self, db: Database, parent: QWidget | None = None):
         super().__init__(parent)
@@ -616,6 +626,17 @@ class TranscriptView(QWidget):
         naming_layout.setContentsMargins(14, 14, 14, 14)
         naming_layout.setSpacing(10)
         naming_layout.addWidget(caption)
+        # Only for an online meeting found in the calendar, when the user chose it under Settings (teams_naming.py).
+        self._teams_button = QPushButton("Get names from Teams")
+        self._teams_button.setToolTip("Name the people on the call from the transcript Teams made of this meeting")
+        self._teams_button.clicked.connect(lambda: self.teams_names_requested.emit(str(self._transcript.folder)))
+        self._teams_button.hide()
+        self._teams_note = QLabel()
+        self._teams_note.setProperty("role", "small")
+        self._teams_note.setWordWrap(True)
+        self._teams_note.hide()
+        naming_layout.addWidget(self._teams_button)
+        naming_layout.addWidget(self._teams_note)
         naming_layout.addLayout(self._naming)
         naming_layout.addStretch()
         scroll = QScrollArea()
@@ -705,7 +726,16 @@ class TranscriptView(QWidget):
         when, kind = meeting_title(self._transcript.meeting, Path(folder))
         self._title.setText(when)
         self._kind.setText(kind)
+        self._teams_button.setVisible(teams_naming.available(self._db, self._transcript.meeting))
+        self._teams_button.setEnabled(True)
+        self.set_teams_note("")
         self.refresh()
+
+    def set_teams_note(self, text: str, busy: bool = False) -> None:
+        """What asking Teams for names found, under the button; `busy` while the answer is awaited."""
+        self._teams_note.setText(text)
+        self._teams_note.setVisible(bool(text))
+        self._teams_button.setEnabled(not busy)
 
     def _named_order(self) -> dict[str, int]:
         """Each voice that has a name, by its place among them: the voice's colour, in the naming panel and its avatar."""
@@ -825,7 +855,7 @@ class TranscriptView(QWidget):
             heading = FlowLayout()
             heading.addWidget(title)
             if confirmed_by_app:
-                automatic = QLabel("(named automatically)")
+                automatic = QLabel(how_named(speaker))
                 automatic.setProperty("role", "small")
                 heading.addWidget(automatic)
             layout.addLayout(heading)

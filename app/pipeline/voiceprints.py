@@ -242,7 +242,25 @@ class Match:
     person_id: int
     name: str
     score: float
-    next_score: float | None  # the best score of any other person
+    next_score: float | None  # the best score of any other person it was weighed against
+    invited: bool | None = None  # whether the person was expected at the meeting; None when nobody was
+
+
+def invited_ids(known: list, emails: list[str], names: list[str]) -> set[int]:
+    """Which of the known people were expected at a meeting.
+
+    `emails` come from the calendar invite and `names` from the Attendees box.
+    An email identifies a person whatever their name is written as; a name
+    counts only when it is exactly the person's name.
+    """
+    wanted_emails = {email.strip().lower() for email in emails if email and email.strip()}
+    wanted_names = {" ".join(name.split()).lower() for name in names if name and name.strip()}
+    return {
+        item.person_id
+        for item in known
+        if (getattr(item, "email", None) or "").lower() in wanted_emails
+        or " ".join(item.name.split()).lower() in wanted_names
+    }
 
 
 def match_people(
@@ -250,11 +268,22 @@ def match_people(
     known: list,
     threshold: float = MATCH_THRESHOLD,
     margin: float = MATCH_MARGIN,
+    invited: set[int] | None = None,
 ) -> Match | None:
     """Name a voice from the saved voiceprints, or return None when unsure.
 
     `known` holds saved voiceprints (anything with person_id, name and
     embedding). A person is scored by their best print.
+
+    `invited` holds the people expected at the meeting (invited_ids). The voice
+    is compared with them first: one of them is named when they pass the
+    threshold and beat every other invited person by the margin, however close
+    somebody who was not invited comes. That is the gain: the more people the
+    app knows, the more often a stranger to the meeting sounds nearly as close
+    as the right person and spoils the margin. Somebody who was not invited
+    still wins when they are the clearly better match (by the margin), so a
+    person who walks in is not given an invited person's name; such a match
+    carries `invited=False`.
     """
     best: dict[int, tuple[float, str]] = {}
     for item in known:
@@ -264,8 +293,20 @@ def match_people(
     if not best:
         return None
     ranked = sorted(best.items(), key=lambda entry: -entry[1][0])
+
+    expected = [entry for entry in ranked if entry[0] in (invited or ())]
+    if expected:
+        others = [entry for entry in ranked if entry[0] not in invited]
+        person_id, (score, name) = expected[0]
+        next_score = expected[1][1][0] if len(expected) > 1 else None
+        clear_inside = score >= threshold and (next_score is None or score - next_score >= margin)
+        beaten_outside = bool(others) and others[0][1][0] - score >= margin
+        if clear_inside and not beaten_outside:
+            return Match(person_id, name, round(score, 3), None if next_score is None else round(next_score, 3), True)
+
     person_id, (score, name) = ranked[0]
     next_score = ranked[1][1][0] if len(ranked) > 1 else None
     if score < threshold or (next_score is not None and score - next_score < margin):
         return None
-    return Match(person_id, name, round(score, 3), None if next_score is None else round(next_score, 3))
+    was_invited = (person_id in invited) if expected else None
+    return Match(person_id, name, round(score, 3), None if next_score is None else round(next_score, 3), was_invited)

@@ -81,20 +81,27 @@ From then on, recording starts as soon as you click **Record** or a Teams meetin
 
 This works with the Teams app on Windows. It does not notice Teams in a web browser, or meetings in other apps.
 
-### Attendees from your Outlook calendar
+### Microsoft 365: people from your calendar and from Teams (optional)
 
-Afterword can read who was invited from your Microsoft 365 calendar, so you do not have to type the names. When you click **Record**, it looks for the calendar event happening now (or starting within ten minutes). If the **Attendees** box is empty, it fills it with the people invited, leaving out rooms, people who declined and you. Names you typed yourself are kept. A call with one other person is then processed faster, because nobody has to be told apart on the computer sound.
+Afterword works without this. Signing in to Microsoft 365 adds three things, the first two with one permission and the third with two more.
 
-Only your own calendar is read, and only the event's subject, times and invited people. Nothing about the recording is sent. If the calendar cannot be reached, recording goes ahead and the status line says why.
+**Attendees filled in.** When you click **Record**, Afterword looks in your calendar for the event happening now (or starting within ten minutes). If the **Attendees** box is empty, it fills it with the people invited, leaving out rooms, people who declined and you. Names you typed yourself are kept. A call with one other person is then processed faster, because nobody has to be told apart on the computer sound.
+
+**Voices matched against the invited people first.** The invite also gives each person's email address, which Afterword keeps with the person on the **People** page. When it names voices after a meeting, it compares each voice with the invited people before anyone else it knows. The more people it knows, the more this prevents a wrong name. You can also type a person's email on the **People** page yourself; and without a calendar, the names in the **Attendees** box are used the same way.
+
+**People on a Teams call named from Teams' own transcript.** Teams knows who was speaking on a call. If you tick the box for it in **Settings**, Afterword reads the transcript Teams made of a meeting you recorded and uses only its names and times: it names the voices on the call, and saves their voiceprints so the same people are recognised later, including in a meeting held in a room. This needs transcription switched on in the Teams meeting, and it happens when processing finishes; **Get names from Teams** beside the transcript asks again if Teams was not ready. People sharing one device on the call are left for you to name, because Teams has one name for all of them. A name you typed or confirmed yourself is never changed.
+
+Only your own calendar and meetings are read. Nothing about the recording is sent. If Microsoft 365 cannot be reached, recording and processing go ahead as usual.
 
 To set it up, your IT team registers Afterword once for the organisation:
 
 1. In the Microsoft Entra admin centre, go to **App registrations > New registration**. Name it Afterword and choose **Accounts in this organizational directory only**.
 2. Under **Redirect URI**, choose **Public client/native (mobile & desktop)** and enter `http://localhost`.
 3. Under **API permissions**, add the Microsoft Graph delegated permission **Calendars.Read**. If staff may not consent to apps themselves, click **Grant admin consent**.
-4. Give each user the **Application (client) ID** and the **Directory (tenant) ID** from the registration's overview page.
+4. Only for names from Teams transcripts: also add the delegated permissions **OnlineMeetings.Read** and **OnlineMeetingTranscript.Read.All**, and click **Grant admin consent** (the second always needs an administrator). Both are delegated, so each person can read only the meetings they could already open in Teams.
+5. Give each user the **Application (client) ID** and the **Directory (tenant) ID** from the registration's overview page.
 
-Then, in Afterword, open **Settings**. Under **Microsoft 365 calendar**, paste the two IDs, click **Sign in** and finish signing in in the browser. **Sign out** removes the saved sign-in from the computer.
+Then, in Afterword, open **Settings**. Under **Microsoft 365 (optional)**, paste the two IDs, tick the Teams box if your IT team added those permissions, click **Sign in** and finish signing in in the browser. **Sign out** removes the saved sign-in from the computer.
 
 ## After you press Stop
 
@@ -156,7 +163,7 @@ If voices were learned from that meeting, the confirmation names those people an
 Click **Settings** at the bottom left.
 
 - **Teams meetings.** Untick the box if you do not want the app to offer to record when a Teams meeting starts.
-- **Microsoft 365 calendar.** Sign in to have the attendees filled in from your calendar (see above).
+- **Microsoft 365 (optional).** Sign in to have the attendees filled in from your calendar, and voices matched against the invited people first. A second box names the people on a Teams call from Teams' own transcript (see above).
 - **Processing.** Four boxes choose how a meeting is turned into a transcript. The first, second and fourth are ticked to begin with, and each can be changed at any time:
   - **Start on the transcript while the meeting is still being recorded.** Untick it if calls stutter while you record: the app then does all the work after the meeting.
   - **Separate the speakers with the newer model (Nemotron).** Untick it to go back to the earlier model, pyannote, which is slower.

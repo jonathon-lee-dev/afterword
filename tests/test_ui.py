@@ -442,7 +442,9 @@ def test_signing_in_to_microsoft_365_from_settings(window, monkeypatch):
         def sign_in(self):
             return "me@example.org"
 
-    monkeypatch.setattr(settings_module, "open_calendar", lambda client_id, tenant: signed.append((client_id, tenant)) or Calendar())
+    monkeypatch.setattr(
+        settings_module, "open_calendar", lambda client_id, tenant, transcripts=False: signed.append((client_id, tenant)) or Calendar()
+    )
     dialog = SettingsDialog(window.db)
     assert dialog._calendar_status.text() == "Not signed in." and not dialog._sign_out.isEnabled()
     dialog._start_sign_in()
@@ -1144,3 +1146,141 @@ def test_settings_save_owner_vocabulary_and_thresholds(window):
     assert window.db.owner().name == "Alexandra"
     assert window.db.vocabulary() == [("harbor line", "Harbourline")]
     assert window.db.get_setting("match_threshold") == "0.75"
+
+
+# Microsoft 365 is optional: the Teams-transcript choice, and names from Teams
+
+
+def test_the_teams_transcript_choice_is_off_until_ticked_and_is_asked_for_at_sign_in(window, monkeypatch):
+    asked = []
+
+    class Calendar:
+        def sign_in(self):
+            return "me@example.org"
+
+    monkeypatch.setattr(
+        settings_module, "open_calendar", lambda client_id, tenant, transcripts=False: asked.append(transcripts) or Calendar()
+    )
+    dialog = SettingsDialog(window.db)
+    assert not dialog._transcripts.isChecked() and window.db.get_setting("graph_transcripts", "0") == "0"
+    dialog._client_id.setText("0000-app-id")
+    dialog._start_sign_in()
+    dialog._sign_in_worker.wait(5000)
+    QApplication.processEvents()
+    dialog._transcripts.setChecked(True)
+    dialog._start_sign_in()
+    dialog._sign_in_worker.wait(5000)
+    QApplication.processEvents()
+    assert asked == [False, True]
+    assert window.db.get_setting("graph_transcripts") == "1"
+    assert SettingsDialog(window.db)._transcripts.isChecked()
+
+
+def _teams_meeting(window, tmp_path, invite=True):
+    """A processed Teams call in the meetings list, recorded under a calendar event with a Teams link."""
+    folder = _meeting_folder(tmp_path, window.db.owner().id)
+    meeting = json.loads((folder / "meeting.json").read_text(encoding="utf-8"))
+    meeting.update(started_at="2026-12-10T12:00:00+11:00", duration=1800.0)
+    if invite:
+        meeting["calendar"] = {
+            "subject": "Budget",
+            "join_url": "https://teams.microsoft.com/l/meetup-join/abc",
+            "people": [{"name": "Priya Shah", "email": "priya.shah@example.org"}],
+        }
+    (folder / "meeting.json").write_text(json.dumps(meeting), encoding="utf-8")
+    window.db.add_meeting(folder, meeting["started_at"], "own-laptop", "done")
+    return folder
+
+
+def _sign_in_with_transcripts(window):
+    window.db.set_setting("graph_client_id", "0000-app-id")
+    window.db.set_setting("graph_account", "me@example.org")
+    window.db.set_setting("graph_transcripts", "1")
+
+
+def _wait_for_teams(window):
+    window._teams_worker.wait(5000)
+    QApplication.processEvents()
+
+
+def test_the_people_on_a_teams_call_are_named_from_teams_transcript(window, tmp_path, monkeypatch):
+    from app.teams_names import Result, TeamsName
+    from app.ui import teams_naming
+
+    folder = _teams_meeting(window, tmp_path)
+    window.open_transcript(str(folder))
+    view = window.transcript_view
+    assert view._teams_button.isHidden()  # not signed in, or not chosen: the app does not offer it
+
+    _sign_in_with_transcripts(window)
+    window.open_transcript(str(folder))
+    assert not view._teams_button.isHidden() and view._teams_note.isHidden()
+
+    asked = []
+
+    def find_names(meeting_folder, calendar, owner):
+        asked.append((meeting_folder.name, calendar, owner))
+        return Result([TeamsName("S2", "Priya Shah", 30.0, 0.95)], True, ["Board Room 2"])
+
+    monkeypatch.setattr(teams_naming, "calendar_lookup", lambda db: lambda: "the calendar")
+    monkeypatch.setattr(teams_naming, "find_names", find_names)
+    view._teams_button.click()
+    assert "Asking Microsoft 365" in view._teams_note.text() and not view._teams_button.isEnabled()
+    _wait_for_teams(window)
+
+    assert asked == [("meeting", "the calendar", "Alex")]
+    speaker = view.transcript.speaker("S2")
+    assert (speaker["name"], speaker["named_from"]) == ("Priya Shah", "teams")
+    assert window.db.person_with_email("priya.shah@example.org").id == speaker["person_id"]
+    assert [v.name for v in window.db.voiceprints()] == ["Priya Shah"]
+    note = view._teams_note.text()
+    assert note.startswith("Named from the Teams transcript: Priya Shah.") and "Board Room 2" in note
+    assert view._teams_button.isEnabled()
+    labels = [label.text() for label in view.findChildren(QLabel)]
+    assert "(named from the Teams transcript)" in labels
+
+
+def test_no_teams_transcript_or_a_refusal_is_only_mentioned(window, tmp_path, monkeypatch):
+    from app.graph_calendar import CalendarError
+    from app.ui import teams_naming
+
+    folder = _teams_meeting(window, tmp_path)
+    _sign_in_with_transcripts(window)
+    window.open_transcript(str(folder))
+    view = window.transcript_view
+    monkeypatch.setattr(teams_naming, "calendar_lookup", lambda db: lambda: "the calendar")
+
+    monkeypatch.setattr(teams_naming, "find_names", lambda folder, calendar, owner: None)
+    window.name_from_teams(str(folder), asked=True)
+    _wait_for_teams(window)
+    assert view._teams_note.text() == teams_naming.NO_TRANSCRIPT and view.transcript.speaker("S2")["name"] is None
+
+    def refused(folder, calendar, owner):
+        raise CalendarError("This sign-in does not allow reading Teams transcripts.")
+
+    monkeypatch.setattr(teams_naming, "find_names", refused)
+    window.name_from_teams(str(folder), asked=True)
+    _wait_for_teams(window)
+    assert view._teams_note.text() == "This sign-in does not allow reading Teams transcripts."
+    assert window.db.voiceprints() == []
+
+
+def test_a_meeting_with_no_teams_link_is_never_asked_about(window, tmp_path, monkeypatch):
+    from app.ui import teams_naming
+
+    folder = _teams_meeting(window, tmp_path, invite=False)
+    _sign_in_with_transcripts(window)
+    monkeypatch.setattr(teams_naming, "find_names", lambda *args: pytest.fail("Microsoft 365 must not be asked"))
+    window.open_transcript(str(folder))
+    assert window.transcript_view._teams_button.isHidden()
+    window.name_from_teams(str(folder))
+    assert window._teams_worker is None
+
+
+def test_a_voice_matched_to_someone_not_invited_says_so(window, tmp_path):
+    from app.ui.transcript_view import how_named
+
+    assert how_named({"match": {"score": 0.9, "invited": False}}) == "(named automatically; not on the invite)"
+    assert how_named({"match": {"score": 0.9, "invited": True}}) == "(named automatically)"
+    assert how_named({"match": {"score": 0.9}}) == "(named automatically)"
+    assert how_named({"named_from": "teams"}) == "(named from the Teams transcript)"

@@ -163,3 +163,124 @@ def test_the_saved_sign_in_is_encrypted_and_read_back(tmp_path):
         assert b"an-access-token" not in (tmp_path / "t.bin").read_bytes()
     again = _TokenFile(tmp_path / "t.bin")
     assert "an-access-token" in again.cache.serialize()
+
+
+# The invited people's emails, and the Teams link
+
+
+def test_the_invited_peoples_emails_and_the_teams_link_are_kept_for_the_meeting():
+    from app.graph_calendar import email_for, invited_people
+
+    link = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0?context=%7b%7d"
+    events = [
+        event(
+            "Budget",
+            -5,
+            55,
+            attendees=[
+                ("Me Myself", "Me@example.org", "required", "accepted"),
+                ("Sam Wu", "Sam.Wu@Example.org", "required", "accepted"),
+                ("Board Room 2", "room2@example.org", "resource", "accepted"),
+                ("Sam Wu", "sam.wu@partner.example", "optional", "none"),
+            ],
+            onlineMeeting={"joinUrl": link},
+        )
+    ]
+    kept = pick_meeting(events, NOW).to_json("me@example.org")
+    assert kept["join_url"] == link
+    assert kept["people"] == [
+        {"name": "Pat Lee", "email": "pat@example.org"},
+        {"name": "Sam Wu", "email": "sam.wu@example.org"},
+        {"name": "Sam Wu", "email": "sam.wu@partner.example"},
+    ]
+    meeting = {"calendar": kept}
+    assert email_for(meeting, " pat  lee ") == "pat@example.org"
+    assert email_for(meeting, "Sam Wu") is None  # two invited people of that name: the name alone cannot say which
+    assert email_for({}, "Pat Lee") is None and invited_people({"calendar": {"invitees": ["Pat Lee"]}}) == []
+    assert "join_url" not in pick_meeting([event("In the room", -5, 55, online=False)], NOW).to_json()
+
+
+# Teams transcripts
+
+
+class TranscriptApp(FakeApp):
+    """A sign-in that was given the transcript permissions, or was not."""
+
+    def __init__(self, transcripts=True):
+        super().__init__()
+        self.transcripts = transcripts
+        self.asked = []
+
+    def acquire_token_silent(self, scopes, account):
+        self.asked.append(list(scopes))
+        if "OnlineMeetingTranscript.Read.All" in scopes and not self.transcripts:
+            return None
+        return {"access_token": "t"}
+
+    def acquire_token_interactive(self, scopes, prompt):
+        self.asked.append(list(scopes))
+        return super().acquire_token_interactive(scopes, prompt)
+
+
+def _transcript_calendar(tmp_path, transcripts, texts=None, app=None):
+    asked = []
+    link = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0?context=%7b%27x%27%7d"
+
+    def get(url, token):
+        asked.append(url)
+        if "/transcripts" in url:
+            return {"value": transcripts}
+        return {"value": [{"id": "MSo1/meeting=="}]}
+
+    def get_text(url, token):
+        asked.append(url)
+        return (texts or {}).get(url.split("/transcripts/")[1].split("/")[0], "WEBVTT")
+
+    calendar = Calendar("client-id", tmp_path / "t.bin", app=app or TranscriptApp(), get=get, get_text=get_text)
+    return calendar, asked, link
+
+
+def test_the_teams_transcript_made_while_the_meeting_was_recorded_is_fetched(tmp_path):
+    started, ended = NOW, NOW + timedelta(minutes=30)
+    listed = [
+        {"id": "last-week", "createdDateTime": "2026-12-03T01:00:10.1234567Z", "endDateTime": "2026-12-03T01:31:00Z"},
+        {"id": "this/one", "createdDateTime": "2026-12-10T01:02:10.1234567Z", "endDateTime": "2026-12-10T01:29:00.5Z"},
+        {"id": "no-dates"},
+    ]
+    calendar, asked, link = _transcript_calendar(tmp_path, listed, {"this%2Fone": "WEBVTT\n\nthis one"})
+    assert calendar.teams_transcripts(link, started, ended) == ["WEBVTT\n\nthis one"]
+    find, listing, content = asked
+    assert find.startswith("https://graph.microsoft.com/v1.0/me/onlineMeetings?%24filter=JoinWebUrl%20eq%20%27https%3A%2F%2Fteams")
+    assert "%2527x%2527" in find  # the link's own escapes are escaped again, as Graph asks
+    assert listing == "https://graph.microsoft.com/v1.0/me/onlineMeetings/MSo1%2Fmeeting%3D%3D/transcripts"
+    assert content == listing + "/this%2Fone/content?$format=text/vtt"
+
+
+def test_no_teams_meeting_or_no_transcript_is_an_empty_answer_not_an_error(tmp_path):
+    from app.graph_calendar import NotThere
+
+    calendar, _, link = _transcript_calendar(tmp_path, [])
+    assert calendar.teams_transcripts(link, NOW, NOW + timedelta(minutes=30)) == []
+
+    def missing(url, token):
+        raise NotThere()
+
+    calendar = Calendar("client-id", tmp_path / "t.bin", app=TranscriptApp(), get=missing)
+    assert calendar.teams_transcripts(link, NOW, NOW) == []
+
+
+def test_a_sign_in_without_the_transcript_permissions_says_so_and_the_calendar_still_works(tmp_path):
+    app = TranscriptApp(transcripts=False)
+    calendar, _, link = _transcript_calendar(tmp_path, [], app=app)
+    with pytest.raises(CalendarError, match="does not allow reading Teams transcripts"):
+        calendar.teams_transcripts(link, NOW, NOW)
+    assert calendar.meeting_now(NOW) is None  # the calendar needs only Calendars.Read
+    assert app.asked == [["OnlineMeetings.Read", "OnlineMeetingTranscript.Read.All"], ["Calendars.Read"]]
+
+
+def test_signing_in_asks_for_the_transcript_permissions_only_when_chosen(tmp_path):
+    plain, chosen = TranscriptApp(), TranscriptApp()
+    Calendar("client-id", tmp_path / "t.bin", app=plain).sign_in()
+    Calendar("client-id", tmp_path / "t.bin", app=chosen, transcripts=True).sign_in()
+    assert plain.asked == [["Calendars.Read"]]
+    assert chosen.asked == [["Calendars.Read", "OnlineMeetings.Read", "OnlineMeetingTranscript.Read.All"]]
