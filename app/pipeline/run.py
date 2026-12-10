@@ -183,6 +183,7 @@ def run(
     #    A track known to hold one person is not separated at all: there is nothing
     #    to separate, and it is the slowest step by far.
     diarizer_name = None
+    diarizer_settings = None
     segments: dict[str, list[SpeakerSegment]] = {}
     exclusive: dict[str, list[SpeakerSegment]] = {}
     hints = {
@@ -199,6 +200,7 @@ def run(
         progress(stage="diarize", status="loading model")
         diarizer = Diarizer(models_dir)
         diarizer_name = diarizer.name
+        diarizer_settings = {"runtime": diarizer.runtime, "step": diarizer.step}
         for name in to_diarize:
             progress(stage="diarize", track=name, **hints[name])
             result = diarizer.diarize(tracks[name].samples, MODEL_SAMPLE_RATE, **hints[name])
@@ -297,6 +299,8 @@ def run(
             "speaker_count": speaker_count,
             "engine": engine_name,
             "diarizer": diarizer_name,
+            # How the diarizer ran (diarize.py): the runtime is "pytorch" when the ONNX files could not be made.
+            "diarizer_settings": diarizer_settings,
             "low_confidence_below": LOW_CONFIDENCE_BELOW,
             "vocabulary_corrections": corrected,
             "voiceprints": {"known_people": len({v.person_id for v in known}), "threshold": threshold, "margin": margin},

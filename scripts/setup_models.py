@@ -62,6 +62,20 @@ def download_diarization_model() -> bool:
     return True
 
 
+def convert_diarization_model() -> None:
+    """Make the ONNX copies of the speaker-separation networks, which run about twice as fast."""
+    from app.pipeline import onnx_models
+
+    target = MODELS_DIR / DIARIZATION_DIR
+    if onnx_models.available(target):
+        return
+    print("  converting it to ONNX for this computer (under a minute) ...", flush=True)
+    try:
+        onnx_models.build(target)
+    except Exception as error:  # the app then runs the networks in PyTorch
+        print(f"  could not convert it ({error}). Speaker separation will still work, but more slowly.", flush=True)
+
+
 def download_whisper_model() -> None:
     from faster_whisper.utils import download_model
 
@@ -82,6 +96,8 @@ def main() -> int:
     if args.whisper:
         download_whisper_model()
     ok = download_diarization_model()
+    if ok:
+        convert_diarization_model()
     print("All models are in place." if ok else "Speech models are in place; speaker separation is not.")
     return 0 if ok else 1
 

@@ -21,6 +21,7 @@ The speaker-separation model is included in the install zip unchanged. The other
 | pyannote.audio | MIT |
 | PyTorch | BSD-style (see its own notice) |
 | onnx-asr, ONNX Runtime | MIT |
+| ONNX | Apache-2.0 |
 | faster-whisper, CTranslate2 | MIT |
 | sounddevice | MIT |
 | PyAudioWPatch (Windows only) | Apache-2.0 (as declared by the package) |
