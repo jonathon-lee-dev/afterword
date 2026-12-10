@@ -53,10 +53,16 @@ New-Item -ItemType Directory -Force dist | Out-Null
 $zip = Join-Path $root "dist\$name.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 
-# The model files, each placed under its own folder inside the zip. The download cache is left out.
+# The model files, each placed under its own folder inside the zip. The download cache is left out,
+# and so are the files the app makes from the model on each computer (app/pipeline/onnx_models.py):
+# setup makes those again, and checks them against the model there.
+$made = @('segmentation\model.onnx', 'embedding\backbone.onnx', 'embedding\head.npz')
 $extra = @()
 $modelRoot = (Resolve-Path $model).Path
-Get-ChildItem $modelRoot -Recurse -File | Where-Object { $_.FullName -notmatch '\\\.cache\\' } | ForEach-Object {
+Get-ChildItem $modelRoot -Recurse -File | Where-Object {
+    $_.FullName -notmatch '\\\.cache\\' -and $_.Name -notmatch '\.partial' -and
+    $made -notcontains $_.FullName.Substring($modelRoot.Length).TrimStart('\')
+} | ForEach-Object {
     $folder = $_.DirectoryName.Substring($modelRoot.Length).TrimStart('\').Replace('\', '/')
     $prefix = "$name/$model/" + $(if ($folder) { "$folder/" } else { "" })
     $extra += "--prefix=$prefix"

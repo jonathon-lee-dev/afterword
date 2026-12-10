@@ -25,13 +25,13 @@ Afterword records a meeting on your laptop and turns it into a transcript of who
 
 ## Status
 
-Version 0.2.9. Runs on Windows 10 and 11. A Mac version (macOS 14.2 or later, Apple Silicon) is written but has not yet been run on a Mac.
+Version 0.2.10. Runs on Windows 10 and 11. A Mac version (macOS 14.2 or later, Apple Silicon) is written but has not yet been run on a Mac.
 
 Processing a one-hour meeting takes 15 minutes on a six-core desktop CPU. No laptop has been timed yet; allow up to half the meeting's length. No graphics card is needed.
 
 ## Install and use
 
-See **[docs/INSTALL.md](docs/INSTALL.md)**. Setup is a double-click, needs about 6 GB of disk and downloads about 3.5 GB once. After that the app works offline.
+See **[docs/INSTALL.md](docs/INSTALL.md)**. Setup is a double-click, needs about 7 GB of disk and downloads about 4.5 GB once. After that the app works offline.
 
 ## For developers
 
