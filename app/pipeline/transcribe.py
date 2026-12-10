@@ -27,6 +27,18 @@ _MAX_WORD_TAIL_SECONDS = 0.4
 _MAX_DIRECT_SECONDS = 20.0
 
 
+# The 8-bit build's files, kept in the same folder as the full build's.
+PARAKEET_INT8_FILES = ("encoder-model.int8.onnx", "decoder_joint-model.int8.onnx")
+
+
+def usable_engine(engine: str | None, models_dir: Path) -> str:
+    """The engine to use for a meeting: the one asked for, unless it is the 8-bit build and that is not installed."""
+    engine = engine or DEFAULT_ENGINE
+    if engine == "parakeet-int8" and not int8_installed(models_dir):
+        return "parakeet"
+    return engine
+
+
 class ModelMissingError(RuntimeError):
     """A model folder is not in models/. scripts/setup_models.py downloads them."""
 
@@ -120,18 +132,30 @@ def words_from_tokens(
     return words
 
 
+def int8_installed(models_dir: Path) -> bool:
+    """Whether the 8-bit build of the speech model has been downloaded beside the full one."""
+    return all((models_dir / PARAKEET_DIR / name).is_file() for name in PARAKEET_INT8_FILES)
+
+
 class ParakeetTranscriber:
-    """NVIDIA Parakeet TDT 0.6B v2 on ONNX Runtime, with Silero VAD to cut long audio."""
+    """NVIDIA Parakeet TDT 0.6B v2 on ONNX Runtime, with Silero VAD to cut long audio.
 
-    name = "parakeet-tdt-0.6b-v2"
+    `int8` loads the 8-bit build of the same model: 631 MB instead of 2.4 GB, about
+    1.4 GB less memory, and on the build PC about a fifth faster. Its words differ
+    from the full build's in a few places, so the two have different names and
+    words found by one are never reused for the other.
+    """
 
-    def __init__(self, models_dir: Path, threads: int | None = None):
+    def __init__(self, models_dir: Path, threads: int | None = None, int8: bool = False):
         """`threads` limits how many processor cores the model uses (live.py does, to leave the call alone)."""
         model_dir = models_dir / PARAKEET_DIR
         vad_dir = models_dir / SILERO_VAD_DIR
         for folder in (model_dir, vad_dir):
             if not folder.is_dir():
                 raise ModelMissingError(f"Speech model folder not found: {folder}. Run scripts/setup_models.py.")
+        if int8 and not int8_installed(models_dir):
+            raise ModelMissingError(f"The 8-bit speech model is not in {model_dir}. Run scripts/setup_models.py.")
+        self.name = "parakeet-tdt-0.6b-v2-int8" if int8 else "parakeet-tdt-0.6b-v2"
 
         import onnx_asr
 
@@ -141,7 +165,9 @@ class ParakeetTranscriber:
 
             options = onnxruntime.SessionOptions()
             options.intra_op_num_threads = threads
-        model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v2", model_dir, sess_options=options)
+        model = onnx_asr.load_model(
+            "nemo-parakeet-tdt-0.6b-v2", model_dir, quantization="int8" if int8 else None, sess_options=options
+        )
         vad = onnx_asr.load_vad("silero", vad_dir)
         self._direct = model.with_timestamps()
         self._with_vad = model.with_vad(vad).with_timestamps()
@@ -223,15 +249,22 @@ def words_from_whisper(pieces: list) -> list[Word]:
     return words
 
 
-ENGINES = ("parakeet", "whisper")
+ENGINES = ("parakeet", "parakeet-int8", "whisper")
+
+# The engines whose words the live worker can find during the meeting (pieces.py).
+PARAKEET_ENGINES = ("parakeet", "parakeet-int8")
+DEFAULT_ENGINE = "parakeet"
+
+# The app's choice of engine (the settings table), saved in each meeting.json when recording starts.
+ENGINE_SETTING = "speech_engine"
 
 
 def create_transcriber(
     engine: str, models_dir: Path, terms: list[str] | None = None, threads: int | None = None
 ) -> Transcriber:
     """Load a speech engine. `terms` are spellings to show an engine that accepts a prompt."""
-    if engine == "parakeet":
-        return ParakeetTranscriber(models_dir, threads)
+    if engine in PARAKEET_ENGINES:
+        return ParakeetTranscriber(models_dir, threads, int8=engine == "parakeet-int8")
     if engine == "whisper":
         return WhisperTranscriber(models_dir, terms)
     raise ValueError(f"Unknown speech engine: {engine}")

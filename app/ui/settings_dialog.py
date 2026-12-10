@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 from app import __version__, autostart, updates
 from app.capture import teams
 from app.capture.live_feed import LIVE_SETTING
+from app.pipeline.transcribe import DEFAULT_ENGINE, ENGINE_SETTING
 from app.pipeline.voiceprints import MATCH_MARGIN, MATCH_THRESHOLD
 from app.store.db import Database
 
@@ -113,12 +114,20 @@ class SettingsDialog(QDialog):
         # Starting on the processing during the meeting (app/pipeline/live.py)
         self._live = QCheckBox()
         self._live.setChecked(db.get_setting(LIVE_SETTING, "1") == "1")
+        self._int8 = QCheckBox()
+        self._int8.setChecked(db.get_setting(ENGINE_SETTING, DEFAULT_ENGINE) == "parakeet-int8")
+        int8_row = self._check_row(self._int8, "Use the smaller speech model (8-bit)")
         live_section = self._section(
             "Processing",
             self._check_row(self._live, "Start on the transcript while the meeting is still being recorded"),
             self._note(
                 "The transcript is then ready sooner after the meeting. This uses some of the computer's power "
                 "during the call, at low priority. Switch it off if calls stutter while you record."
+            ),
+            int8_row,
+            self._note(
+                "It needs about 1.4 GB less memory and is a little faster. Its words differ from the full model's in "
+                "a few places, and on the test recordings it was as accurate. Applies to meetings recorded from now on."
             ),
         )
 
@@ -347,6 +356,7 @@ class SettingsDialog(QDialog):
         self._db.replace_vocabulary(self.vocabulary_pairs())
         self._db.set_setting(teams.DETECT_SETTING, "1" if self._detect.isChecked() else "0")
         self._db.set_setting(LIVE_SETTING, "1" if self._live.isChecked() else "0")
+        self._db.set_setting(ENGINE_SETTING, "parakeet-int8" if self._int8.isChecked() else DEFAULT_ENGINE)
         self._db.set_setting("match_threshold", round(self._threshold.value(), 2))
         self._db.set_setting("match_margin", round(self._margin.value(), 2))
         if autostart.available() and self._at_login.isChecked() != autostart.is_on():

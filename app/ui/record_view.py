@@ -30,7 +30,8 @@ from app.capture.mic import MicSource, input_devices
 from app.capture.mic_check import CHECK_SECONDS, record_check
 from app.capture.recorder import Recorder
 from app.store.db import Database
-from app.store.paths import MEETING_JSON, MEETINGS_DIR, app_data_dir
+from app.pipeline.transcribe import DEFAULT_ENGINE, ENGINE_SETTING, usable_engine
+from app.store.paths import MEETING_JSON, MEETINGS_DIR, MODELS_DIR, app_data_dir
 
 from . import theme
 from .consent import auto_record_on, confirm_recording, hide_recording_notice, show_recording_notice, standing_notice
@@ -71,12 +72,17 @@ _WRAP_BELOW = 520
 _CLOCK_AT_REST = "0:00:00"
 
 
-def live_feed(db: Database, folder: Path, mode: str) -> LiveFeed | None:
+def speech_engine(db: Database) -> str:
+    """The speech engine for a new recording: the one chosen in Settings, if it is installed."""
+    return usable_engine(db.get_setting(ENGINE_SETTING, DEFAULT_ENGINE), MODELS_DIR)
+
+
+def live_feed(db: Database, folder: Path, mode: str, engine: str = DEFAULT_ENGINE) -> LiveFeed | None:
     """What starts on the processing while the meeting is recorded, so less is left to do afterwards.
     None when that is switched off (the `live_processing` setting) or the speech model is not installed."""
     if db.get_setting(LIVE_SETTING, "1") != "1" or not models_ready():
         return None
-    return LiveFeed(folder, mode, python=pipeline_python())
+    return LiveFeed(folder, mode, python=pipeline_python(), engine=engine)
 
 
 def parse_names(text: str) -> list[str]:
@@ -113,6 +119,7 @@ class RecordView(QWidget):
         self._db = db
         self._recorder: Recorder | None = None
         self._folder: Path | None = None
+        self._engine = DEFAULT_ENGINE
         self._started_at: str | None = None
         self._check_worker: _MicCheckWorker | None = None
         self._warning: str | None = None
@@ -382,14 +389,15 @@ class RecordView(QWidget):
             warning = str(error)
 
         folder = app_data_dir() / MEETINGS_DIR / datetime.now().strftime("%Y-%m-%d_%H%M%S")
-        recorder = Recorder(folder, mic, system, live=live_feed(self._db, folder, self.mode))
+        engine = speech_engine(self._db)
+        recorder = Recorder(folder, mic, system, live=live_feed(self._db, folder, self.mode, engine))
         try:
             recorder.start()
         except CaptureError as error:
             QMessageBox.critical(self, "Cannot record", str(error))
             return
 
-        self._recorder, self._folder, self._detected = recorder, folder, detected
+        self._recorder, self._folder, self._detected, self._engine = recorder, folder, detected, engine
         self._started_at = datetime.now().astimezone().isoformat(timespec="seconds")
         self._db.set_setting(f"mic_device.{self.mode}", mic.device_name)
         if system is not None:
@@ -440,6 +448,7 @@ class RecordView(QWidget):
             "speaker_count": speaker_count,
             "attendee_names": parse_names(self._names.toPlainText()),
             "owner": owner.name if owner else None,
+            "speech_engine": self._engine,
         }
         (self._folder / MEETING_JSON).write_text(json.dumps(meeting, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 

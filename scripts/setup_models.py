@@ -42,7 +42,10 @@ def download_speech_models() -> None:
     from onnx_asr.loader import create_asr_resolver, create_vad_resolver
 
     print(f"Speech model (Parakeet TDT 0.6B v2) -> {MODELS_DIR / PARAKEET_DIR}", flush=True)
-    create_asr_resolver("nemo-parakeet-tdt-0.6b-v2", MODELS_DIR / PARAKEET_DIR, offline=False).resolve_model()
+    resolver = create_asr_resolver("nemo-parakeet-tdt-0.6b-v2", MODELS_DIR / PARAKEET_DIR, offline=False)
+    resolver.resolve_model()
+    print("  and its 8-bit build (about 630 MB), for the Settings choice of the smaller model", flush=True)
+    resolver.resolve_model(quantization="int8")
     print(f"Voice activity model (Silero VAD) -> {MODELS_DIR / SILERO_VAD_DIR}", flush=True)
     create_vad_resolver("silero", MODELS_DIR / SILERO_VAD_DIR, offline=False).resolve_model()
 

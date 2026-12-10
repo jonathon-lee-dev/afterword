@@ -32,7 +32,8 @@ from app.store.paths import MODELS_DIR
 from . import live_wire, pieces
 from .audio import MODEL_SAMPLE_RATE
 from .offline import block_network
-from .run import LIVE_ENGINE, MODES, diarized_tracks
+from .transcribe import DEFAULT_ENGINE, PARAKEET_ENGINES
+from .run import MODES, diarized_tracks
 
 # What has been found is written to the meeting folder at least this often.
 SAVE_EVERY_SECONDS = 15.0
@@ -223,6 +224,7 @@ def follow(
     models_dir: Path = MODELS_DIR,
     threads: int | None = None,
     report=lambda **_: None,
+    engine: str = DEFAULT_ENGINE,
 ) -> None:
     """Process the sound arriving on `stream` until it closes. `rates` gives each track's sample rate,
     in the order the blocks number them."""
@@ -238,7 +240,7 @@ def follow(
     threads = threads or default_threads()
     names = list(rates)
     several = [name for name in names if name in diarized_tracks(mode)]
-    transcriber = create_transcriber(LIVE_ENGINE, models_dir, threads=threads)
+    transcriber = create_transcriber(engine, models_dir, threads=threads)
     detector = SpeechDetector(models_dir)
     nemotron = Nemotron(models_dir, threads) if several and available(models_dir) else None
 
@@ -317,6 +319,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--models", type=Path, default=MODELS_DIR, help="folder holding the models")
     parser.add_argument("--threads", type=int, help="processor cores to use (default: about half)")
+    parser.add_argument("--engine", choices=PARAKEET_ENGINES, default=DEFAULT_ENGINE, help="speech-to-text engine")
     args = parser.parse_args(argv)
 
     block_network()
@@ -324,7 +327,10 @@ def main(argv: list[str] | None = None) -> int:
     from .transcribe import ModelMissingError
 
     try:
-        follow(args.folder, args.mode, dict(args.track), sys.stdin.buffer, args.models, args.threads, report=_emit)
+        follow(
+            args.folder, args.mode, dict(args.track), sys.stdin.buffer, args.models, args.threads,
+            report=_emit, engine=args.engine,
+        )
     except ModelMissingError as error:
         _emit(stage="error", message=str(error))
         return 1

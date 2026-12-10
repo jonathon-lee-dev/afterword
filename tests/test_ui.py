@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QBoxLayout, QInputDialog, QLabel, QM
 
 from app.capture import Device
 from app.main import use_own_icon
+from app.pipeline import transcribe as transcribe_module
 from app.store.db import Meeting
 from app.ui import people_view as people_module
 from app.ui import record_view as record_module
@@ -83,7 +84,7 @@ def window(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(record_module, "input_devices", lambda: [Device("Laptop mic", True), Device("Table mic", False)])
     monkeypatch.setattr(record_module, "system_capture", _FakeSystem)
     monkeypatch.setattr(record_module, "MicSource", _FakeSource)
-    monkeypatch.setattr(record_module, "live_feed", lambda db, folder, mode: None)  # no live worker in these tests
+    monkeypatch.setattr(record_module, "live_feed", lambda db, folder, mode, engine="parakeet": None)  # no live worker in these tests
     monkeypatch.setattr(people_module, "input_devices", lambda: [Device("Laptop mic", True), Device("Table mic", False)])
     monkeypatch.setattr(people_module, "MicSource", _FakeSource)
     monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: True)
@@ -323,15 +324,37 @@ def test_recording_hands_its_sound_to_the_live_worker_and_waits_for_it_on_stop(w
             self.events.append("wait")
 
     made = []
-    monkeypatch.setattr(record_module, "live_feed", lambda db, folder, mode: made.append((Live(), mode)) or made[-1][0])
+    monkeypatch.setattr(
+        record_module, "live_feed", lambda db, folder, mode, engine: made.append((Live(), mode, engine)) or made[-1][0]
+    )
     monkeypatch.setattr(window, "process", lambda folder: None)
     window.record_view.start()
     window.record_view.stop()
 
-    (live, mode), = made
-    assert mode == "own-laptop"
+    (live, mode, engine), = made
+    assert (mode, engine) == ("own-laptop", "parakeet")
     assert live.events == [("start", {"mic": 48_000, "system": 48_000}), "close", "wait"]
     assert live.blocks >= 2  # each fake device delivers one block when it starts
+
+
+def test_the_smaller_speech_model_is_chosen_in_settings_and_kept_with_each_meeting(window, monkeypatch):
+    made = []
+    monkeypatch.setattr(record_module, "live_feed", lambda db, folder, mode, engine: made.append(engine))
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    dialog = SettingsDialog(window.db)
+    assert not dialog._int8.isChecked()
+    dialog._int8.setChecked(True)
+    dialog.accept()
+    assert window.db.get_setting("speech_engine") == "parakeet-int8"
+
+    # Used when installed; the full model otherwise, so recording never fails for want of it.
+    for installed, expected in ((True, "parakeet-int8"), (False, "parakeet")):
+        monkeypatch.setattr(transcribe_module, "int8_installed", lambda models_dir, installed=installed: installed)
+        window.record_view.start()
+        folder = window.record_view._folder
+        window.record_view.stop()
+        assert made[-1] == expected
+        assert json.loads((folder / "meeting.json").read_text(encoding="utf-8"))["speech_engine"] == expected
 
 
 def _record_automatically(db, notice="A line in every meeting invite"):

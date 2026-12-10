@@ -42,7 +42,7 @@ from .nemotron import MAX_SPEAKERS as NEMOTRON_MAX_SPEAKERS
 from .nemotron import available as nemotron_available
 from .offline import blocked as network_attempts
 from .pieces import STRETCH_PADDING_SECONDS
-from .transcribe import SpeechDetector, Transcriber, create_transcriber
+from .transcribe import ENGINES, PARAKEET_ENGINES, SpeechDetector, Transcriber, create_transcriber, usable_engine
 from .types import SpeakerSegment, Turn
 from .vocabulary import Correction, apply_corrections, prompt_terms
 from .voiceprints import (
@@ -64,8 +64,6 @@ MODES = ("own-laptop", "board-room")
 # can tell apart.
 DIARIZERS = ("auto", "nemotron", "pyannote")
 
-# The speech engine whose words are kept from the recording (live.py runs this one).
-LIVE_ENGINE = "parakeet"
 
 # The naming clip played for an unknown speaker (plan.md section 8).
 CLIP_SECONDS = 8.0
@@ -125,7 +123,7 @@ def run(
     folder: Path,
     mode: str | None = None,
     speaker_count: int | None = None,
-    engine: str = "parakeet",
+    engine: str | None = None,
     models_dir: Path = MODELS_DIR,
     corrections: list[Correction] | None = None,
     db_path: Path | None = None,
@@ -139,6 +137,10 @@ def run(
     and what to write instead. `db_path` is the app's database; when given, its
     vocabulary is added, and speakers are named from its saved voiceprints. The
     database is only read.
+
+    `engine` is one of transcribe.ENGINES. Without it, the one saved in
+    meeting.json when recording started is used (the app's setting), so the
+    work done during the meeting and after it use the same model.
 
     `diarizer` is one of DIARIZERS. `use_live=False` ignores the work done while
     the meeting was recorded (pieces.py) and does everything again.
@@ -160,6 +162,9 @@ def run(
     if speaker_count is None:
         speaker_count = meeting.get("speaker_count")
     attendees = meeting.get("attendee_names") or []
+    engine = engine or usable_engine(meeting.get("speech_engine"), models_dir)
+    if engine not in ENGINES:
+        raise PipelineError(f"Speech engine must be one of {', '.join(ENGINES)}; got {engine!r}")
     owner = meeting.get("owner")
 
     known: list = []
@@ -287,7 +292,7 @@ def run(
         progress(stage="transcribe", status="loading model")
         transcriber = create_transcriber(engine, models_dir, prompt_terms(attendees, corrections))
         engine_name = transcriber.name
-        reuse = use_live and engine == LIVE_ENGINE
+        reuse = use_live and engine in PARAKEET_ENGINES
         detector = None
         for name, track in tracks.items():
             progress(stage="transcribe", track=name)
