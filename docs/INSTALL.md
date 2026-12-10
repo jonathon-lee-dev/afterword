@@ -6,8 +6,8 @@ This guide is for Windows 10 or 11. A Mac version exists but has not been tested
 
 ## What you need
 
-- A Windows laptop with about 6 GB of free disk space.
-- Internet for the setup only. It downloads about 3.5 GB once. After that, the app goes online only when you ask it to check for a new version.
+- A Windows laptop with about 7 GB of free disk space.
+- Internet for the setup only. It downloads about 4.5 GB once. After that, the app goes online only when you ask it to check for a new version.
 - For Teams calls: a wired or USB headset. A Bluetooth headset works but sounds worse, because it switches to phone-call quality while its microphone is on.
 - For the board room: a table microphone or conference speakerphone in the middle of the table. A laptop's own microphone struggles with five people around a room.
 

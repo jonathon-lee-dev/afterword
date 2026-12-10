@@ -31,7 +31,7 @@ Processing a one-hour meeting takes 15 minutes on a six-core desktop CPU. No lap
 
 ## Install and use
 
-See **[docs/INSTALL.md](docs/INSTALL.md)**. Setup is a double-click, needs about 6 GB of disk and downloads about 3.5 GB once. After that the app works offline.
+See **[docs/INSTALL.md](docs/INSTALL.md)**. Setup is a double-click, needs about 7 GB of disk and downloads about 4.5 GB once. After that the app works offline.
 
 ## For developers
 
