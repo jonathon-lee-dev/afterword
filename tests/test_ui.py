@@ -739,7 +739,7 @@ def test_the_process_dialog_gives_an_estimate_from_the_recording(qapp, tmp_path)
     folder.mkdir()
     (folder / "meeting.json").write_text(json.dumps({"duration": 62 * 60}), encoding="utf-8")
     dialog = ProcessDialog(folder)
-    assert dialog.timing.text().startswith("The recording is 1 hour 2 minutes long, so processing takes about 55 minutes.")
+    assert dialog.timing.text().startswith("The recording is 1 hour 2 minutes long, so processing takes about 30 minutes.")
     assert dialog.count is None and dialog.count_text() == ""
 
     again = ProcessDialog(folder, again=True, busy=True, count_prompt=record_module.COUNT_PROMPTS["board-room"], count=4)
@@ -750,12 +750,12 @@ def test_the_process_dialog_gives_an_estimate_from_the_recording(qapp, tmp_path)
 
 def test_processing_estimates_read_like_speech(tmp_path):
     assert [estimate_text(s) for s in (None, 30, 5 * 60, 20 * 60, 62 * 60, 3 * 3600)] == [
-        "about as long as the meeting lasted",
+        "about half as long as the meeting lasted",
         "about 1 minute",
-        "about 4 minutes",
-        "about 20 minutes",
-        "about 55 minutes",
-        "about 2 hours 40 minutes",
+        "about 2 minutes",
+        "about 10 minutes",
+        "about 30 minutes",
+        "about 1 hour 30 minutes",
     ]
     assert [length_text(s) for s in (20, 60, 28 * 60, 3600, 3660)] == [
         "under a minute", "1 minute", "28 minutes", "1 hour", "1 hour 1 minute"]
