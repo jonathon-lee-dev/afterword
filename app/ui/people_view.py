@@ -40,7 +40,7 @@ from app.capture.mic import MicSource, input_devices
 from app.capture.mic_check import assess
 from app.capture.sample import VoiceSample, write_sample
 from app.pipeline.voiceprints import MATCH_THRESHOLD, match_people
-from app.store.db import FROM_FILE, FROM_SAMPLE, Database, Person, SavedVoice
+from app.store.db import FROM_FILE, FROM_SAMPLE, Database, Person, SavedVoice, normal_email
 from app.store.paths import REPO_ROOT
 
 from . import theme
@@ -212,12 +212,17 @@ class PeopleView(QWidget):
         self._name = QLineEdit()
         self._name.setAccessibleName("Name")
         self._name.returnPressed.connect(self.save_name)
-        self._save_name = QPushButton("Save name")
+        # Their work email is how a calendar invite names them, whatever the invite calls them.
+        self._email = QLineEdit()
+        self._email.setAccessibleName("Email")
+        self._email.setPlaceholderText("Work email (optional)")
+        self._email.returnPressed.connect(self.save_name)
+        self._save_name = QPushButton("Save")
         self._save_name.clicked.connect(self.save_name)
         name_buttons = FlowLayout()
         name_buttons.addWidget(self._save_name)
         self._name_note = note("")
-        name_section = section("Name", self._name, name_buttons, self._name_note)
+        name_section = section("Name and email", self._name, self._email, name_buttons, self._name_note)
 
         # Their saved voice
         self._voice_status = QLabel()
@@ -439,10 +444,12 @@ class PeopleView(QWidget):
             self._update_controls()
             return
         self._name.setText(person.name)
+        self._email.setText(person.email or "")
         self._name_note.setText(
             "This is you. In an online meeting, everything on your microphone is labelled with this name."
             if person.is_owner
-            else "The name used in transcripts from now on. Transcripts already made keep the name they have."
+            else "The name used in transcripts from now on. Transcripts already made keep the name they have. "
+            "With an email, a meeting's invite tells the app to expect them, so their voice is matched more surely."
         )
         voices = self._db.person_voices(person.id)
         self._voices.clear()
@@ -478,7 +485,7 @@ class PeopleView(QWidget):
         free = person is not None and not recording and not working
         self._list.setEnabled(not recording and not working)
         self._add.setEnabled(not recording and not working)
-        for widget in (self._name, self._save_name, self._import):
+        for widget in (self._name, self._email, self._save_name, self._import):
             widget.setEnabled(free)
         self._mic.setEnabled(free and self._mic.currentData() is not None)
         self._record.setEnabled(person is not None and not working and self._mic.currentData() is not None)
@@ -494,11 +501,23 @@ class PeopleView(QWidget):
             self.refresh(select=self._db.get_or_add_person(name).id)  # someone already of that name is picked
 
     def save_name(self) -> None:
+        """Save the name and the email shown for the person picked."""
         person = self.current_person()
         name = self._name.text().strip()
-        if person is None or not name or name == person.name:
+        if person is None or not name:
             return
-        if not self._db.rename_person(person.id, name):
+        email = normal_email(self._email.text())
+        if email != person.email:
+            if email and ("@" not in email or " " in email):
+                QMessageBox.information(self, "Email", f"{email} does not look like an email address.")
+                return
+            if not self._db.set_email(person.id, email):
+                other = self._db.person_with_email(email)
+                QMessageBox.information(
+                    self, "Email already used", f"{other.name} already has the email {email}. Two people cannot share one."
+                )
+                return
+        if name != person.name and not self._db.rename_person(person.id, name):
             QMessageBox.information(
                 self, "Name already used", f"Someone else is already called {name}. Pick another name, or delete one of the two."
             )

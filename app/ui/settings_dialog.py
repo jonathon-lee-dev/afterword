@@ -56,22 +56,22 @@ class _SignInWorker(QThread):
 
     done = Signal(object)  # the account's email, or a CalendarError
 
-    def __init__(self, client_id: str, tenant: str, parent=None):
+    def __init__(self, client_id: str, tenant: str, transcripts: bool = False, parent=None):
         super().__init__(parent)
-        self._client_id, self._tenant = client_id, tenant
+        self._client_id, self._tenant, self._transcripts = client_id, tenant, transcripts
 
     def run(self) -> None:
         try:
-            self.done.emit(open_calendar(self._client_id, self._tenant).sign_in())
+            self.done.emit(open_calendar(self._client_id, self._tenant, self._transcripts).sign_in())
         except graph_calendar.CalendarError as error:
             self.done.emit(error)
         except Exception as error:  # noqa: BLE001 - shown to the user instead of closing the app
             self.done.emit(graph_calendar.CalendarError(f"Signing in did not work ({type(error).__name__}: {error})."))
 
 
-def open_calendar(client_id: str, tenant: str):
-    """The calendar for these settings (tests replace this)."""
-    return graph_calendar.Calendar(client_id, app_data_dir() / graph_calendar.TOKEN_FILE, tenant)
+def open_calendar(client_id: str, tenant: str, transcripts: bool = False):
+    """The calendar for these settings (tests replace this). `transcripts`: also ask to read Teams transcripts."""
+    return graph_calendar.Calendar(client_id, app_data_dir() / graph_calendar.TOKEN_FILE, tenant, transcripts=transcripts)
 
 
 def update_message(result) -> str:
@@ -132,16 +132,30 @@ class SettingsDialog(QDialog):
         calendar_buttons = FlowLayout()
         calendar_buttons.addWidget(self._sign_in)
         calendar_buttons.addWidget(self._sign_out)
+        self._transcripts = QCheckBox()
+        self._transcripts.setChecked(db.get_setting(graph_calendar.TRANSCRIPTS_SETTING, "0") == "1")
         calendar_section = self._section(
-            "Microsoft 365 calendar",
+            "Microsoft 365 (optional)",
             self._client_id,
             self._tenant,
             calendar_buttons,
             self._calendar_status,
             self._note(
-                "When you press Record, the people invited to the meeting in your calendar fill in the attendees, "
+                "Afterword works without this. If you sign in, then when you press Record the people invited to the "
+                "meeting in your calendar fill in the attendees, a voice is compared with the invited people first, "
                 "and a call with one other person is processed faster. Only your own calendar is read, and nothing "
                 "about the recording is sent. Your IT team sets up the application ID (docs/INSTALL.md)."
+            ),
+            self._check_row(
+                self._transcripts,
+                "On Teams calls, name the other people from the transcript Teams makes, and save their voices",
+            ),
+            self._note(
+                "Teams knows who was speaking on a call. With this on, Afterword reads Teams' transcript of a meeting "
+                "you recorded, uses only its names and times to name the people on the call, and saves their "
+                "voiceprints so they are recognised in later meetings, including ones in a room. It needs "
+                "transcription switched on in the Teams meeting, and your IT team's approval of two more "
+                "permissions. Tick it, then sign in again."
             ),
         )
         self._show_calendar_status()
@@ -429,7 +443,9 @@ class SettingsDialog(QDialog):
         self._save_calendar_settings()
         self._sign_in.setEnabled(False)
         self._calendar_status.setText("Finish signing in in the browser window that opens.")
-        self._sign_in_worker = _SignInWorker(client_id, self._tenant.text().strip() or graph_calendar.DEFAULT_TENANT, self)
+        self._sign_in_worker = _SignInWorker(
+            client_id, self._tenant.text().strip() or graph_calendar.DEFAULT_TENANT, self._transcripts.isChecked(), self
+        )
         self._sign_in_worker.done.connect(self._sign_in_done)
         self._sign_in_worker.start()
 
@@ -455,6 +471,7 @@ class SettingsDialog(QDialog):
             graph_calendar.forget_sign_in(self._db, app_data_dir())  # the sign-in belonged to the old registration
         self._db.set_setting(graph_calendar.CLIENT_ID_SETTING, client_id)
         self._db.set_setting(graph_calendar.TENANT_SETTING, tenant)
+        self._db.set_setting(graph_calendar.TRANSCRIPTS_SETTING, "1" if self._transcripts.isChecked() else "0")
 
     def done(self, result: int) -> None:
         # A check still waiting on GitHub finishes on its own (within its timeout); its answer is no longer wanted.

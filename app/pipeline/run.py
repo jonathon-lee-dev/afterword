@@ -54,6 +54,7 @@ from .voiceprints import (
     SpeakerPrint,
     check_segments,
     clean_intervals,
+    invited_ids,
     match_people,
     speaker_print,
 )
@@ -372,7 +373,13 @@ def run(
     corrected = apply_corrections(turns, corrections)
     flag_turns(turns, spoken)
     ids = number_speakers(turns)
-    speakers = _speakers(turns, ids, prints, known, owner, owner_id, threshold, margin)
+    # The people expected at the meeting, among those the app knows: by email from the calendar
+    # invite when there is one, and by name from the Attendees box. A voice is compared with them first.
+    invite = [person.get("email", "") for person in (meeting.get("calendar") or {}).get("people") or [] if isinstance(person, dict)]
+    invited = invited_ids(known, invite, attendees)
+    if invited and owner_id is not None:
+        invited.add(owner_id)  # the laptop's owner is at their own meeting, though no invite lists them
+    speakers = _speakers(turns, ids, prints, known, owner, owner_id, threshold, margin, invited)
     timings["total"] = clock.total()
 
     transcript = {
@@ -389,6 +396,7 @@ def run(
             "vocabulary_corrections": corrected,
             "voiceprints": {
                 "known_people": len({v.person_id for v in known}),
+                "invited_people": len(invited),  # of the known people; a voice is compared with these first
                 "threshold": threshold,
                 "margin": margin,
                 "fast": fast_voiceprints,
@@ -486,8 +494,12 @@ def _speakers(
     owner_id: int | None,
     threshold: float,
     margin: float,
+    invited: set[int] | None = None,
 ) -> list[dict]:
-    """The transcript's speaker list, with the known voices already named (F6, F8)."""
+    """The transcript's speaker list, with the known voices already named (F6, F8).
+
+    `invited` holds the known people expected at the meeting (voiceprints.invited_ids).
+    """
     longest: dict[str, Turn] = {}
     for turn in turns:
         sid = ids[turn.track, turn.speaker]
@@ -512,10 +524,12 @@ def _speakers(
             # The owner's own microphone: no matching needed.
             speaker.update(person_id=owner_id, name=owner or "Owner", auto_named=True)
         elif found and found.seconds >= MIN_PRINT_SECONDS:
-            match = match_people(found.embedding, known, threshold, margin)
+            match = match_people(found.embedding, known, threshold, margin, invited)
             if match:
                 speaker.update(person_id=match.person_id, name=match.name, auto_named=True)
                 speaker["match"] = {"score": match.score, "next": match.next_score}
+                if match.invited is not None:
+                    speaker["match"]["invited"] = match.invited
         speakers.append(speaker)
 
     # Two separated speakers that match one person are both named and both
