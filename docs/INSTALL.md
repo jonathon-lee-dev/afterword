@@ -1,13 +1,13 @@
 # Installing and using Afterword
 
-Afterword records a meeting on your laptop and turns it into a transcript of who said what. Everything stays on the laptop: nothing joins the call and nothing is uploaded.
+Afterword records a meeting on your laptop and turns it into a transcript of who said what. Everything stays on the laptop: nothing joins the call and nothing is uploaded, unless you switch on the optional [summaries by Claude](#summaries-by-claude-optional).
 
 This guide is for Windows 10 or 11. A Mac version exists but has not been tested yet; see [Mac](#mac-not-tested-yet) at the end.
 
 ## What you need
 
 - A Windows laptop with about 7 GB of free disk space.
-- Internet for the setup only. It downloads about 4.5 GB once. After that, the app goes online only when you ask it to check for a new version.
+- Internet for the setup only. It downloads about 4.5 GB once. After that, the app goes online only when you ask it to check for a new version, or for the optional features you switch on: Microsoft 365, and meeting summaries by Claude.
 - For Teams calls: a wired or USB headset. A Bluetooth headset works but sounds worse, because it switches to phone-call quality while its microphone is on.
 - For the board room: a table microphone or conference speakerphone in the middle of the table. A laptop's own microphone struggles with five people around a room.
 
@@ -152,6 +152,31 @@ The **Check** column shows the lines worth a second look.
 - **Process again** redoes the whole transcript, for example after you add vocabulary or realise the number of speakers was wrong. It replaces your corrections and names for that meeting; the recording is kept. Before it starts, it asks you to confirm, lets you change the number of speakers, and says roughly how long it will take.
 - **Copy or export…** shows the transcript as text. Click the text to copy all of it, for pasting into an email or the minutes, or save it as a text file or a Word file wherever you choose. It starts with a heading: the date, how long the meeting lasted, and who spoke, in the order they first spoke. A voice you have not named yet is listed as "Speaker 1", "Speaker 2" and so on, so name the voices first.
 
+## Summaries by Claude (optional)
+
+Afterword can ask Claude, Anthropic's AI model, to summarise a transcript: an overview, the key points, decisions, action items with who will do them, and open questions. It is off until you switch it on, because it sends the transcript's text, names included, over the internet to Anthropic. The recordings and saved voices stay on the laptop. Anthropic does not train its models on what is sent through its API unless the account allows it.
+
+You need an Anthropic API key. Someone with access to your organisation's account at [platform.claude.com](https://platform.claude.com) creates one under **API keys**. Each summary is charged to that account: a few US cents for a one-hour meeting.
+
+To set it up, open **Settings**. Under **Meeting summaries (optional)**:
+
+1. Tick **Summarise transcripts with Claude Sonnet 5.5**.
+2. Paste the API key. **Test key** checks it without spending anything. The key is saved encrypted for your Windows account, and is never shown again; **Remove key** deletes it.
+3. To have every new meeting summarised without asking, tick **Summarise each new transcript automatically, as soon as the computer is online**.
+4. Change the prompt if you like (see below), and click **Save**.
+
+A **Summary** button then appears above each transcript. It shows the meeting's summary, or **Summarise** to make one. **Summarise again** makes a new one, for example after you have named the voices, and **Copy** copies it, formatted, for an email or the minutes. If you have corrected the transcript since the summary was made, the summary says so. Check a summary against the transcript before you send it on.
+
+**The prompt** is what Claude is asked to do after it reads the transcript. Afterword comes with one that asks for the headings above, in Australian English, using only what is in the transcript. Edit it under **Settings**, or with **Edit prompt…** in the summary. **Reset to default** puts back the one Afterword comes with. The new prompt is used for every summary from then on.
+
+**How "as soon as the computer is online" works.** Afterword does not check the connection itself. Windows already keeps track of it (it is what puts "No internet" on the network icon by the clock) and tells any app that asks the moment it changes. Afterword asks to be told. So:
+
+- When a meeting finishes processing and the computer is online, it is summarised straight away.
+- When the computer is offline, the meeting is marked as waiting. As soon as Windows reports the connection is back, the waiting meetings are summarised, one at a time.
+- On a Wi-Fi network that first shows a sign-in page, such as a hotel's, Windows reports that, and the app waits until you have signed in.
+- If Anthropic still cannot be reached (an office firewall, say), the meeting keeps waiting. It is tried again every 10 minutes, whenever the connection changes, and each time Afterword starts.
+- Only meetings processed while the box is ticked are summarised automatically. Older ones are summarised when you click **Summarise**.
+
 ## Delete a meeting
 
 Click the **⋯** at the right of the meeting in the list and choose **Delete meeting…**, or select the meeting and press the Delete key. After you confirm, its recording, transcript and exported files go to the Recycle Bin, so you can still restore them until the Recycle Bin is emptied.
@@ -169,6 +194,7 @@ Click **Settings** at the bottom left.
   - **Separate the speakers with the newer model (Nemotron).** Untick it to go back to the earlier model, pyannote, which is slower.
   - **Use the smaller speech model (8-bit).** It needs less memory. Its words differ from the full model's in a few places.
   - **Use the faster voiceprint check.** Untick it to make every voiceprint after the meeting, the earlier way.
+- **Meeting summaries (optional).** Switch on summaries by Claude, save the API key, choose whether new meetings are summarised automatically, and edit or reset the prompt (see [Summaries by Claude](#summaries-by-claude-optional)).
 - **Starting up.** Tick the box to start Afterword in the notification area each time you log in.
 - **Vocabulary.** If the app keeps writing a name or project name wrongly, add the wrong and right spellings here. It applies to the next meeting you process.
 - **Automatic naming.** How close a voice must be to a saved voiceprint before the app names it by itself. To make the app forget someone's voice, use the **People** page.
@@ -218,6 +244,8 @@ Each meeting has its own folder under `meetings`. To delete a meeting, use **Del
 | One person shows up as two or three voices | Click **Accept all suggestions** if the extra voices are flagged "Sounds like …?". Otherwise give them the same name, or click **Process again** and enter the number of speakers. |
 | "Processing failed" | The recording is kept. Click the meeting in the list to try again. |
 | **Check for updates** says it could not reach GitHub | Check the internet connection. On an office network, ask IT to allow `api.github.com`. You can also look at the [Releases page](https://github.com/jonathon-lee-dev/afterword/releases/latest) in a web browser. |
+| A summary says it could not reach Anthropic | Check the internet connection. On an office network, ask IT to allow `api.anthropic.com`. A meeting waiting for an automatic summary is tried again by itself. |
+| A summary says Anthropic did not accept the key, or the credit balance is too low | Ask whoever manages your organisation's account at platform.claude.com for a new key, or to add credit. Paste a new key in **Settings**. |
 | After an update, the app says the data was saved by a newer version | An older version was installed over a newer one. Install the newest version again. Nothing has been changed or lost. |
 | The app shows "Something went wrong" | The message names a log file. Send that file to whoever supports the app. |
 

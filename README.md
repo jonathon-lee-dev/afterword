@@ -1,6 +1,6 @@
 # Afterword
 
-Afterword records a meeting on your laptop and turns it into a transcript of who said what. Nothing joins the call and nothing is uploaded: transcription, speaker separation and voiceprints all run on the laptop after the meeting, without internet.
+Afterword records a meeting on your laptop and turns it into a transcript of who said what. Nothing joins the call and nothing is uploaded: transcription, speaker separation and voiceprints all run on the laptop after the meeting, without internet. The one exception is optional and off until you switch it on: summaries by Claude send the transcript's text to Anthropic.
 
 ![The transcript screen](docs/images/transcript.png)
 
@@ -19,7 +19,8 @@ Afterword records a meeting on your laptop and turns it into a transcript of who
 - **Lets you fix the transcript.** Play any line, change its speaker, edit or delete it, and add a vocabulary of names and terms it keeps getting wrong.
 - **Deletes meetings.** Each meeting in the list has a **⋯** menu with **Delete meeting…**. Its recording, transcript and exports go to the Recycle Bin, and you choose whether the voices learned from it are forgotten too.
 - **Copies and exports.** One click copies the whole transcript for pasting into an email or the minutes, or saves it as a Word or text file. Each starts with a heading giving the date, how long the meeting lasted and who spoke.
-- **Checks for updates when asked.** Settings shows the version and has a **Check for updates** button that asks GitHub for the latest release. After setup, the app goes online for nothing else, and updating keeps every recording, transcript and saved voice.
+- **Summarises meetings with Claude, if you choose.** Optional and off to begin with. With an Anthropic API key saved in Settings, a **Summary** button sends the transcript's text (never the recording) to Claude Sonnet 5.5, which writes an overview, decisions and action items. The prompt can be edited, or reset to the one supplied. Summaries can also be made automatically: a meeting that finishes while the computer is offline waits, and is summarised as soon as Windows reports the connection is back.
+- **Checks for updates when asked.** Settings shows the version and has a **Check for updates** button that asks GitHub for the latest release. After setup, the app goes online only for this and for the optional features you switch on (Microsoft 365, summaries), and updating keeps every recording, transcript and saved voice.
 - **Light and dark looks.** The app starts with whatever your computer is set to, and a switch at the top left picks one and remembers it.
 - **Fits any window.** In a narrow window the list of meetings and the screen you picked take turns, buttons wrap, and the long panels stack. Settings does the same.
 

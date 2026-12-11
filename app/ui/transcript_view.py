@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app import summary
 from app.export.txt import hhmmss
 from app.pipeline.flags import CROSSTALK, LOW_CONFIDENCE, SPEAKER_DOUBT
 from app.store.db import Database
@@ -51,6 +52,8 @@ from . import teams_naming, theme
 from .badges import badge_width, draw_badge
 from .export_dialog import ExportDialog
 from .record_view import MODE_LABELS
+from .summaries import SummaryService
+from .summary_dialog import SummaryDialog
 from .widgets import FlowLayout, LevelTrace
 
 TIME, SPEAKER, TEXT, CHECK = range(4)
@@ -495,9 +498,10 @@ class TranscriptView(QWidget):
     reprocess_requested = Signal(str)  # meeting folder
     teams_names_requested = Signal(str)  # meeting folder: ask Teams' transcript who the remote voices are
 
-    def __init__(self, db: Database, parent: QWidget | None = None):
+    def __init__(self, db: Database, parent: QWidget | None = None, summaries: SummaryService | None = None):
         super().__init__(parent)
         self._db = db
+        self._summaries = summaries  # makes summaries by Claude; without it there is no Summary button
         self._transcript: MeetingTranscript | None = None
         self._meeting_id: int | None = None
         self._player = ClipPlayer(self)
@@ -561,6 +565,7 @@ class TranscriptView(QWidget):
         meeting_tools = (
             "push",
             ("again", "Process again", self.process_again, None),
+            ("summary", "Summary", self.show_summary, None),  # only once summaries are switched on (Settings)
             ("export", "Copy or export…", self.export, "primary"),
         )
         line_tools = (
@@ -601,6 +606,7 @@ class TranscriptView(QWidget):
                     self._buttons[key] = button
                     flow.addWidget(button)
             bars.append(bar)
+        self._buttons["summary"].hide()  # until a transcript opens with summaries switched on (_update_buttons)
 
         self._summary = QLabel()
         self._summary.setObjectName("summary")
@@ -896,8 +902,9 @@ class TranscriptView(QWidget):
         has_row = transcript is not None and 0 <= row < len(transcript.turns)
         for key in ("play", "speaker", "delete"):
             self._buttons[key].setEnabled(has_row)
-        for key in ("again", "export"):
+        for key in ("again", "summary", "export"):
             self._buttons[key].setEnabled(transcript is not None)
+        self._buttons["summary"].setVisible(self._summaries is not None and summary.is_on(self._db))
         any_suggestion = transcript is not None and any(t.get("suggested_speaker") for t in transcript.turns)
         self._buttons["accept_all"].setEnabled(any_suggestion)
         self._buttons["next"].setEnabled(transcript is not None and bool(transcript.flagged()))
@@ -998,3 +1005,10 @@ class TranscriptView(QWidget):
 
     def export(self) -> None:
         self.export_dialog().exec()
+
+    def summary_dialog(self) -> SummaryDialog:
+        """Claude's summary of the transcript, with Summarise again and Edit prompt."""
+        return SummaryDialog(self._transcript, self._db, self._summaries, self._title.text(), self)
+
+    def show_summary(self) -> None:
+        self.summary_dialog().exec()

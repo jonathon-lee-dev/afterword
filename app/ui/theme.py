@@ -167,7 +167,7 @@ QHeaderView::section {
 QHeaderView::section:vertical { padding: 0; border: 0; }
 QTableWidget#transcript QHeaderView::section:first { padding-left: 16px; }
 QTableWidget#transcript QHeaderView::section:last { padding-right: 16px; }
-QDialog#settings, QDialog#export, QDialog#process { background: $panel; }
+QDialog#settings, QDialog#export, QDialog#process, QDialog#meetingsummary { background: $panel; }
 QFrame#footer { border: 0; border-top: 1px solid $line; }
 QFrame#card QListWidget, QFrame#card QTableWidget { background: $field; border: 1px solid $line; border-radius: 6px; outline: 0; }
 QFrame#card QListWidget { padding: 4px; }

@@ -1,6 +1,6 @@
 """Settings: the owner's name, Teams meeting detection, the Microsoft 365 calendar, automatic recording,
-processing during the meeting, starting at login, the vocabulary list, the naming thresholds, and checking
-for a newer version. The saved voices are on the People page."""
+processing during the meeting, summaries by Claude, starting at login, the vocabulary list, the naming
+thresholds, and checking for a newer version. The saved voices are on the People page."""
 
 from PySide6.QtCore import Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import __version__, autostart, updates
+from app import __version__, autostart, summary, updates
 from app.capture import teams
 from app import graph_calendar
 from app.capture.live_feed import LIVE_SETTING
@@ -36,6 +36,7 @@ from app.store.db import Database
 from app.store.paths import app_data_dir
 
 from .consent import AUTO_RECORD_SETTING, NOTICE_SETTING, SAMPLE_INVITE_LINE, confirm_auto_record, standing_notice
+from .summary_dialog import PromptEditor
 from .widgets import FlowLayout, note, section
 
 
@@ -49,6 +50,25 @@ class _UpdateCheckWorker(QThread):
             self.done.emit(updates.check())
         except updates.UpdateCheckError as error:
             self.done.emit(error)
+
+
+class _KeyCheckWorker(QThread):
+    """Asks Anthropic whether the API key works, off the window's thread."""
+
+    done = Signal(object)  # None when the key works, or a SummaryError
+
+    def __init__(self, key: str, parent=None):
+        super().__init__(parent)
+        self._key = key
+
+    def run(self) -> None:
+        try:
+            summary.check_key(self._key)
+            self.done.emit(None)
+        except summary.SummaryError as error:
+            self.done.emit(error)
+        except Exception as error:  # noqa: BLE001 - shown to the user instead of closing the app
+            self.done.emit(summary.SummaryError(f"The key could not be checked ({type(error).__name__}: {error})."))
 
 
 class _SignInWorker(QThread):
@@ -222,6 +242,48 @@ class SettingsDialog(QDialog):
             ),
         )
 
+        # Summaries by Claude (app/summary.py): off until switched on with an API key
+        self._key_worker: _KeyCheckWorker | None = None
+        self._summaries = QCheckBox()
+        self._summaries.setChecked(summary.is_on(db))
+        self._key = QLineEdit()
+        self._key.setEchoMode(QLineEdit.EchoMode.Password)
+        self._key.setAccessibleName("Anthropic API key")
+        self._test_key = QPushButton("Test key")
+        self._test_key.clicked.connect(self._start_key_check)
+        self._remove_key = QPushButton("Remove key")
+        self._remove_key.clicked.connect(self._do_remove_key)
+        self._key_status = QLabel()
+        self._key_status.setWordWrap(True)
+        key_buttons = FlowLayout()
+        key_buttons.addWidget(self._test_key)
+        key_buttons.addWidget(self._remove_key)
+        self._auto_summary = QCheckBox()
+        self._auto_summary.setChecked(db.get_setting(summary.AUTO_SETTING, "0") == "1")
+        self._prompt = PromptEditor(summary.prompt(db))
+        summary_section = self._section(
+            "Meeting summaries (optional)",
+            self._check_row(self._summaries, f"Summarise transcripts with {summary.MODEL_NAME}, Anthropic's AI model"),
+            self._note(
+                "Adds a Summary button to each transcript. The transcript's text, names included, is sent to "
+                "Anthropic over the internet and Claude writes the summary. Recordings and voiceprints stay on this "
+                "computer. Anthropic does not train its models on what is sent through its API unless the account "
+                "allows it. Each summary is charged to the API key's account: a few US cents for a one-hour meeting."
+            ),
+            self._key,
+            key_buttons,
+            self._key_status,
+            self._check_row(self._auto_summary, "Summarise each new transcript automatically, as soon as the computer is online"),
+            self._note(
+                "When a meeting finishes processing it is summarised straight away if the computer is online, or "
+                "else as soon as it next is. Windows tells Afterword when the connection changes, so nothing is sent "
+                "to check. Meetings processed before this was on are summarised only when you ask."
+            ),
+            self._note("The prompt: what Claude is asked to do, after it reads the transcript."),
+            self._prompt,
+        )
+        self._show_key_status()
+
         # Starting at login (Windows only)
         self._at_login = QCheckBox()
         self._at_login.setChecked(autostart.is_on())
@@ -325,8 +387,8 @@ class SettingsDialog(QDialog):
         content.setContentsMargins(20, 16, 20, 16)
         content.setSpacing(18)
         sections = (
-            owner_section, detect_section, calendar_section, auto_section, live_section, login_section,
-            vocabulary_section, naming_section, updates_section,
+            owner_section, detect_section, calendar_section, auto_section, live_section, summary_section,
+            login_section, vocabulary_section, naming_section, updates_section,
         )
         for section in sections:
             content.addWidget(section)
@@ -479,10 +541,63 @@ class SettingsDialog(QDialog):
             self._update_worker.done.disconnect()
         if self._sign_in_worker is not None and self._sign_in_worker.isRunning():
             self._sign_in_worker.done.disconnect()
+        if self._key_worker is not None and self._key_worker.isRunning():
+            self._key_worker.done.disconnect()
         super().done(result)
 
+    # Summaries by Claude
+
+    def _show_key_status(self, text: str | None = None) -> None:
+        saved = summary.has_key(app_data_dir())
+        self._key.setPlaceholderText(
+            "A key is saved. Paste a new one here to replace it." if saved
+            else "Anthropic API key, from your organisation's Claude Console (starts sk-ant-)"
+        )
+        self._remove_key.setEnabled(saved)
+        self._key_status.setText(text or ("An API key is saved, encrypted for your Windows account." if saved else "No API key is saved."))
+
+    def _start_key_check(self) -> None:
+        key = self._key.text().strip() or summary.load_key(app_data_dir())
+        if not key:
+            self._show_key_status("Paste an API key first.")
+            return
+        self._test_key.setEnabled(False)
+        self._key_status.setText("Asking Anthropic…")
+        self._key_worker = _KeyCheckWorker(key, self)
+        self._key_worker.done.connect(self._key_check_done)
+        self._key_worker.start()
+
+    def _key_check_done(self, result) -> None:
+        self._test_key.setEnabled(True)
+        self._key_status.setText(str(result) if result is not None else f"The key works, and can use {summary.MODEL_NAME}.")
+
+    def _do_remove_key(self) -> None:
+        summary.forget_key(app_data_dir())
+        self._key.clear()
+        self._show_key_status("The API key is removed.")
+
+    def _summaries_agreed(self) -> bool:
+        """Summaries need a key, saved or typed."""
+        if not self._summaries.isChecked() or self._key.text().strip() or summary.has_key(app_data_dir()):
+            return True
+        QMessageBox.warning(
+            self,
+            "Anthropic API key",
+            "To switch on summaries, paste an Anthropic API key. Your organisation's administrator can create one "
+            "in the Claude Console (platform.claude.com), under API keys.",
+        )
+        self._key.setFocus()
+        return False
+
+    def _save_summary_settings(self) -> None:
+        if self._key.text().strip():
+            summary.save_key(app_data_dir(), self._key.text())
+        self._db.set_setting(summary.ENABLED_SETTING, "1" if self._summaries.isChecked() else "0")
+        self._db.set_setting(summary.AUTO_SETTING, "1" if self._auto_summary.isChecked() else "0")
+        summary.set_prompt(self._db, self._prompt.text())
+
     def accept(self) -> None:
-        if not self._auto_record_agreed():
+        if not self._auto_record_agreed() or not self._summaries_agreed():
             return
         self._db.set_setting(AUTO_RECORD_SETTING, "1" if self._auto.isChecked() else "0")
         self._db.set_setting(NOTICE_SETTING, self._notice.text().strip())
@@ -493,6 +608,7 @@ class SettingsDialog(QDialog):
         self._db.set_setting(teams.DETECT_SETTING, "1" if self._detect.isChecked() else "0")
         self._db.set_setting(LIVE_SETTING, "1" if self._live.isChecked() else "0")
         self._save_calendar_settings()
+        self._save_summary_settings()
         self._db.set_setting(ENGINE_SETTING, "parakeet-int8" if self._int8.isChecked() else DEFAULT_ENGINE)
         self._db.set_setting(DIARIZER_SETTING, DEFAULT_DIARIZER if self._nemotron.isChecked() else "pyannote")
         self._db.set_setting(FAST_SETTING, "1" if self._fast_prints.isChecked() else "0")
