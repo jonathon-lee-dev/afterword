@@ -23,6 +23,7 @@ dependencies = [
     "onnx>=1.23.2",
     "transformers>=5.27",
     "msal>=1.40",
+    "anthropic>=2.20.0",
 ]
 
 [dependency-groups]

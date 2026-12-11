@@ -28,7 +28,6 @@ Windows user (DPAPI) on Windows.
 """
 
 import json
-import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -37,7 +36,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-GRAPH = "https://graph.microsoft.com/v1.0"
+from app.store.protected import read_private, write_private
+
+GRAPH ="https://graph.microsoft.com/v1.0"
 SCOPES = ["Calendars.Read"]
 # To find the Teams meeting behind a calendar event, and to read the transcript Teams made of it.
 TRANSCRIPT_SCOPES = ["OnlineMeetings.Read", "OnlineMeetingTranscript.Read.All"]
@@ -202,62 +203,24 @@ def pick_meeting(events: list[dict], now: datetime, online: bool | None = None) 
 # ---------------------------------------------------------------- the token file
 
 
-def _protect(data: bytes) -> bytes:
-    """Encrypt for the signed-in Windows user. Elsewhere the file is only made private to the user."""
-    if sys.platform != "win32":
-        return data
-    return _dpapi(data, protect=True)
-
-
-def _unprotect(data: bytes) -> bytes:
-    if sys.platform != "win32":
-        return data
-    return _dpapi(data, protect=False)
-
-
-def _dpapi(data: bytes, protect: bool) -> bytes:
-    import ctypes
-    from ctypes import wintypes
-
-    class Blob(ctypes.Structure):
-        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
-
-    buffer = ctypes.create_string_buffer(data, len(data))
-    source = Blob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char)))
-    result = Blob()
-    crypt32, kernel32 = ctypes.windll.crypt32, ctypes.windll.kernel32
-    call = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
-    ok = call(ctypes.byref(source), None, None, None, None, 0x1, ctypes.byref(result))  # 0x1: no UI
-    if not ok:
-        raise OSError("The saved Microsoft 365 sign-in could not be read.")
-    try:
-        return ctypes.string_at(result.pbData, result.cbData)
-    finally:
-        kernel32.LocalFree(result.pbData)
-
-
 class _TokenFile:
-    """msal's token cache, kept in one encrypted file."""
+    """msal's token cache, kept in one encrypted file (app/store/protected.py)."""
 
     def __init__(self, path: Path):
         import msal
 
         self.path = path
         self.cache = msal.SerializableTokenCache()
-        if path.is_file():
+        saved = read_private(path)
+        if saved is not None:
             try:
-                self.cache.deserialize(_unprotect(path.read_bytes()).decode("utf-8"))
-            except (OSError, ValueError):
-                pass  # unreadable (another Windows user, or damaged): sign in again
+                self.cache.deserialize(saved.decode("utf-8"))
+            except ValueError:
+                pass  # damaged: sign in again
 
     def save(self) -> None:
         if self.cache.has_state_changed:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            partial = self.path.with_suffix(".partial")
-            partial.write_bytes(_protect(self.cache.serialize().encode("utf-8")))
-            if sys.platform != "win32":
-                partial.chmod(0o600)
-            partial.replace(self.path)
+            write_private(self.path, self.cache.serialize().encode("utf-8"))
 
     def clear(self) -> None:
         self.path.unlink(missing_ok=True)

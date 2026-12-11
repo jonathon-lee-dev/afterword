@@ -56,6 +56,7 @@ from .record_view import COUNT_PROMPTS, MODE_LABELS, RecordView, parse_speaker_c
 from .pending_view import PendingView
 from .people_view import PeopleView
 from .settings_dialog import SettingsDialog
+from .summaries import SummaryService
 from .transcript_view import TranscriptView
 from .tray import IDLE, PROCESSING, RECORDING, Tray
 
@@ -409,7 +410,9 @@ class MainWindow(QMainWindow):
         self.record_view = RecordView(self.db)
         self.record_view.recording_started.connect(self._recording_started)
         self.record_view.recorded.connect(self._recorded)
-        self.transcript_view = TranscriptView(self.db)
+        # Summaries by Claude, made in the background; it also notices when the computer comes online.
+        self.summaries = SummaryService(self.db, self._data_dir, self)
+        self.transcript_view = TranscriptView(self.db, summaries=self.summaries)
         self.transcript_view.reprocess_requested.connect(self.reprocess)
         self._teams_worker: teams_naming.TeamsNamesWorker | None = None
         self.transcript_view.teams_names_requested.connect(lambda folder: self.name_from_teams(folder, asked=True))
@@ -456,6 +459,8 @@ class MainWindow(QMainWindow):
         self._refresh_icons()
         self._apply_layout()
         self.refresh_meetings()
+        # Meetings still waiting for a summary from an earlier session, once the window is up.
+        QTimer.singleShot(0, self.summaries.run_pending)
 
     # The look
 
@@ -619,6 +624,7 @@ class MainWindow(QMainWindow):
             )
             return False
         self.db.delete_meeting(meeting.id, forget_voices=forget)
+        self.summaries.forget(meeting.folder)
         if meeting.folder in self._queue:
             self._queue.remove(meeting.folder)
             self._show_waiting()
@@ -706,6 +712,7 @@ class MainWindow(QMainWindow):
             if self.transcript_view.transcript is not None:
                 self.transcript_view.refresh()
             self.people_view.refresh()  # the owner's name may have changed
+            self.summaries.run_pending()  # a key fixed, say, lets waiting summaries go ahead
 
     def ensure_owner(self) -> None:
         """First run: ask whose laptop this is. Their name labels their own microphone."""
@@ -836,6 +843,7 @@ class MainWindow(QMainWindow):
             self.db.set_meeting_status(meeting.id, "done" if ok else "failed")
         if ok:
             MeetingTranscript(Path(folder)).keep_certain_voiceprints(self.db, meeting.id if meeting else None)
+            self.summaries.transcript_ready(folder)  # summarised now, or once online, if summaries are automatic
             if self._tray is not None and not self.isVisible():
                 # The window is hidden, so say so by the clock; clicking the note opens the transcript.
                 self._ready_folder = folder
@@ -978,6 +986,7 @@ class MainWindow(QMainWindow):
         self._meeting_timer.stop()
         self.processing_view.cancel()
         self.people_view.shut_down()
+        self.summaries.shut_down()
         if self._teams_worker is not None and self._teams_worker.isRunning():
             # It is only waiting for Microsoft 365 to answer. Give it a moment, then stop it: nothing is half-written.
             self._teams_worker.done.disconnect()
