@@ -13,6 +13,7 @@ import numpy as np
 
 from app.store.paths import DIARIZATION_DIR
 
+from . import onnx_models
 from .transcribe import ModelMissingError
 from .types import SpeakerSegment
 
@@ -43,19 +44,49 @@ MATCH_MARGIN = 0.15
 
 _SAMPLE_RATE = 16_000
 
+# "1" or "0" in the settings table; on unless switched off. On: voiceprints are
+# made without loading pyannote, and the check's during the meeting (live.py).
+# Off: pyannote makes them all, after the meeting. The voiceprints are the same.
+FAST_SETTING = "fast_voiceprints"
+
 
 class Embedder:
-    """The speaker-embedding model from the diarization pipeline (WeSpeaker ResNet34)."""
+    """The speaker-embedding model from the diarization pipeline (WeSpeaker ResNet34).
 
-    def __init__(self, models_dir: Path):
+    Its convolution layers run in ONNX Runtime when the converted file is there
+    (onnx_models.py), and in PyTorch otherwise. The voiceprints are the same
+    either way, so prints saved by one can be compared with prints from the other.
+
+    Once the ONNX backbone and the last layer are on disk, pyannote is not loaded
+    at all: the filterbank, the pooling and the last layer are a few lines here,
+    the same arithmetic as pyannote's (WeSpeakerResNet34 and TSTP). That saves
+    several seconds on every meeting, now that Nemotron separates the speakers
+    and pyannote is needed only for voiceprints. `fast=False` keeps pyannote.
+    """
+
+    def __init__(self, models_dir: Path, onnx: bool = True, fast: bool = True, threads: int | None = None):
         model_dir = models_dir / DIARIZATION_DIR / "embedding"
         if not model_dir.is_dir():
             raise ModelMissingError(f"Voiceprint model folder not found: {model_dir}. Run scripts/setup_models.py.")
+
+        self._model = None
+        if onnx and fast and onnx_models.embedding_ready(model_dir.parent):
+            head = np.load(model_dir.parent / onnx_models.EMBEDDING_HEAD)
+            self._weight, self._bias = head["weight"], head["bias"]
+            self._backbone = onnx_models.embedding_backbone(model_dir.parent, threads)
+            return
 
         from pyannote.audio import Model
 
         self._model = Model.from_pretrained(str(model_dir))
         self._model.eval()
+        self._backbone = self._model.resnet.forward_frames
+        if onnx and onnx_models.ensure(model_dir.parent):
+            self._backbone = onnx_models.embedding_backbone(model_dir.parent)
+            try:
+                onnx_models.save_head(model_dir.parent, self._model.resnet)  # so the next meeting needs no pyannote
+            except OSError:
+                pass
 
     def embed(self, samples: np.ndarray) -> np.ndarray | None:
         """The voiceprint of 16 kHz mono audio, scaled to length one. None if there is too little."""
@@ -64,11 +95,40 @@ class Embedder:
         if len(samples) < _SAMPLE_RATE // 2:
             return None
         with torch.inference_mode():
-            vector = self._model(torch.from_numpy(np.ascontiguousarray(samples))[None, None, :])[0].numpy()
+            waveform = torch.from_numpy(np.ascontiguousarray(samples, dtype=np.float32))[None, None, :]
+            if self._model is None:
+                vector = self._embed_without_pyannote(waveform)
+            else:
+                fbank = self._model.compute_fbank(waveform)
+                vector = self._model.resnet.forward_embedding(self._backbone(fbank))[1][0].numpy()
         norm = float(np.linalg.norm(vector))
         if not np.isfinite(norm) or norm == 0.0:
             return None
         return (vector / norm).astype(np.float32)
+
+
+    def _embed_without_pyannote(self, waveform) -> np.ndarray:
+        """What pyannote's compute_fbank and forward_embedding do, for one clip (WeSpeakerResNet34's settings)."""
+        import torch
+        from torchaudio.compliance import kaldi
+
+        fbank = kaldi.fbank(
+            waveform[0] * (1 << 15),
+            num_mel_bins=80,
+            frame_length=25,
+            round_to_power_of_two=True,
+            frame_shift=10,
+            snip_edges=True,
+            dither=0.0,
+            sample_frequency=_SAMPLE_RATE,
+            window_type="hamming",
+            use_energy=False,
+        )[None]
+        fbank = fbank - torch.mean(fbank, dim=1, keepdim=True)
+        frames = self._backbone(fbank)  # (1, channels, frequencies, time)
+        frames = frames.reshape(frames.shape[0], -1, frames.shape[-1])
+        stats = torch.cat([frames.mean(dim=-1), frames.std(dim=-1, correction=1)], dim=-1)[0].numpy()
+        return self._weight @ stats + self._bias
 
 
 def clean_intervals(segments: list[SpeakerSegment], speaker: str) -> list[tuple[float, float]]:
@@ -130,11 +190,15 @@ def check_segments(
     prints: dict[str, SpeakerPrint],
     min_seconds: float = MIN_CHECK_SECONDS,
     margin: float = DOUBT_MARGIN,
+    known=None,
 ) -> int:
     """Second pass over one track: does each segment sound like the speaker it was given?
 
     Sets `suggested` on the segments where another speaker of the meeting is a
     clearly better match. Nothing is relabelled. Returns how many were flagged.
+
+    `known` (pieces.PrintCache) holds voiceprints made during the meeting for
+    segments with nearly the same edges; those segments are not embedded again.
     """
     if len(prints) < 2:
         return 0
@@ -159,7 +223,9 @@ def check_segments(
     for segment in segments:
         if segment.suggested or segment.end - segment.start < min_seconds or segment.speaker not in prints:
             continue
-        embedding = embedder.embed(samples[int(segment.start * _SAMPLE_RATE) : int(segment.end * _SAMPLE_RATE)])
+        embedding = known.find(segment.start, segment.end) if known is not None else None
+        if embedding is None:
+            embedding = embedder.embed(samples[int(segment.start * _SAMPLE_RATE) : int(segment.end * _SAMPLE_RATE)])
         if embedding is None:
             continue
         scores = matrix @ embedding
@@ -176,7 +242,25 @@ class Match:
     person_id: int
     name: str
     score: float
-    next_score: float | None  # the best score of any other person
+    next_score: float | None  # the best score of any other person it was weighed against
+    invited: bool | None = None  # whether the person was expected at the meeting; None when nobody was
+
+
+def invited_ids(known: list, emails: list[str], names: list[str]) -> set[int]:
+    """Which of the known people were expected at a meeting.
+
+    `emails` come from the calendar invite and `names` from the Attendees box.
+    An email identifies a person whatever their name is written as; a name
+    counts only when it is exactly the person's name.
+    """
+    wanted_emails = {email.strip().lower() for email in emails if email and email.strip()}
+    wanted_names = {" ".join(name.split()).lower() for name in names if name and name.strip()}
+    return {
+        item.person_id
+        for item in known
+        if (getattr(item, "email", None) or "").lower() in wanted_emails
+        or " ".join(item.name.split()).lower() in wanted_names
+    }
 
 
 def match_people(
@@ -184,11 +268,22 @@ def match_people(
     known: list,
     threshold: float = MATCH_THRESHOLD,
     margin: float = MATCH_MARGIN,
+    invited: set[int] | None = None,
 ) -> Match | None:
     """Name a voice from the saved voiceprints, or return None when unsure.
 
     `known` holds saved voiceprints (anything with person_id, name and
     embedding). A person is scored by their best print.
+
+    `invited` holds the people expected at the meeting (invited_ids). The voice
+    is compared with them first: one of them is named when they pass the
+    threshold and beat every other invited person by the margin, however close
+    somebody who was not invited comes. That is the gain: the more people the
+    app knows, the more often a stranger to the meeting sounds nearly as close
+    as the right person and spoils the margin. Somebody who was not invited
+    still wins when they are the clearly better match (by the margin), so a
+    person who walks in is not given an invited person's name; such a match
+    carries `invited=False`.
     """
     best: dict[int, tuple[float, str]] = {}
     for item in known:
@@ -198,8 +293,20 @@ def match_people(
     if not best:
         return None
     ranked = sorted(best.items(), key=lambda entry: -entry[1][0])
+
+    expected = [entry for entry in ranked if entry[0] in (invited or ())]
+    if expected:
+        others = [entry for entry in ranked if entry[0] not in invited]
+        person_id, (score, name) = expected[0]
+        next_score = expected[1][1][0] if len(expected) > 1 else None
+        clear_inside = score >= threshold and (next_score is None or score - next_score >= margin)
+        beaten_outside = bool(others) and others[0][1][0] - score >= margin
+        if clear_inside and not beaten_outside:
+            return Match(person_id, name, round(score, 3), None if next_score is None else round(next_score, 3), True)
+
     person_id, (score, name) = ranked[0]
     next_score = ranked[1][1][0] if len(ranked) > 1 else None
     if score < threshold or (next_score is not None and score - next_score < margin):
         return None
-    return Match(person_id, name, round(score, 3), None if next_score is None else round(next_score, 3))
+    was_invited = (person_id in invited) if expected else None
+    return Match(person_id, name, round(score, 3), None if next_score is None else round(next_score, 3), was_invited)

@@ -1,6 +1,6 @@
 # Afterword
 
-Afterword records a meeting on your laptop and turns it into a transcript of who said what. Nothing joins the call and nothing is uploaded: transcription, speaker separation and voiceprints all run on the laptop after the meeting, without internet.
+Afterword records a meeting on your laptop and turns it into a transcript of who said what. Nothing joins the call and nothing is uploaded: transcription, speaker separation and voiceprints all run on the laptop after the meeting, without internet. The one exception is optional and off until you switch it on: summaries by Claude send the transcript's text to Anthropic.
 
 ![The transcript screen](docs/images/transcript.png)
 
@@ -13,24 +13,26 @@ Afterword records a meeting on your laptop and turns it into a transcript of who
 - **Shows that it is hearing you.** While recording, a clock counts up and a live trace for each track shows that both your microphone and the call are being picked up.
 - **Works while you carry on.** After you press Stop, a panel under the list of meetings shows which step the processing is on and which meetings are waiting. You can record or review another meeting in the meantime.
 - **Shows where every meeting is.** Each meeting in the list has a badge: *Recording*, *Waiting*, *Not processed yet*, *Processing*, *Processed*, *Processing failed* or *Interrupted* (the app closed part way; the recording is kept). Each has its own icon as well as its own colour, and hovering over a meeting says what clicking it does.
-- **Remembers voices.** Name a voice once and that person is named automatically in later meetings. Each named person has their own coloured dot in the transcript. Saved voices can be deleted at any time.
+- **Remembers voices.** Name a voice once and that person is named automatically in later meetings. Each named person has their own coloured dot in the transcript.
+- **Has a page for people.** The People page lists everyone the app knows and the voiceprints it holds for each. Someone can be set up before their first meeting by reading a short passage to the microphone, or from a recording of them. Names can be changed, and voiceprints or people deleted, at any time.
 - **Points out what to check.** Lines where the speaker looks wrong, people talked over each other, or the words are uncertain get a coloured stripe and a badge saying what to check, such as *Sounds like Priya?* or *Talked over*, with one click to jump to the next. A line whose speaker is in doubt carries its own two answers: accept the suggested speaker, or keep the one it has. Words the vocabulary has already corrected are not flagged.
 - **Lets you fix the transcript.** Play any line, change its speaker, edit or delete it, and add a vocabulary of names and terms it keeps getting wrong.
 - **Deletes meetings.** Each meeting in the list has a **⋯** menu with **Delete meeting…**. Its recording, transcript and exports go to the Recycle Bin, and you choose whether the voices learned from it are forgotten too.
 - **Copies and exports.** One click copies the whole transcript for pasting into an email or the minutes, or saves it as a Word or text file. Each starts with a heading giving the date, how long the meeting lasted and who spoke.
-- **Checks for updates when asked.** Settings shows the version and has a **Check for updates** button that asks GitHub for the latest release. After setup, the app goes online for nothing else, and updating keeps every recording, transcript and saved voice.
+- **Summarises meetings with Claude, if you choose.** Optional and off to begin with. With an Anthropic API key saved in Settings, a **Summary** button sends the transcript's text (never the recording) to Claude Sonnet 5.5, which writes an overview, decisions and action items. The prompt can be edited, or reset to the one supplied. Summaries can also be made automatically: a meeting that finishes while the computer is offline waits, and is summarised as soon as Windows reports the connection is back.
+- **Checks for updates when asked.** Settings shows the version and has a **Check for updates** button that asks GitHub for the latest release. After setup, the app goes online only for this and for the optional features you switch on (Microsoft 365, summaries), and updating keeps every recording, transcript and saved voice.
 - **Light and dark looks.** The app starts with whatever your computer is set to, and a switch at the top left picks one and remembers it.
 - **Fits any window.** In a narrow window the list of meetings and the screen you picked take turns, buttons wrap, and the long panels stack. Settings does the same.
 
 ## Status
 
-Version 0.2.8. Runs on Windows 10 and 11. A Mac version (macOS 14.2 or later, Apple Silicon) is written but has not yet been run on a Mac.
+Version 0.2.12. Runs on Windows 10 and 11. A Mac version (macOS 14.2 or later, Apple Silicon) is written but has not yet been run on a Mac.
 
-Processing takes about as long as the meeting on an ordinary laptop CPU. No graphics card is needed.
+Processing a one-hour meeting takes 15 minutes on a six-core desktop CPU. No laptop has been timed yet; allow up to half the meeting's length. No graphics card is needed.
 
 ## Install and use
 
-See **[docs/INSTALL.md](docs/INSTALL.md)**. Setup is a double-click, needs about 6 GB of disk and downloads about 3.5 GB once. After that the app works offline.
+See **[docs/INSTALL.md](docs/INSTALL.md)**. Setup is a double-click, needs about 7 GB of disk and downloads about 4.5 GB once. After that the app works offline.
 
 ## For developers
 
@@ -51,6 +53,7 @@ The processing pipeline also runs on its own, on a meeting folder holding `mic.f
 
 ```
 uv run python -m app.pipeline <meeting folder> [--speakers N] [--engine parakeet|whisper]
+uv run python -m app.pipeline.enroll <sound file>     # the voiceprint of one person talking, as the People page makes it
 ```
 
 Other scripts:

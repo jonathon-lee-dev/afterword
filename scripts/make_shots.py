@@ -150,7 +150,7 @@ def draw_check(application, window, folder: Path, out: Path) -> None:
     panel = window.processing_view  # as it looks part way through a run
     panel._title.setText("Mon 30 Nov 2026, 14:00")
     panel._stage.setText("Working out who spoke when (the longest step)…")
-    panel._elapsed.setText("Working for 6 min 12 s. Expect roughly 48 min in total: about as long as the meeting.")
+    panel._elapsed.setText("Working for 6 min 12 s. Expect about 25 minutes in total.")
     panel.set_waiting(["Thu 26 Nov 2026, 16:15"])
     panel.show()
 

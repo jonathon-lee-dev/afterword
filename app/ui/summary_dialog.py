@@ -1,0 +1,240 @@
+"""A meeting's summary by Claude, with Summarise again, Edit prompt and Copy (app/summary.py).
+
+The prompt editor is here too: Settings shows the same one.
+"""
+
+from datetime import datetime
+from html import escape
+
+from PySide6.QtCore import QMimeData
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
+    QFrame,
+    QLabel,
+    QPlainTextEdit,
+    QPushButton,
+    QTextBrowser,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app import summary
+from app.store.transcript import MeetingTranscript
+
+from .summaries import SummaryService
+from .widgets import FlowLayout, note
+
+
+def made_when(made_at: str) -> str:
+    try:
+        return datetime.fromisoformat(made_at).strftime("%a %d %b %Y at %H:%M")
+    except (TypeError, ValueError):
+        return made_at or "an earlier date"
+
+
+class PromptEditor(QWidget):
+    """The instructions sent to Claude after the transcript, with Reset to default."""
+
+    def __init__(self, text: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.edit = QPlainTextEdit(text)
+        self.edit.setAccessibleName("Summary prompt")
+        self.edit.setTabChangesFocus(True)
+        self.edit.setMinimumHeight(200)
+        self.reset = QPushButton("Reset to default")
+        self.reset.setToolTip("Put back the prompt Afterword comes with")
+        self.reset.clicked.connect(self.reset_to_default)
+        self._state = note("")
+        self.edit.textChanged.connect(self._update)
+        row = FlowLayout()
+        row.addWidget(self.reset)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        layout.addWidget(self.edit)
+        layout.addLayout(row)
+        layout.addWidget(self._state)
+        self._update()
+
+    def text(self) -> str:
+        return self.edit.toPlainText()
+
+    def reset_to_default(self) -> None:
+        self.edit.setPlainText(summary.DEFAULT_PROMPT)
+
+    def is_default(self) -> bool:
+        return self.text().strip() in ("", summary.DEFAULT_PROMPT.strip())
+
+    def _update(self) -> None:
+        default = self.is_default()
+        self.reset.setEnabled(not default)
+        self._state.setText(
+            "This is the default prompt."
+            if default
+            else "This is your own prompt. Reset to default puts back the one Afterword comes with."
+        )
+
+
+class PromptDialog(QDialog):
+    """Edit the prompt from the summary itself, then summarise again."""
+
+    def __init__(self, db, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._db = db
+        self.setWindowTitle("Summary prompt")
+        self.setMinimumSize(420, 380)
+        self.resize(640, 560)
+        heading = QLabel("Summary prompt")
+        heading.setProperty("role", "title")
+        self.editor = PromptEditor(summary.prompt(db))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setProperty("kind", "primary")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(10)
+        layout.addWidget(heading)
+        layout.addWidget(note("Claude reads the transcript, then these instructions. Used for every summary from now on."))
+        layout.addWidget(self.editor, 1)
+        layout.addWidget(buttons)
+
+    def accept(self) -> None:
+        summary.set_prompt(self._db, self.editor.text())
+        super().accept()
+
+
+class SummaryDialog(QDialog):
+    def __init__(self, transcript: MeetingTranscript, db, service: SummaryService, title: str = "", parent: QWidget | None = None):
+        super().__init__(parent)
+        self._transcript = transcript
+        self._folder = str(transcript.folder)
+        self._db = db
+        self._service = service
+        self.setObjectName("meetingsummary")
+        self.setWindowTitle("Meeting summary")
+        self.setMinimumSize(420, 360)
+        self.resize(720, 620)
+
+        heading = QLabel("Meeting summary")
+        heading.setProperty("role", "title")
+        meeting = QLabel(title)
+        meeting.setProperty("role", "muted")
+        meeting.setVisible(bool(title))
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.view = QTextBrowser()
+        self.view.setAccessibleName("Summary")
+        self.view.setOpenExternalLinks(False)
+        self.view.document().setDocumentMargin(12)
+
+        body = QVBoxLayout()
+        body.setContentsMargins(20, 16, 20, 12)
+        body.setSpacing(8)
+        top = FlowLayout()
+        top.addWidget(heading)
+        top.addWidget(meeting)
+        body.addLayout(top)
+        body.addWidget(self.status)
+        body.addWidget(self.view, 1)
+
+        self.buttons: dict[str, QPushButton] = {}
+        actions = (
+            ("summarise", "Summarise", self.summarise, "primary"),
+            ("prompt", "Edit prompt…", self.edit_prompt, None),
+            ("copy", "Copy", self.copy, None),
+        )
+        tools = FlowLayout()
+        for key, label, action, kind in actions:
+            button = QPushButton(label)
+            if kind:
+                button.setProperty("kind", kind)
+            button.clicked.connect(lambda _=False, run=action: run())
+            self.buttons[key] = button
+            tools.addWidget(button)
+        tools.addStretch()
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        self.buttons["close"] = close
+        tools.addWidget(close)
+        foot = QFrame()
+        foot.setObjectName("footer")
+        foot.setLayout(tools)
+        tools.setContentsMargins(20, 12, 20, 12)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addLayout(body, 1)
+        layout.addWidget(foot)
+
+        service.started.connect(self._changed)
+        service.finished.connect(self._changed)
+        self.show_state()
+
+    def _say(self, text: str, role: str = "small") -> None:
+        self.status.setProperty("role", role)
+        self.status.style().unpolish(self.status)
+        self.status.style().polish(self.status)
+        self.status.setText(text)
+
+    def _changed(self, folder: str, *_) -> None:
+        if folder == self._folder:
+            self.show_state()
+
+    def show_state(self) -> None:
+        """Show the saved summary, and say where things stand."""
+        saved = summary.saved(self._transcript.folder)
+        ready = self._service.ready()
+        busy = self._service.busy(self._folder)
+        error = self._service.errors.get(self._folder)
+        if saved:
+            self.view.setMarkdown(saved.text)
+        else:
+            self.view.setHtml(f"<p style='color: gray'>{escape('No summary yet.')}</p>")
+        self.buttons["summarise"].setText("Summarise again" if saved else "Summarise")
+        self.buttons["summarise"].setEnabled(ready and not busy)
+        self.buttons["copy"].setEnabled(saved is not None)
+
+        if not ready:
+            self._say("Summaries are off. To use them, switch them on and add an Anthropic API key under Settings.", "warn")
+        elif busy and self._service.waiting_behind(self._folder):
+            self._say("Waiting for another meeting's summary to finish…")
+        elif busy:
+            self._say(f"{summary.MODEL_NAME} is writing the summary. A long meeting takes a minute or two.")
+        elif error:
+            self._say(error, "warn")
+        elif saved:
+            text = f"Written by {summary.MODEL_NAME} on {made_when(saved.made_at)}"
+            text += ", with your own prompt." if saved.own_prompt else "."
+            if summary.is_stale(saved, summary.transcript_text(self._transcript)):
+                self._say(f"{text} The transcript has changed since. Summarise again to include the changes.", "warn")
+            else:
+                self._say(f"{text} Check it against the transcript before you send it on.")
+        elif summary.is_pending(self._transcript.folder):
+            self._say("Waiting to be summarised when the computer is online.")
+        else:
+            self._say("Summarise sends the transcript's text to Anthropic, and Claude writes the summary.")
+
+    def summarise(self) -> None:
+        self._service.request(self._folder)
+        self.show_state()
+
+    def edit_prompt(self) -> None:
+        if PromptDialog(self._db, self).exec():
+            self.show_state()
+
+    def copy(self) -> None:
+        """Formatted for an email or a document, with plain text for anything that cannot take formatting."""
+        data = QMimeData()
+        data.setHtml(self.view.toHtml())
+        data.setText(self.view.toPlainText())
+        QGuiApplication.clipboard().setMimeData(data)
+        self._say("Copied the summary to the clipboard.", "ok")
+
+    def done(self, result: int) -> None:
+        self._service.started.disconnect(self._changed)
+        self._service.finished.disconnect(self._changed)
+        super().done(result)

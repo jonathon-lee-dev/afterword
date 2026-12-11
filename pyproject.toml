@@ -1,6 +1,6 @@
 [project]
 name = "afterword"
-version = "0.2.8"
+version = "0.2.12"
 description = "Records a meeting on the laptop and produces a transcript of who said what, offline."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -20,6 +20,10 @@ dependencies = [
     "pyaudiowpatch>=0.2.12.9 ; sys_platform == 'win32'",
     "pyside6>=6.12.0",
     "catap>=0.6 ; sys_platform == 'darwin'",
+    "onnx>=1.23.2",
+    "transformers>=5.27",
+    "msal>=1.40",
+    "anthropic>=2.20.0",
 ]
 
 [dependency-groups]

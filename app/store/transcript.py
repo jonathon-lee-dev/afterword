@@ -11,6 +11,7 @@ import numpy as np
 
 from app.export.docx import write_docx
 from app.export.txt import display_names, header_lines, render_txt, write_txt
+from app.graph_calendar import email_for
 from app.pipeline.flags import LOW_CONFIDENCE, SPEAKER_DOUBT
 from app.pipeline.voiceprints import MIN_PRINT_SECONDS
 
@@ -136,11 +137,13 @@ class MeetingTranscript:
         name = name.strip()
         if not name:
             return
-        person = db.get_or_add_person(name)
+        # A name from the calendar invite brings the person's email, which is how they are known again.
+        person = db.get_or_add_person(name, email_for(self.meeting, name))
         speaker = self.speaker(speaker_id)
         speaker.update(person_id=person.id, name=person.name, auto_named=False)
         speaker["flags"] = [flag for flag in speaker.get("flags", []) if flag != "same-person"]
         speaker.pop("match", None)
+        speaker.pop("named_from", None)
         self._keep_voiceprint(speaker, db, meeting_id)
         same = next(
             (s for s in self.speakers
@@ -180,6 +183,39 @@ class MeetingTranscript:
         for speaker in self.speakers:
             if owner and speaker["track"] == "mic" and speaker.get("person_id") == owner.id:
                 self._keep_voiceprint(speaker, db, meeting_id)
+
+    def name_from_teams(self, names: list, db: Database, meeting_id: int | None = None) -> list[str]:
+        """Give remote speakers the names Teams' own transcript has for them (teams_names.py).
+
+        Returns the names given. A name the user typed or confirmed is never
+        changed; one the app guessed from a voiceprint is, because Teams knows
+        which participant was talking. The voiceprint is kept under the person,
+        found by their email when the calendar invite has it, so the app knows
+        the voice again in a meeting with no Teams transcript. Two speakers that
+        come out as one person are both flagged, never merged: the user decides.
+        """
+        given = []
+        for found in names:
+            speaker = next((s for s in self.speakers if s["id"] == found.speaker_id), None)
+            if speaker is None or (speaker.get("name") and not speaker.get("auto_named")):
+                continue
+            person = db.get_or_add_person(found.name, email_for(self.meeting, found.name))
+            speaker.update(person_id=person.id, name=person.name, auto_named=True, named_from="teams")
+            speaker["teams"] = {"name": found.name, "seconds": found.seconds, "share": found.share}
+            speaker.pop("match", None)
+            self._keep_voiceprint(speaker, db, meeting_id)
+            given.append(person.name)
+        if given:
+            counts: dict[int, int] = {}
+            for speaker in self.speakers:
+                if speaker.get("person_id") is not None:
+                    counts[speaker["person_id"]] = counts.get(speaker["person_id"], 0) + 1
+            for speaker in self.speakers:
+                again = counts.get(speaker.get("person_id"), 0) > 1
+                flags = [flag for flag in speaker.get("flags", []) if flag != "same-person"]
+                speaker["flags"] = flags + ["same-person"] if again else flags
+            self.save()
+        return given
 
     def _keep_voiceprint(self, speaker: dict, db: Database, meeting_id: int | None) -> None:
         path = self.folder / EMBEDDINGS_NPZ

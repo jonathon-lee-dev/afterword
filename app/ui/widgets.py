@@ -1,12 +1,45 @@
-"""Small widgets the views share: a wrapping row, the level trace, the round Record button and the busy bar."""
+"""Small widgets the views share: a wrapping row, the level trace, the round Record button, the busy bar
+and a headed card."""
 
 from collections import deque
 
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import QLayout, QPushButton, QSizePolicy, QWidget
+from PySide6.QtWidgets import QFrame, QLabel, QLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from . import theme
+
+
+def section(heading: str, *contents) -> QWidget:
+    """A small heading in capitals over a card holding the widgets and layouts given."""
+    caption = QLabel(heading.upper())
+    caption.setProperty("role", "caption")
+    caption.setFont(theme.spaced_capitals(caption.font()))
+    card = QFrame()
+    card.setObjectName("card")
+    card_layout = QVBoxLayout(card)
+    card_layout.setContentsMargins(12, 12, 12, 12)
+    card_layout.setSpacing(8)
+    for item in contents:
+        if isinstance(item, QWidget):
+            card_layout.addWidget(item)
+        else:
+            card_layout.addLayout(item)
+    whole = QWidget()
+    layout = QVBoxLayout(whole)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(8)
+    layout.addWidget(caption)
+    layout.addWidget(card)
+    return whole
+
+
+def note(text: str) -> QLabel:
+    """A line of small, quiet explanation that wraps."""
+    label = QLabel(text)
+    label.setProperty("role", "small")
+    label.setWordWrap(True)
+    return label
 
 
 class FlowLayout(QLayout):

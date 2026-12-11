@@ -1,5 +1,6 @@
-"""Settings: the owner's name, Teams meeting detection, automatic recording, starting at login, the vocabulary
-list, saved voices, the naming thresholds, and checking for a newer version."""
+"""Settings: the owner's name, Teams meeting detection, the Microsoft 365 calendar, automatic recording,
+processing during the meeting, summaries by Claude, starting at login, the vocabulary list, the naming
+thresholds, and checking for a newer version. The saved voices are on the People page."""
 
 from PySide6.QtCore import Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
@@ -14,8 +15,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -25,15 +24,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import __version__, autostart, updates
+from app import __version__, autostart, summary, updates
 from app.capture import teams
-from app.pipeline.voiceprints import MATCH_MARGIN, MATCH_THRESHOLD
+from app import graph_calendar
+from app.capture.live_feed import LIVE_SETTING
+from app.pipeline.nemotron import MAX_SPEAKERS as NEMOTRON_MAX_SPEAKERS
+from app.pipeline.run import DEFAULT_DIARIZER, DIARIZER_SETTING, chosen_diarizer, fast_voiceprints_chosen
+from app.pipeline.transcribe import DEFAULT_ENGINE, ENGINE_SETTING
+from app.pipeline.voiceprints import FAST_SETTING, MATCH_MARGIN, MATCH_THRESHOLD
 from app.store.db import Database
+from app.store.paths import app_data_dir
 
-from . import theme
 from .consent import AUTO_RECORD_SETTING, NOTICE_SETTING, SAMPLE_INVITE_LINE, confirm_auto_record, standing_notice
 from .record_view import COUNT_WHEN_NEEDED_SETTING, SHORT_MEETING_SECONDS
-from .widgets import FlowLayout
+from .summary_dialog import PromptEditor
+from .widgets import FlowLayout, note, section
 
 
 class _UpdateCheckWorker(QThread):
@@ -46,6 +51,48 @@ class _UpdateCheckWorker(QThread):
             self.done.emit(updates.check())
         except updates.UpdateCheckError as error:
             self.done.emit(error)
+
+
+class _KeyCheckWorker(QThread):
+    """Asks Anthropic whether the API key works, off the window's thread."""
+
+    done = Signal(object)  # None when the key works, or a SummaryError
+
+    def __init__(self, key: str, parent=None):
+        super().__init__(parent)
+        self._key = key
+
+    def run(self) -> None:
+        try:
+            summary.check_key(self._key)
+            self.done.emit(None)
+        except summary.SummaryError as error:
+            self.done.emit(error)
+        except Exception as error:  # noqa: BLE001 - shown to the user instead of closing the app
+            self.done.emit(summary.SummaryError(f"The key could not be checked ({type(error).__name__}: {error})."))
+
+
+class _SignInWorker(QThread):
+    """Signs in to Microsoft 365 in the browser, off the window's thread."""
+
+    done = Signal(object)  # the account's email, or a CalendarError
+
+    def __init__(self, client_id: str, tenant: str, transcripts: bool = False, parent=None):
+        super().__init__(parent)
+        self._client_id, self._tenant, self._transcripts = client_id, tenant, transcripts
+
+    def run(self) -> None:
+        try:
+            self.done.emit(open_calendar(self._client_id, self._tenant, self._transcripts).sign_in())
+        except graph_calendar.CalendarError as error:
+            self.done.emit(error)
+        except Exception as error:  # noqa: BLE001 - shown to the user instead of closing the app
+            self.done.emit(graph_calendar.CalendarError(f"Signing in did not work ({type(error).__name__}: {error})."))
+
+
+def open_calendar(client_id: str, tenant: str, transcripts: bool = False):
+    """The calendar for these settings (tests replace this). `transcripts`: also ask to read Teams transcripts."""
+    return graph_calendar.Calendar(client_id, app_data_dir() / graph_calendar.TOKEN_FILE, tenant, transcripts=transcripts)
 
 
 def update_message(result) -> str:
@@ -89,6 +136,51 @@ class SettingsDialog(QDialog):
         )
         detect_section.setVisible(teams.available())
 
+        # The Microsoft 365 calendar: who was invited to the meeting being recorded
+        self._sign_in_worker: _SignInWorker | None = None
+        self._client_id = QLineEdit(db.get_setting(graph_calendar.CLIENT_ID_SETTING, "") or "")
+        self._client_id.setPlaceholderText("Application (client) ID from your organisation's app registration")
+        self._client_id.setAccessibleName("Microsoft 365 application ID")
+        self._tenant = QLineEdit(db.get_setting(graph_calendar.TENANT_SETTING, "") or "")
+        self._tenant.setPlaceholderText("Directory (tenant) ID or domain, if your IT team gave one")
+        self._tenant.setAccessibleName("Microsoft 365 tenant")
+        self._sign_in = QPushButton("Sign in")
+        self._sign_in.clicked.connect(self._start_sign_in)
+        self._sign_out = QPushButton("Sign out")
+        self._sign_out.clicked.connect(self._do_sign_out)
+        self._calendar_status = QLabel()
+        self._calendar_status.setWordWrap(True)
+        calendar_buttons = FlowLayout()
+        calendar_buttons.addWidget(self._sign_in)
+        calendar_buttons.addWidget(self._sign_out)
+        self._transcripts = QCheckBox()
+        self._transcripts.setChecked(db.get_setting(graph_calendar.TRANSCRIPTS_SETTING, "0") == "1")
+        calendar_section = self._section(
+            "Microsoft 365 (optional)",
+            self._client_id,
+            self._tenant,
+            calendar_buttons,
+            self._calendar_status,
+            self._note(
+                "Afterword works without this. If you sign in, then when you press Record the people invited to the "
+                "meeting in your calendar fill in the attendees, a voice is compared with the invited people first, "
+                "and a call with one other person is processed faster. Only your own calendar is read, and nothing "
+                "about the recording is sent. Your IT team sets up the application ID (docs/INSTALL.md)."
+            ),
+            self._check_row(
+                self._transcripts,
+                "On Teams calls, name the other people from the transcript Teams makes, and save their voices",
+            ),
+            self._note(
+                "Teams knows who was speaking on a call. With this on, Afterword reads Teams' transcript of a meeting "
+                "you recorded, uses only its names and times to name the people on the call, and saves their "
+                "voiceprints so they are recognised in later meetings, including ones in a room. It needs "
+                "transcription switched on in the Teams meeting, and your IT team's approval of two more "
+                "permissions. Tick it, then sign in again."
+            ),
+        )
+        self._show_calendar_status()
+
         # Automatic recording: no reminder, for users whose attendees are always told another way
         self._auto = QCheckBox()
         self._auto.setChecked(db.get_setting(AUTO_RECORD_SETTING, "0") == "1")
@@ -125,6 +217,86 @@ class SettingsDialog(QDialog):
                 "the number does. A call with one other person is processed much faster when you say so."
             ),
         )
+
+        # Starting on the processing during the meeting (app/pipeline/live.py)
+        self._live = QCheckBox()
+        self._live.setChecked(db.get_setting(LIVE_SETTING, "1") == "1")
+        self._int8 = QCheckBox()
+        self._int8.setChecked(db.get_setting(ENGINE_SETTING, DEFAULT_ENGINE) == "parakeet-int8")
+        int8_row = self._check_row(self._int8, "Use the smaller speech model (8-bit)")
+        # Which model separates the speakers (run.DIARIZERS): Nemotron unless pyannote is chosen
+        self._nemotron = QCheckBox()
+        self._nemotron.setChecked(chosen_diarizer(db) != "pyannote")
+        # Voiceprints without pyannote, and the check's during the meeting (voiceprints.FAST_SETTING)
+        self._fast_prints = QCheckBox()
+        self._fast_prints.setChecked(fast_voiceprints_chosen(db))
+        live_section = self._section(
+            "Processing",
+            self._check_row(self._live, "Start on the transcript while the meeting is still being recorded"),
+            self._note(
+                "The transcript is then ready sooner after the meeting. This uses some of the computer's power "
+                "during the call, at low priority. Switch it off if calls stutter while you record."
+            ),
+            self._check_row(self._nemotron, "Separate the speakers with the newer model (Nemotron)"),
+            self._note(
+                "On the test recordings it was faster than the earlier model (pyannote) and put fewer words under "
+                f"the wrong speaker. Pyannote is still used when more than {NEMOTRON_MAX_SPEAKERS} people spoke. "
+                "With this off, pyannote is always used, and a meeting with several speakers on one track is "
+                "processed only after it ends."
+            ),
+            int8_row,
+            self._note(
+                "It needs about 1.4 GB less memory and is a little faster. Its words differ from the full model's in "
+                "a few places, and on the test recordings it was as accurate. Applies to meetings recorded from now on."
+            ),
+            self._check_row(self._fast_prints, "Use the faster voiceprint check"),
+            self._note(
+                "Voiceprints are made by a lighter method, most of them during the meeting. The voiceprints are "
+                "the same. With this off they are all made after the meeting, the earlier way."
+            ),
+        )
+
+        # Summaries by Claude (app/summary.py): off until switched on with an API key
+        self._key_worker: _KeyCheckWorker | None = None
+        self._summaries = QCheckBox()
+        self._summaries.setChecked(summary.is_on(db))
+        self._key = QLineEdit()
+        self._key.setEchoMode(QLineEdit.EchoMode.Password)
+        self._key.setAccessibleName("Anthropic API key")
+        self._test_key = QPushButton("Test key")
+        self._test_key.clicked.connect(self._start_key_check)
+        self._remove_key = QPushButton("Remove key")
+        self._remove_key.clicked.connect(self._do_remove_key)
+        self._key_status = QLabel()
+        self._key_status.setWordWrap(True)
+        key_buttons = FlowLayout()
+        key_buttons.addWidget(self._test_key)
+        key_buttons.addWidget(self._remove_key)
+        self._auto_summary = QCheckBox()
+        self._auto_summary.setChecked(db.get_setting(summary.AUTO_SETTING, "0") == "1")
+        self._prompt = PromptEditor(summary.prompt(db))
+        summary_section = self._section(
+            "Meeting summaries (optional)",
+            self._check_row(self._summaries, f"Summarise transcripts with {summary.MODEL_NAME}, Anthropic's AI model"),
+            self._note(
+                "Adds a Summary button to each transcript. The transcript's text, names included, is sent to "
+                "Anthropic over the internet and Claude writes the summary. Recordings and voiceprints stay on this "
+                "computer. Anthropic does not train its models on what is sent through its API unless the account "
+                "allows it. Each summary is charged to the API key's account: a few US cents for a one-hour meeting."
+            ),
+            self._key,
+            key_buttons,
+            self._key_status,
+            self._check_row(self._auto_summary, "Summarise each new transcript automatically, as soon as the computer is online"),
+            self._note(
+                "When a meeting finishes processing it is summarised straight away if the computer is online, or "
+                "else as soon as it next is. Windows tells Afterword when the connection changes, so nothing is sent "
+                "to check. Meetings processed before this was on are summarised only when you ask."
+            ),
+            self._note("The prompt: what Claude is asked to do, after it reads the transcript."),
+            self._prompt,
+        )
+        self._show_key_status()
 
         # Starting at login (Windows only)
         self._at_login = QCheckBox()
@@ -167,24 +339,7 @@ class SettingsDialog(QDialog):
             vocabulary_buttons,
         )
 
-        # Saved voices
-        self._people = QListWidget()
-        self._people.setMinimumHeight(110)
-        self._people.setMaximumHeight(170)
-        self._fill_people()
-        forget = QPushButton("Delete this person's voiceprints")
-        forget.setProperty("kind", "danger")
-        forget.clicked.connect(self._forget)
-        forget_row = FlowLayout()
-        forget_row.addWidget(forget)
-        voices_section = self._section(
-            "Saved voices",
-            self._note("Voiceprints let the app name these people in later meetings. They are stored on this laptop only."),
-            self._people,
-            forget_row,
-        )
-
-        # Thresholds
+        # Thresholds. The saved voices themselves are on the People page.
         self._threshold = self._spin(float(db.get_setting("match_threshold", MATCH_THRESHOLD)))
         self._margin = self._spin(float(db.get_setting("match_margin", MATCH_MARGIN)))
         naming_form = QFormLayout()
@@ -193,7 +348,11 @@ class SettingsDialog(QDialog):
         naming_form.setVerticalSpacing(10)
         naming_form.addRow("Name a voice automatically when its match is at least", self._threshold)
         naming_form.addRow("and ahead of the next person by", self._margin)
-        naming_section = self._section("Automatic naming", naming_form)
+        naming_section = self._section(
+            "Automatic naming",
+            naming_form,
+            self._note("The people and their saved voices are on the People page, at the bottom left of the main window."),
+        )
 
         # Updates: only when asked, as the app otherwise never goes online
         self._update_worker: _UpdateCheckWorker | None = None
@@ -242,8 +401,8 @@ class SettingsDialog(QDialog):
         content.setContentsMargins(20, 16, 20, 16)
         content.setSpacing(18)
         sections = (
-            owner_section, detect_section, auto_section, count_section, login_section,
-            vocabulary_section, voices_section, naming_section, updates_section,
+            owner_section, detect_section, calendar_section, auto_section, count_section, live_section,
+            summary_section, login_section, vocabulary_section, naming_section, updates_section,
         )
         for section in sections:
             content.addWidget(section)
@@ -265,12 +424,7 @@ class SettingsDialog(QDialog):
             room = screen.availableGeometry().size()
             self.resize(min(620, room.width() - 40), min(760, room.height() - 80))
 
-    @staticmethod
-    def _note(text: str) -> QLabel:
-        note = QLabel(text)
-        note.setProperty("role", "small")
-        note.setWordWrap(True)
-        return note
+    _note = staticmethod(note)  # a line of small, quiet explanation
 
     def _check_row(self, box: QCheckBox, text: str) -> QHBoxLayout:
         """A tick box and its words. The words are a label of their own so that they wrap in a
@@ -291,29 +445,7 @@ class SettingsDialog(QDialog):
     def _toggle(box: QCheckBox) -> None:
         box.toggle()
 
-    @staticmethod
-    def _section(heading: str, *contents) -> QWidget:
-        """A small heading in capitals over a card holding the widgets and layouts given."""
-        caption = QLabel(heading.upper())
-        caption.setProperty("role", "caption")
-        caption.setFont(theme.spaced_capitals(caption.font()))
-        card = QFrame()
-        card.setObjectName("card")
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(12, 12, 12, 12)
-        card_layout.setSpacing(8)
-        for item in contents:
-            if isinstance(item, QWidget):
-                card_layout.addWidget(item)
-            else:
-                card_layout.addLayout(item)
-        section = QWidget()
-        layout = QVBoxLayout(section)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
-        layout.addWidget(caption)
-        layout.addWidget(card)
-        return section
+    _section = staticmethod(section)  # a small heading in capitals over a card
 
     @staticmethod
     def _spin(value: float) -> QDoubleSpinBox:
@@ -336,31 +468,6 @@ class SettingsDialog(QDialog):
             wrong, right = self._vocabulary.item(row, 0), self._vocabulary.item(row, 1)
             pairs.append((wrong.text() if wrong else "", right.text() if right else ""))
         return pairs
-
-    def _fill_people(self) -> None:
-        self._people.clear()
-        counts = self._db.voiceprint_counts()
-        for person in self._db.people():
-            count = counts.get(person.id, 0)
-            label = f"{person.name}{' (you)' if person.is_owner else ''}: {count} voiceprint{'' if count == 1 else 's'}"
-            item = QListWidgetItem(label)
-            item.setData(Qt.ItemDataRole.UserRole, person.id)
-            self._people.addItem(item)
-
-    def _forget(self) -> None:
-        item = self._people.currentItem()
-        if item is None:
-            return
-        person = self._db.person(item.data(Qt.ItemDataRole.UserRole))
-        answer = QMessageBox.question(
-            self,
-            "Delete voiceprints",
-            f"Delete every saved voiceprint for {person.name}? The app will no longer recognise this voice. "
-            "Transcripts already made are not changed.",
-        )
-        if answer == QMessageBox.StandardButton.Yes:
-            self._db.delete_voiceprints(person.id)
-            self._fill_people()
 
     def _auto_record_agreed(self) -> bool:
         """Automatic recording needs the standing notice written down, and a yes when it is newly switched on."""
@@ -399,14 +506,112 @@ class SettingsDialog(QDialog):
             self._update_page = result.page
             self._open_download.show()
 
+    def _show_calendar_status(self, text: str | None = None) -> None:
+        account = (self._db.get_setting(graph_calendar.ACCOUNT_SETTING, "") or "").strip()
+        self._calendar_status.setText(text or (f"Signed in as {account}." if account else "Not signed in."))
+        self._sign_out.setEnabled(bool(account))
+
+    def _start_sign_in(self) -> None:
+        client_id = self._client_id.text().strip()
+        if not client_id:
+            self._show_calendar_status("Enter the application ID first.")
+            return
+        self._save_calendar_settings()
+        self._sign_in.setEnabled(False)
+        self._calendar_status.setText("Finish signing in in the browser window that opens.")
+        self._sign_in_worker = _SignInWorker(
+            client_id, self._tenant.text().strip() or graph_calendar.DEFAULT_TENANT, self._transcripts.isChecked(), self
+        )
+        self._sign_in_worker.done.connect(self._sign_in_done)
+        self._sign_in_worker.start()
+
+    def _sign_in_done(self, result) -> None:
+        self._sign_in.setEnabled(True)
+        if isinstance(result, graph_calendar.CalendarError):
+            self._show_calendar_status(str(result))
+        else:
+            self._db.set_setting(graph_calendar.ACCOUNT_SETTING, result)
+            self._show_calendar_status()
+
+    def _do_sign_out(self) -> None:
+        graph_calendar.forget_sign_in(self._db, app_data_dir())
+        self._show_calendar_status()
+
+    def _save_calendar_settings(self) -> None:
+        client_id, tenant = self._client_id.text().strip(), self._tenant.text().strip()
+        changed = (client_id, tenant) != (
+            (self._db.get_setting(graph_calendar.CLIENT_ID_SETTING, "") or "").strip(),
+            (self._db.get_setting(graph_calendar.TENANT_SETTING, "") or "").strip(),
+        )
+        if changed and (self._db.get_setting(graph_calendar.ACCOUNT_SETTING, "") or "").strip():
+            graph_calendar.forget_sign_in(self._db, app_data_dir())  # the sign-in belonged to the old registration
+        self._db.set_setting(graph_calendar.CLIENT_ID_SETTING, client_id)
+        self._db.set_setting(graph_calendar.TENANT_SETTING, tenant)
+        self._db.set_setting(graph_calendar.TRANSCRIPTS_SETTING, "1" if self._transcripts.isChecked() else "0")
+
     def done(self, result: int) -> None:
         # A check still waiting on GitHub finishes on its own (within its timeout); its answer is no longer wanted.
         if self._update_worker is not None and self._update_worker.isRunning():
             self._update_worker.done.disconnect()
+        if self._sign_in_worker is not None and self._sign_in_worker.isRunning():
+            self._sign_in_worker.done.disconnect()
+        if self._key_worker is not None and self._key_worker.isRunning():
+            self._key_worker.done.disconnect()
         super().done(result)
 
+    # Summaries by Claude
+
+    def _show_key_status(self, text: str | None = None) -> None:
+        saved = summary.has_key(app_data_dir())
+        self._key.setPlaceholderText(
+            "A key is saved. Paste a new one here to replace it." if saved
+            else "Anthropic API key, from your organisation's Claude Console (starts sk-ant-)"
+        )
+        self._remove_key.setEnabled(saved)
+        self._key_status.setText(text or ("An API key is saved, encrypted for your Windows account." if saved else "No API key is saved."))
+
+    def _start_key_check(self) -> None:
+        key = self._key.text().strip() or summary.load_key(app_data_dir())
+        if not key:
+            self._show_key_status("Paste an API key first.")
+            return
+        self._test_key.setEnabled(False)
+        self._key_status.setText("Asking Anthropic…")
+        self._key_worker = _KeyCheckWorker(key, self)
+        self._key_worker.done.connect(self._key_check_done)
+        self._key_worker.start()
+
+    def _key_check_done(self, result) -> None:
+        self._test_key.setEnabled(True)
+        self._key_status.setText(str(result) if result is not None else f"The key works, and can use {summary.MODEL_NAME}.")
+
+    def _do_remove_key(self) -> None:
+        summary.forget_key(app_data_dir())
+        self._key.clear()
+        self._show_key_status("The API key is removed.")
+
+    def _summaries_agreed(self) -> bool:
+        """Summaries need a key, saved or typed."""
+        if not self._summaries.isChecked() or self._key.text().strip() or summary.has_key(app_data_dir()):
+            return True
+        QMessageBox.warning(
+            self,
+            "Anthropic API key",
+            "To switch on summaries, paste an Anthropic API key. Your organisation's administrator can create one "
+            "in the Claude Console (platform.claude.com), under API keys.",
+        )
+        self._key.setFocus()
+        return False
+
+    def _save_summary_settings(self) -> None:
+        if self._key.text().strip():
+            summary.save_key(app_data_dir(), self._key.text())
+        self._db.set_setting(summary.ENABLED_SETTING, "1" if self._summaries.isChecked() else "0")
+        self._db.set_setting(summary.AUTO_SETTING, "1" if self._auto_summary.isChecked() else "0")
+        summary.set_prompt(self._db, self._prompt.text())
+
     def accept(self) -> None:
-        if not self._auto_record_agreed():
+        if not self._auto_record_agreed() or not self._summaries_agreed():
             return
         self._db.set_setting(AUTO_RECORD_SETTING, "1" if self._auto.isChecked() else "0")
         self._db.set_setting(NOTICE_SETTING, self._notice.text().strip())
@@ -416,6 +621,12 @@ class SettingsDialog(QDialog):
             self._db.set_owner(name)
         self._db.replace_vocabulary(self.vocabulary_pairs())
         self._db.set_setting(teams.DETECT_SETTING, "1" if self._detect.isChecked() else "0")
+        self._db.set_setting(LIVE_SETTING, "1" if self._live.isChecked() else "0")
+        self._save_calendar_settings()
+        self._save_summary_settings()
+        self._db.set_setting(ENGINE_SETTING, "parakeet-int8" if self._int8.isChecked() else DEFAULT_ENGINE)
+        self._db.set_setting(DIARIZER_SETTING, DEFAULT_DIARIZER if self._nemotron.isChecked() else "pyannote")
+        self._db.set_setting(FAST_SETTING, "1" if self._fast_prints.isChecked() else "0")
         self._db.set_setting("match_threshold", round(self._threshold.value(), 2))
         self._db.set_setting("match_margin", round(self._margin.value(), 2))
         if autostart.available() and self._at_login.isChecked() != autostart.is_on():

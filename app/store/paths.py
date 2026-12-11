@@ -37,7 +37,8 @@ def app_data_dir() -> Path:
 # Folder names inside models/. scripts/setup_models.py fills them.
 PARAKEET_DIR = "parakeet-tdt-0.6b-v2"
 SILERO_VAD_DIR = "silero-vad"
-DIARIZATION_DIR = "speaker-diarization-community-1"
+DIARIZATION_DIR = "speaker-diarization-community-1"  # also holds the voiceprint model
+NEMOTRON_DIR = "nemotron-3-diarization"  # speaker separation that can start while the meeting is recorded
 WHISPER_DIR = "faster-whisper-large-v3"  # comparison engine; only with setup_models.py --whisper
 
 # Files inside one meeting folder.
@@ -46,6 +47,7 @@ TRACK_FILES = {"mic": "mic.flac", "system": "system.flac"}
 TRANSCRIPT_RAW_JSON = "transcript.raw.json"
 TRANSCRIPT_JSON = "transcript.json"
 EMBEDDINGS_NPZ = "embeddings.npz"  # one voice embedding per speaker in the transcript
+LIVE_DIR = "live"  # work done while the meeting was recorded (app/pipeline/live_state.py)
 EXPORT_DIR = "export"
 EXPORT_TXT = "transcript.txt"
 EXPORT_DOCX = "transcript.docx"

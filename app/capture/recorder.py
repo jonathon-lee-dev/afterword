@@ -2,7 +2,9 @@
 
 Each source's callback only hands its frames to a queue. A writer thread per
 track mixes them down to mono and appends them to a FLAC file at the device's
-own sample rate. Nothing is resampled and no model runs while recording.
+own sample rate. Nothing is resampled and no model runs in this process while
+recording: a separate program may start on the processing meanwhile, fed by
+live_feed.py, and the recording does not depend on it.
 """
 
 import math
@@ -50,11 +52,21 @@ def silence_needed(frames_written: int, chunk_frames: int, arrival_seconds: floa
 class TrackWriter(threading.Thread):
     """Writes one track to disk and keeps it level with the shared clock."""
 
-    def __init__(self, path: Path, sample_rate: int, started: float, clock: Callable[[], float] = time.monotonic):
+    def __init__(
+        self,
+        path: Path,
+        sample_rate: int,
+        started: float,
+        clock: Callable[[], float] = time.monotonic,
+        tap: Callable[[np.ndarray], None] | None = None,
+    ):
+        """`tap` is called with every block written to the file, silence included, in order:
+        the sound exactly as the file holds it (live_feed.py listens here)."""
         super().__init__(daemon=True, name=f"writer-{path.stem}")
         self.path = path
         self.sample_rate = sample_rate
         self.error: str | None = None
+        self._tap = tap
         self._zero = started
         self._clock = clock
         self._queue: queue.Queue = queue.Queue()
@@ -104,6 +116,7 @@ class TrackWriter(threading.Thread):
                 self._write_silence(silence_needed(self._frames, len(mono), arrival, self.sample_rate))
                 self._file.write(mono)
                 self._frames += len(mono)
+                self._pass_on(mono)
                 peak = float(np.abs(mono).max()) if len(mono) else 0.0
                 with self._lock:
                     self._peak = max(self._peak, peak)
@@ -126,19 +139,31 @@ class TrackWriter(threading.Thread):
     def _write_silence(self, frames: int) -> None:
         while frames > 0:
             block = min(frames, self.sample_rate)
-            self._file.write(np.zeros(block, dtype=np.float32))
+            silence = np.zeros(block, dtype=np.float32)
+            self._file.write(silence)
             self._frames += block
+            self._pass_on(silence)
             frames -= block
+
+    def _pass_on(self, mono: np.ndarray) -> None:
+        if self._tap is None:
+            return
+        try:
+            self._tap(mono)
+        except Exception:  # a listener's trouble must never reach the recording
+            self._tap = None
 
 
 class Recorder:
     """Records the microphone and, when available, the computer sound into a meeting folder."""
 
-    def __init__(self, folder: Path, mic: Source, system: Source | None):
+    def __init__(self, folder: Path, mic: Source, system: Source | None, live=None):
+        """`live` is a LiveFeed (live_feed.py) to hand the sound to as it is recorded, or None."""
         self.folder = Path(folder)
         self._sources: dict[str, Source] = {"mic": mic}
         if system is not None:
             self._sources["system"] = system
+        self._live = live
         self._writers: dict[str, TrackWriter] = {}
         self._started: float | None = None
         self._awake = _KeepAwake()
@@ -150,10 +175,13 @@ class Recorder:
     def start(self) -> None:
         """Start both tracks from one clock reading. Raises CaptureError if a device will not open."""
         self.folder.mkdir(parents=True, exist_ok=True)
+        if self._live is not None and not self._live.start({n: s.sample_rate for n, s in self._sources.items()}):
+            self._live = None
         self._started = time.monotonic()
         try:
             for name, source in self._sources.items():
-                writer = TrackWriter(self.folder / TRACK_FILES[name], source.sample_rate, self._started)
+                tap = self._live.tap(name) if self._live is not None else None
+                writer = TrackWriter(self.folder / TRACK_FILES[name], source.sample_rate, self._started, tap=tap)
                 self._writers[name] = writer
                 writer.start()
                 source.start(writer.push)
@@ -169,7 +197,15 @@ class Recorder:
             source.stop()
         for writer in self._writers.values():
             writer.finish()
+        if self._live is not None:
+            self._live.close()
         return self.elapsed()
+
+    def finish_live(self) -> None:
+        """Wait, briefly, for the live worker to save what it found. Call after `stop`, before processing."""
+        if self._live is not None:
+            self._live.wait()
+            self._live = None
 
     def elapsed(self) -> float:
         return 0.0 if self._started is None else time.monotonic() - self._started

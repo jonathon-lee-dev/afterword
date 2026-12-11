@@ -57,7 +57,7 @@ def _layout(path) -> int:
         return connection.execute("PRAGMA user_version").fetchone()[0]
 
 
-def test_a_database_from_before_layouts_were_numbered_is_layout_one(tmp_path):
+def test_a_database_from_before_layouts_were_numbered_is_brought_up_to_date(tmp_path):
     path = tmp_path / "app.db"
     with sqlite3.connect(path) as old:  # as Afterword 0.2.6 left it
         old.executescript(db_module._SCHEMA)
@@ -65,28 +65,29 @@ def test_a_database_from_before_layouts_were_numbered_is_layout_one(tmp_path):
     database = Database(path)
     assert database.owner().name == "Alex"
     database.close()
-    assert _layout(path) == 1
-    assert not (tmp_path / "app-layout-1.db").exists()  # nothing to upgrade, so no copy
+    assert _layout(path) == db_module.LAYOUT
+    assert _layout(tmp_path / "app-layout-1.db") == 1  # the data as it was
 
 
 def test_an_older_layout_is_upgraded_once_with_a_copy_kept(tmp_path, monkeypatch):
     path = tmp_path / "app.db"
-    first = Database(path)  # layout 1
+    first = Database(path)  # today's layout
     first.set_owner("Alex")
     first.close()
-    monkeypatch.setattr(db_module, "_UPGRADES", ["ALTER TABLE meetings ADD COLUMN title TEXT;"])
-    monkeypatch.setattr(db_module, "LAYOUT", 2)
+    today = db_module.LAYOUT
+    monkeypatch.setattr(db_module, "_UPGRADES", [*db_module._UPGRADES, "ALTER TABLE meetings ADD COLUMN title TEXT;"])
+    monkeypatch.setattr(db_module, "LAYOUT", today + 1)
 
     database = Database(path)
     database.close()
     database = Database(path)  # opening again changes nothing
     database.close()
 
-    assert _layout(path) == 2
+    assert _layout(path) == today + 1
     with sqlite3.connect(path) as connection:
         assert "title" in [row[1] for row in connection.execute("PRAGMA table_info(meetings)")]
-    copy = tmp_path / "app-layout-1.db"
-    assert _layout(copy) == 1
+    copy = tmp_path / f"app-layout-{today}.db"
+    assert _layout(copy) == today
     with sqlite3.connect(copy) as connection:
         assert connection.execute("SELECT name FROM people").fetchone() == ("Alex",)
 
@@ -94,11 +95,13 @@ def test_an_older_layout_is_upgraded_once_with_a_copy_kept(tmp_path, monkeypatch
 def test_a_failed_upgrade_leaves_the_database_as_it_was(tmp_path, monkeypatch):
     path = tmp_path / "app.db"
     Database(path).close()
-    monkeypatch.setattr(db_module, "_UPGRADES", ["ALTER TABLE meetings ADD COLUMN title TEXT; ALTER TABLE nowhere ADD x;"])
-    monkeypatch.setattr(db_module, "LAYOUT", 2)
+    today = db_module.LAYOUT
+    broken = "ALTER TABLE meetings ADD COLUMN title TEXT; ALTER TABLE nowhere ADD x;"
+    monkeypatch.setattr(db_module, "_UPGRADES", [*db_module._UPGRADES, broken])
+    monkeypatch.setattr(db_module, "LAYOUT", today + 1)
     with pytest.raises(sqlite3.Error):
         Database(path)
-    assert _layout(path) == 1
+    assert _layout(path) == today
     with sqlite3.connect(path) as connection:
         assert "title" not in [row[1] for row in connection.execute("PRAGMA table_info(meetings)")]
 

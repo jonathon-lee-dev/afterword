@@ -1,0 +1,636 @@
+# Test results
+
+Every timing and accuracy test of Afterword, oldest first. This page is written by `scripts/benchlog.py` from [results.json](results.json), which holds more detail on each run. Do not edit this page: change the JSON and run `python scripts/benchlog.py render`.
+
+## Adding a test
+
+Every test worth comparing against later goes in here, whatever it measured.
+
+| What you ran | Command |
+|---|---|
+| The whole pipeline on a meeting folder, timed and scored | `python scripts/bench.py <folder> --record "what this run tries"` |
+| A folder the pipeline has already processed | `python scripts/benchlog.py record <folder> "what this run tried"` |
+| Anything else (one part timed, a check, another model) | `python scripts/benchlog.py add "what was tested" --result seconds=12.5 --note "..."` |
+
+- `bench.py` rewrites the transcript files in the folder it is given. Run it on a copy of a `test-data` folder to keep the baseline there.
+- Add `--solution <key>` to tie a run to a row of the table of solutions below, and `--note "..."` for anything a later reader needs to know, such as other programs running at the time.
+- `add` also takes `--kind`, `--recording`, `--method`, and `--results-file <file.json>` for results too large for the command line.
+- The raw output of every pipeline run is copied to `test-data/benchmark-runs/<id>/`. That folder is never committed, so it exists only on the computer that made it.
+- To correct or extend an entry, edit `results.json` and run `python scripts/benchlog.py render`.
+
+## Reading the numbers
+
+- **Word errors:** words wrong, missing or extra, as a share of the reference words (`scripts/score.py`).
+- **Wrong speaker:** the share of transcribed words placed under the wrong person. "After suggestions" is the same figure if a reviewer accepted every speaker the app suggested.
+- **Speaker error (DER):** diarization error rate from pyannote.metrics, overlapping speech included, no collar. It counts time, not words: missed speech, false speech and speech given to the wrong person. The reference marks whole turns, pauses included, so missed speech is overstated; compare runs with each other, not with published figures.
+- **x length:** processing time divided by the length of the recording. 0.17 means an hour takes about ten minutes.
+
+## Solutions tried, and how to go back to one
+
+| Key | What it is | Status | To run it again |
+|---|---|---|---|
+| `stand-in` | No speaker model: speaker segments are read from reference.json. Checks transcription and assembly only. | Plumbing check, 30 Nov 2026. | test-data/benchmark-runs/2026-11-30-first-builds/scripts/standin_check.py |
+| `community-1-stock` | pyannote speaker-diarization-community-1 exactly as pyannote runs it: PyTorch, a 10-second window every second, the voice network run once for every window and speaker slot. | Shipped in app 0.1.0 to 0.2.9. | Check out commit abeef78 (version 0.2.9). In later code, `Diarizer(models_dir, onnx=False)` gives the same speaker segments, only faster. |
+| `community-1-stock-coarser-step` | The stock pipeline with a window every 2 or 5 seconds, set by overwriting pyannote's settings after loading. | Trial, 30 Nov 2026. Not adopted then. | test-data/benchmark-runs/2026-11-30-first-builds/scripts/try_steps.py at commit abeef78 or earlier |
+| `community-1-onnx-embedding-swap` | The stock pipeline with only the voice network swapped for pyannote's own ONNX WeSpeaker class, loading the public ONNX copy of the same weights (onnx-community/wespeaker-voxceleb-resnet34-LM). That class crops each speaker's frames before the network. | Trial, 10 Dec 2026. About 5 times faster, but its labels differed from stock by up to 1.2% of speech time. Not adopted: community-1-onnx-step-0.1 is as fast and gives identical segments. | test-data/benchmark-runs/2026-12-10-onnx-swap-trial/scripts/bench_swap.py --engine onnx |
+| `community-1-shared-windows` | Same model, same 1-second step, PyTorch. The voice network runs once per window that has speech, and that window's speakers share the result. | Tested 10 Dec 2026: speaker segments identical to stock. | `Diarizer(models_dir, onnx=False)` in app/pipeline/diarize.py |
+| `community-1-onnx-step-0.1` | As above, with both networks run by ONNX Runtime instead of PyTorch. | The default from 10 Dec 2026 (branch speed-up-and-test-record). Speaker segments identical to stock on all three recordings; the hour takes 15 minutes instead of 54. | `Diarizer(models_dir)` |
+| `community-1-diarize-fast` | Another session's separate build of the same idea, made the same day: voice network once per window (11 windows at a time), both networks on ONNX Runtime, in app/pipeline/diarize_fast.py. | Committed on the local branch faster-speaker-separation (bfa1591), 10 Dec 2026. Not merged. Its author reported identical segments on all three recordings. | `git checkout faster-speaker-separation`, then `python scripts/bench_diarizer.py <folder>`. On that branch `AFTERWORD_DIARIZER=classic` runs pyannote unchanged. |
+| `community-1-onnx-step-0.2` | As above, with a window every 2 seconds instead of every second. | Tested 10 Dec 2026 and not adopted. A third faster again and no worse on the hour recording, but on the 2-minute Teams call it merged two remote speakers and lost 19 of 329 words; the 30 Nov trial of the same step on the stock pipeline did the same. | `Diarizer(models_dir, step=0.2)`, or set `SEGMENTATION_STEP = 0.2` in app/pipeline/diarize.py |
+| `engine-whisper-large-v3` | Speech to text by Whisper large-v3 instead of Parakeet. Speaker separation is unaffected. | Selectable since 30 Nov 2026. Takes 3 to 4 times the recording length on this PC. | `python scripts/bench.py <folder> --engine whisper` |
+| `nemotron-3-offline` | NVIDIA Nemotron 3 Diarization given the whole recording at once (30.4 s setting). | Trial, 9-10 Dec 2026. Not in the app; needs its own Python environment. | test-data/benchmark-runs/2026-12-10-nemotron/scripts/run_nemotron.py --mode offline |
+| `nemotron-3-streaming` | Nemotron 3 Diarization fed piece by piece as a live meeting would be, at several delays. | Trial, 9-10 Dec 2026. Not in the app. | test-data/benchmark-runs/2026-12-10-nemotron/scripts/run_nemotron.py --mode low_latency (or --custom chunk,lookahead) |
+| `nemotron-3-two-pass` | Nemotron run twice: the second pass starts with the speaker memory the first ended with. Our own technique, relying on the model's internals. | Trial, 10 Dec 2026. Not in the app. | test-data/benchmark-runs/2026-12-10-nemotron/scripts/two_pass.py or two_pass_builtin.py |
+| `nemotron-two-pass-in-app` | Nemotron 3 Diarization inside the app's pipeline (app/pipeline/nemotron.py): two passes over each track with several speakers, the second starting with the speaker memory the first ended with. Voiceprints (WeSpeaker) and speech to text (Parakeet, one speaker stretch at a time) are unchanged. Everything is done after the meeting. | Built 10 Dec 2026 in the shared folder, not committed. The default when the model is installed; pyannote stays as the fallback. | `python scripts/bench.py <folder copy> --diarizer nemotron --no-live` |
+| `nemotron-two-pass-in-app-live` | As nemotron-two-pass-in-app, with a low-priority worker (app/pipeline/live.py) doing the first speaker pass and speech to text while the meeting is being recorded. After Stop the pipeline does the second pass and voiceprints, and transcribes again only the stretches whose edges the second pass moved by more than 0.1 s. | Built 10 Dec 2026 in the shared folder, not committed. On by default; a switch in Settings turns it off. | play_live.py <test meeting> <work folder> --speed 1 (in test-data/benchmark-runs/2026-12-10-nemotron/scripts once copied there), which plays the recording to the worker and then runs the pipeline with and without the live work |
+| `nemotron-two-pass-in-app-int8` | As nemotron-two-pass-in-app, with the 8-bit build of Parakeet for speech to text (Settings > Processing > Use the smaller speech model). | Built 10 Dec 2026 on local branch nemotron-and-live (commit d6d1f5c). Off by default until the user decides. | `python scripts/bench.py <folder copy> --engine parakeet-int8 --no-live` on that branch |
+| `nemotron-two-pass-in-app-fast-voiceprints` | As nemotron-two-pass-in-app, with voiceprints made without loading pyannote (ONNX backbone plus the last layer saved beside it), and, with live work, the voiceprint check's segment prints made by the live worker during the meeting. | Built 10 Dec 2026 on local branch nemotron-and-live (commit bdb4b59). | `python scripts/bench.py <folder copy> --no-live` on that branch; play_live.py for the live version |
+
+## Whole pipeline
+
+### Recording not known
+
+| Date | Run | Speaker separation | Total s | Separation s | Voiceprints s | Speech to text s | Id |
+|---|---|---|---|---|---|---|---|
+| 2026-12-01 | A slow run the log does not identify | `community-1-stock` | 188.6 | 165.8 | 3.6 | 18.2 | `2026-12-01-unidentified-slow-run` |
+
+### 01-teams-call
+
+Synthetic Teams call, 2.1 minutes (123.2 s), two tracks: Alex on the microphone, three remote voices on the computer sound. 329 reference words.
+
+| Date | Run | App | Speaker separation | Speech to text | Total s | x length | Separation s | Voiceprints s | Speech to text s | Peak GB | Word errors % | Wrong speaker % | After suggestions % | Speaker error (DER) % | Id |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-11-30 | Plumbing check, first try |  | `stand-in` |  |  |  |  |  |  |  | 6.1 | 0.0 |  |  | `2026-11-30-01-teams-call-stand-in-first-try` |
+| 2026-11-30 | Plumbing check: speaker segments taken from the reference | 0.1.0 | `stand-in` | Parakeet v2 |  |  |  |  |  |  | 4.26 | 0.0 | 0.0 | 0.0 | `2026-11-30-01-teams-call-stand-in` |
+| 2026-11-30 | First run with the real speaker model |  | `community-1-stock` |  |  |  |  |  |  |  | 3.6 | 10.2 |  |  | `2026-11-30-01-teams-call-first-real-run` |
+| 2026-11-30 | Second run, timed from outside |  | `community-1-stock` |  | 129.1 | 1.048 |  |  |  |  | 3.6 | 10.0 |  |  | `2026-11-30-01-teams-call-second-real-run` |
+| 2026-11-30 | Parakeet with a five-entry vocabulary list | 0.1.0 | `community-1-stock` | Parakeet v2 | 117.8 | 0.956 | 100.1 |  | 17.4 |  | 3.04 | 9.97 | 9.97 | 17.31 | `2026-11-30-01-teams-call-parakeet-vocabulary` |
+| 2026-11-30 | Whisper large-v3 with the vocabulary list as a prompt | 0.1.0 | `community-1-stock` | Whisper large-v3 | 494.6 | 4.014 | 103.1 |  | 391.3 |  | 1.52 | 9.46 | 9.46 | 17.31 | `2026-11-30-01-teams-call-whisper-vocabulary` |
+| 2026-11-30 | Stock pipeline with a window every 2 seconds | 0.1.0 | `community-1-stock-coarser-step` | Parakeet v2 | 95.6 | 0.776 | 69.8 |  | 25.6 |  | 11.25 | 10.86 | 10.86 | 28.65 | `2026-11-30-01-teams-call-stock-step-0.2` |
+| 2026-11-30 | Stock pipeline with a window every 5 seconds | 0.1.0 | `community-1-stock-coarser-step` | Parakeet v2 | 36.8 | 0.299 | 19.1 |  | 17.5 |  | 5.78 | 17.09 | 17.09 | 28.24 | `2026-11-30-01-teams-call-stock-step-0.5` |
+| 2026-11-30 | First scripts/bench.py run |  | `community-1-stock` |  |  | 0.98 |  |  |  |  | 3.6 | 10.0 |  |  | `2026-11-30-01-teams-call-first-bench` |
+| 2026-11-30 | After the voiceprint second pass was added | 0.1.0 | `community-1-stock` | Parakeet v2 | 130.0 | 1.055 | 103.2 | 2.9 | 22.9 |  | 4.26 | 9.4 | 1.88 | 17.31 | `2026-11-30-01-teams-call-voiceprint-second-pass` |
+| 2026-11-30 | End to end through the app | 0.1.0 | `community-1-stock` | Parakeet v2 | 142.3 | 1.155 | 118.4 | 3.0 | 20.0 |  | 3.65 | 9.4 | 1.88 | 17.31 | `2026-11-30-01-teams-call-through-the-app` |
+| 2026-11-30 | After the voiceprint pass and review flags |  | `community-1-stock` |  | 133.7 | 1.085 | 111.1 | 3.0 | 18.7 |  | 4.3 | 9.4 | 1.9 |  | `2026-11-30-01-teams-call-flags-added` |
+| 2026-12-01 | Packaged install, run from its own folder |  | `community-1-stock` |  | 175.1 | 1.421 | 155.9 | 2.5 | 15.9 |  | 4.3 | 9.4 |  |  | `2026-12-01-01-teams-call-packaged-install` |
+| 2026-12-01 | scripts/bench.py from the repository |  | `community-1-stock` |  |  | 0.88 |  |  |  | 3.3 |  |  |  |  | `2026-12-01-01-teams-call-bench-repo` |
+| 2026-12-01 | scripts/bench.py from the packaged install |  | `community-1-stock` |  |  | 0.86 |  |  |  | 3.3 |  |  |  |  | `2026-12-01-01-teams-call-bench-packaged-install` |
+| 2026-12-01 | Baseline kept in test-data | 0.1.0 | `community-1-stock` | Parakeet v2 | 109.4 | 0.888 | 89.7 | 3.3 | 15.5 |  | 4.26 | 9.4 | 1.88 | 17.31 | `2026-12-01-01-teams-call-baseline` |
+| 2026-12-09 | Speaker count given | 0.2.6 | `community-1-stock` | Parakeet v2 | 138.5 | 1.124 | 109.6 | 3.6 | 24.3 |  | 4.26 | 9.4 | 1.88 | 17.31 | `2026-12-09-01-teams-call-count` |
+| 2026-12-09 | No speaker count, attendee names typed in | 0.2.6 | `community-1-stock` | Parakeet v2 | 112.2 | 0.911 | 92.8 | 3.4 | 15.1 |  | 4.26 | 9.4 | 1.88 | 17.31 | `2026-12-09-01-teams-call-names` |
+| 2026-12-09 | No speaker count and no names | 0.2.6 | `community-1-stock` | Parakeet v2 | 107.6 | 0.873 | 87.6 | 3.2 | 15.9 |  | 4.56 | 6.27 | 3.76 | 20.66 | `2026-12-09-01-teams-call-nothing` |
+| 2026-12-10 | Baseline at app 0.2.9, just before the speed-up | 0.2.9 | `community-1-stock` | Parakeet v2 | 132.1 | 1.072 | 109.1 | 3.6 | 18.4 |  | 4.26 | 9.4 | 1.88 | 17.31 | `2026-12-10-01-teams-call-baseline-0.2.9` |
+| 2026-12-10 | ONNX Runtime, shared windows, 2-second step | 0.2.9 | `community-1-onnx-step-0.2` | Parakeet v2 | 116.6 | 0.946 | 52.5 | 7.1 | 55.6 | 3.99 | 11.25 | 10.86 | 6.58 | 28.65 | `2026-12-10-01-teams-call-onnx-runtime-shared-windows-2-second-step` |
+| 2026-12-10 | ONNX Runtime, shared windows, 1-second step | 0.2.9 | `community-1-onnx-step-0.1` | Parakeet v2 | 159.6 | 1.295 | 94.0 | 11.8 | 52.6 | 4.28 | 4.26 | 9.4 | 1.88 | 17.31 | `2026-12-10-01-teams-call-onnx-runtime-shared-windows-1-second-step` |
+| 2026-12-10 | Nemotron in the app: started during the meeting, finished after it | 0.2.9 | `nemotron-two-pass-in-app-live` | Parakeet v2 | 28.7 | 0.233 | 12.7 | 11.1 | 4.2 |  | 3.95 | 0.0 | 0.0 | 1.77 | `2026-12-10-01-teams-call-nemotron-in-the-app-started-during-the-meeting-finished-after-it` |
+| 2026-12-10 | Nemotron in the app: everything after the meeting (--no-live) | 0.2.9 | `nemotron-two-pass-in-app` | Parakeet v2 | 46.3 | 0.376 | 18.4 | 7.1 | 20.1 |  | 3.95 | 0.0 | 0.0 | 1.77 | `2026-12-10-01-teams-call-nemotron-in-the-app-everything-after-the-meeting-no-live` |
+
+### 01-teams-call-bleed-12db
+
+01-teams-call with the remote voices leaking into the microphone track 12 dB down, delayed and with room echo.
+
+| Date | Run | App | Speaker separation | Speech to text | Total s | x length | Separation s | Speech to text s | Word errors % | Wrong speaker % | After suggestions % | Speaker error (DER) % | Id |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-11-30 | Remote voices leaking into the microphone, 12 dB down | 0.1.0 | `community-1-stock` | Parakeet v2 | 134.7 | 1.093 | 105.6 | 28.8 | 3.95 | 9.97 | 9.97 | 17.31 | `2026-11-30-01-teams-call-bleed-12db` |
+
+### 01-teams-call-bleed-24db
+
+As above, 24 dB down.
+
+| Date | Run | App | Speaker separation | Speech to text | Total s | x length | Separation s | Speech to text s | Word errors % | Wrong speaker % | After suggestions % | Speaker error (DER) % | Id |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-11-30 | Remote voices leaking into the microphone, 24 dB down | 0.1.0 | `community-1-stock` | Parakeet v2 | 127.7 | 1.036 | 100.2 | 27.3 | 4.26 | 9.88 | 9.88 | 17.31 | `2026-11-30-01-teams-call-bleed-24db` |
+
+### 02-board-room
+
+Synthetic board-room meeting, 1.9 minutes (112.1 s), five voices on one microphone, computer sound silent. 317 reference words.
+
+| Date | Run | App | Speaker separation | Speech to text | Total s | x length | Separation s | Voiceprints s | Speech to text s | Peak GB | Word errors % | Wrong speaker % | After suggestions % | Speaker error (DER) % | Id |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-11-30 | Plumbing check, first try |  | `stand-in` |  |  |  |  |  |  |  | 9.5 | 0.0 |  |  | `2026-11-30-02-board-room-stand-in-first-try` |
+| 2026-11-30 | Plumbing check: speaker segments taken from the reference | 0.1.0 | `stand-in` | Parakeet v2 |  |  |  |  |  |  | 5.05 | 0.0 | 0.0 | 0.0 | `2026-11-30-02-board-room-stand-in` |
+| 2026-11-30 | First run with the real speaker model |  | `community-1-stock` |  |  |  |  |  |  |  | 4.1 | 8.9 |  |  | `2026-11-30-02-board-room-first-real-run` |
+| 2026-11-30 | Second run, timed from outside |  | `community-1-stock` |  | 110.2 | 0.983 |  |  |  |  | 3.8 | 8.0 |  |  | `2026-11-30-02-board-room-second-real-run` |
+| 2026-11-30 | Parakeet with a five-entry vocabulary list | 0.1.0 | `community-1-stock` | Parakeet v2 | 104.5 | 0.932 | 91.7 |  | 12.6 |  | 3.15 | 8.06 | 8.06 | 11.99 | `2026-11-30-02-board-room-parakeet-vocabulary` |
+| 2026-11-30 | Whisper large-v3 with the vocabulary list as a prompt | 0.1.0 | `community-1-stock` | Whisper large-v3 | 611.2 | 5.45 | 93.6 |  | 517.4 |  | 5.05 | 9.0 | 9.0 | 11.99 | `2026-11-30-02-board-room-whisper-vocabulary` |
+| 2026-11-30 | Stock pipeline with a window every 2 seconds | 0.1.0 | `community-1-stock-coarser-step` | Parakeet v2 | 57.8 | 0.515 | 44.7 |  | 13.0 |  | 4.42 | 8.31 | 8.31 | 11.94 | `2026-11-30-02-board-room-stock-step-0.2` |
+| 2026-11-30 | Stock pipeline with a window every 5 seconds | 0.1.0 | `community-1-stock-coarser-step` | Parakeet v2 | 30.5 | 0.272 | 17.8 |  | 12.5 |  | 5.36 | 15.71 | 15.71 | 17.82 | `2026-11-30-02-board-room-stock-step-0.5` |
+| 2026-11-30 | First scripts/bench.py run |  | `community-1-stock` |  |  | 0.96 |  |  |  |  | 3.8 | 8.0 |  |  | `2026-11-30-02-board-room-first-bench` |
+| 2026-11-30 | After the voiceprint second pass was added | 0.1.0 | `community-1-stock` | Parakeet v2 | 100.1 | 0.893 | 83.8 | 3.7 | 12.5 |  | 3.47 | 8.04 | 4.18 | 11.99 | `2026-11-30-02-board-room-voiceprint-second-pass` |
+| 2026-11-30 | End to end through the app | 0.1.0 | `community-1-stock` | Parakeet v2 | 116.7 | 1.041 | 99.2 | 4.1 | 13.2 |  | 2.84 | 8.06 | 4.19 | 11.99 | `2026-11-30-02-board-room-through-the-app` |
+| 2026-11-30 | After the voiceprint pass and review flags |  | `community-1-stock` |  | 112.2 | 1.001 | 95.0 | 3.9 | 13.1 |  | 3.5 | 8.0 | 4.2 |  | `2026-11-30-02-board-room-flags-added` |
+| 2026-12-01 | Baseline kept in test-data | 0.1.0 | `community-1-stock` | Parakeet v2 | 100.3 | 0.894 | 84.7 | 4.3 | 11.2 |  | 3.47 | 8.04 | 4.18 | 11.99 | `2026-12-01-02-board-room-baseline` |
+| 2026-12-09 | Speaker count given | 0.2.6 | `community-1-stock` | Parakeet v2 | 96.8 | 0.863 | 81.8 | 4.0 | 10.8 |  | 3.47 | 8.04 | 4.18 | 11.99 | `2026-12-09-02-board-room-count` |
+| 2026-12-09 | No speaker count, attendee names typed in | 0.2.6 | `community-1-stock` | Parakeet v2 | 95.6 | 0.853 | 80.1 | 4.1 | 11.2 |  | 3.47 | 8.04 | 4.18 | 11.99 | `2026-12-09-02-board-room-names` |
+| 2026-12-09 | No speaker count and no names | 0.2.6 | `community-1-stock` | Parakeet v2 | 96.3 | 0.859 | 81.1 | 4.0 | 11.0 |  | 3.47 | 8.04 | 4.18 | 11.99 | `2026-12-09-02-board-room-nothing` |
+| 2026-12-10 | Baseline at app 0.2.9, just before the speed-up | 0.2.9 | `community-1-stock` | Parakeet v2 | 115.0 | 1.026 | 95.5 | 4.9 | 14.4 |  | 3.47 | 8.04 | 4.18 | 11.99 | `2026-12-10-02-board-room-baseline-0.2.9` |
+| 2026-12-10 | ONNX Runtime, shared windows, 1-second step | 0.2.9 | `community-1-onnx-step-0.1` | Parakeet v2 | 45.3 | 0.404 | 29.1 | 3.3 | 12.7 | 4.06 | 3.47 | 8.04 | 4.18 | 11.99 | `2026-12-10-02-board-room-onnx-step-0.1` |
+| 2026-12-10 | ONNX Runtime, shared windows, 2-second step | 0.2.9 | `community-1-onnx-step-0.2` | Parakeet v2 | 122.2 | 1.09 | 67.7 | 9.4 | 44.7 | 3.7 | 4.1 | 8.31 | 4.47 | 11.94 | `2026-12-10-02-board-room-onnx-runtime-shared-windows-2-second-step` |
+| 2026-12-10 | Nemotron in the app: started during the meeting, finished after it | 0.2.9 | `nemotron-two-pass-in-app-live` | Parakeet v2 | 24.9 | 0.222 | 11.5 | 7.3 | 6.0 |  | 3.79 | 0.0 | 0.0 | 4.26 | `2026-12-10-02-board-room-nemotron-in-the-app-started-during-the-meeting-finished-after-it` |
+| 2026-12-10 | Nemotron in the app: everything after the meeting (--no-live) | 0.2.9 | `nemotron-two-pass-in-app` | Parakeet v2 | 33.3 | 0.297 | 14.1 | 7.2 | 11.8 |  | 3.15 | 0.0 | 0.0 | 4.26 | `2026-12-10-02-board-room-nemotron-in-the-app-everything-after-the-meeting-no-live` |
+| 2026-12-10 | Nemotron in the app: started during the meeting, finished after it, all steps, 8-bit speech model | 0.2.9 | `nemotron-two-pass-in-app-int8` | Parakeet v2-int8 | 20.2 | 0.18 | 11.5 | 2.9 | 5.6 |  | 5.36 | 0.0 | 0.0 | 4.26 | `2026-12-10-02-board-room-nemotron-in-the-app-started-during-the-meeting-finished-after-it-all-steps-8-bit-speech-model` |
+| 2026-12-10 | Nemotron in the app: everything after the meeting (--no-live), all steps, 8-bit speech model | 0.2.9 | `nemotron-two-pass-in-app-int8` | Parakeet v2-int8 | 27.9 | 0.249 | 13.6 | 3.6 | 10.4 |  | 5.05 | 0.0 | 0.0 | 4.26 | `2026-12-10-02-board-room-nemotron-in-the-app-everything-after-the-meeting-no-live-all-steps-8-bit-speech-model` |
+
+### 03-board-room-hour
+
+Synthetic board-room meeting, 61 minutes (3,649 s), the same five voices on one microphone: 569 turns, 44 overlaps, 8,932 reference words as the scorer counts them. Turn gaps average 1.1 s, slower than real talk.
+
+| Date | Run | App | Speaker separation | Speech to text | Total s | x length | Separation s | Voiceprints s | Speech to text s | Peak GB | Word errors % | Wrong speaker % | After suggestions % | Speaker error (DER) % | Id |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-01 | Baseline kept in test-data: the 'before' for the December speed-up | 0.1.1 | `community-1-stock` | Parakeet v2 | 3239.4 | 0.888 | 2851.5 | 81.4 | 301.6 |  | 3.25 | 3.22 | 1.41 | 13.15 | `2026-12-01-03-board-room-hour-baseline` |
+| 2026-12-09 | Speaker count given | 0.2.6 | `community-1-stock` | Parakeet v2 | 3512.6 | 0.963 | 3125.7 | 82.7 | 299.2 |  | 3.5 | 3.23 | 1.42 | 13.15 | `2026-12-09-03-board-room-hour-count` |
+| 2026-12-09 | No speaker count, attendee names typed in | 0.2.7 | `community-1-stock` | Parakeet v2 | 3243.4 | 0.889 | 2909.5 | 80.5 | 248.7 |  | 3.5 | 3.23 | 1.42 | 13.15 | `2026-12-09-03-board-room-hour-names` |
+| 2026-12-09 | No speaker count and no names | 0.2.8 | `community-1-stock` | Parakeet v2 | 3298.9 | 0.904 | 2908.9 | 81.7 | 303.5 |  | 3.5 | 3.23 | 1.42 | 13.15 | `2026-12-09-03-board-room-hour-nothing` |
+| 2026-12-10 | The other build of the same speed-up (branch faster-speaker-separation) |  | `community-1-diarize-fast` |  | 954.0 | 0.261 | 558.0 |  |  |  |  |  |  |  | `2026-12-10-03-board-room-hour-diarize-fast-branch` |
+| 2026-12-10 | ONNX Runtime, shared windows, 1-second step | 0.2.9 | `community-1-onnx-step-0.1` | Parakeet v2 | 892.3 | 0.245 | 562.1 | 59.9 | 265.4 | 4.75 | 3.5 | 3.23 | 1.42 | 13.15 | `2026-12-10-03-board-room-hour-onnx-step-0.1` |
+| 2026-12-10 | ONNX Runtime, shared windows, 2-second step | 0.2.9 | `community-1-onnx-step-0.2` | Parakeet v2 | 603.9 | 0.165 | 288.5 | 62.8 | 247.8 | 4.68 | 3.48 | 3.06 | 1.73 | 12.72 | `2026-12-10-03-board-room-hour-onnx-step-0.2` |
+| 2026-12-10 | Nemotron in the app: started during the meeting, finished after it | 0.2.9 | `nemotron-two-pass-in-app-live` | Parakeet v2 | 218.6 | 0.06 | 130.9 | 70.8 | 12.1 |  | 3.06 | 0.3 | 0.07 | 9.66 | `2026-12-10-03-board-room-hour-nemotron-in-the-app-started-during-the-meeting-finished-after-it` |
+| 2026-12-10 | Nemotron in the app: everything after the meeting (--no-live) | 0.2.9 | `nemotron-two-pass-in-app` | Parakeet v2 | 553.9 | 0.152 | 201.3 | 67.7 | 279.5 |  | 3.1 | 0.3 | 0.07 | 9.66 | `2026-12-10-03-board-room-hour-nemotron-in-the-app-everything-after-the-meeting-no-live` |
+| 2026-12-10 | Nemotron in the app, 8-bit speech model, everything after the meeting | 0.2.9 | `nemotron-two-pass-in-app-int8` | Parakeet v2-int8 | 509.6 | 0.14 | 203.2 | 61.7 | 239.2 | 2.3 | 3.11 | 0.3 | 0.07 | 9.66 | `2026-12-10-03-board-room-hour-nemotron-in-the-app-8-bit-speech-model-everything-after-the-meeting` |
+| 2026-12-10 | Nemotron in the app, voiceprints without pyannote, everything after the meeting | 0.2.9 | `nemotron-two-pass-in-app-fast-voiceprints` | Parakeet v2 | 549.9 | 0.151 | 204.9 | 61.9 | 278.1 | 3.8 | 3.1 | 0.3 | 0.07 | 9.66 | `2026-12-10-03-board-room-hour-nemotron-in-the-app-voiceprints-without-pyannote-everything-after-the-meeting` |
+| 2026-12-10 | Nemotron in the app: started during the meeting, finished after it, all steps | 0.2.9 | `nemotron-two-pass-in-app-fast-voiceprints` | Parakeet v2 | 184.2 | 0.05 | 136.6 | 25.3 | 16.6 |  | 3.06 | 0.3 | 0.07 | 9.66 | `2026-12-10-03-board-room-hour-nemotron-in-the-app-started-during-the-meeting-finished-after-it-all-steps` |
+| 2026-12-10 | Nemotron in the app: everything after the meeting (--no-live), all steps | 0.2.9 | `nemotron-two-pass-in-app-fast-voiceprints` | Parakeet v2 | 561.2 | 0.154 | 205.4 | 63.3 | 287.7 |  | 3.1 | 0.3 | 0.07 | 9.66 | `2026-12-10-03-board-room-hour-nemotron-in-the-app-everything-after-the-meeting-no-live-all-steps` |
+
+### hour-board-room-v1
+
+The first hour-long test, 61.7 minutes: the 2-minute board-room meeting repeated 33 times. 10,461 reference words. Replaced by 03-board-room-hour on 1 December 2026.
+
+| Date | Run | App | Speaker separation | Speech to text | Total s | x length | Separation s | Voiceprints s | Speech to text s | Peak GB | Word errors % | Wrong speaker % | After suggestions % | Speaker error (DER) % | Id |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-01 | First hour-long test | 0.1.0 | `community-1-stock` | Parakeet v2 | 3294.2 | 0.89 | 2969.0 | 59.1 | 260.9 | 3.1 | 4.13 | 8.9 | 3.22 | 12.62 | `2026-12-01-hour-board-room-v1` |
+
+## Speaker separation on its own
+
+| Date | Run | Recording | Solution | Threads | Compute s | x real time | Peak MB | Speakers found | Wrong speaker % | Speaker error (DER) % | of which confusion % | Id |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-01 | Stock pipeline, for comparison with Nemotron | 01-teams-call system | `community-1-stock` |  | 89.7 | 1.37 |  | 3 | 15.23 | 17.31 | 13.25 | `2026-12-01-stock-01-teams-call-system-track-only` |
+| 2026-12-01 | Stock pipeline, for comparison with Nemotron | 02-board-room mic | `community-1-stock` |  | 84.7 | 1.32 |  | 5 | 8.04 | 11.99 | 6.82 | `2026-12-01-stock-02-board-room-mic-track-only` |
+| 2026-12-01 | Stock pipeline, for comparison with Nemotron | 03-board-room-hour mic | `community-1-stock` |  | 2851.5 | 1.28 |  | 5 | 3.22 | 13.15 | 2.92 | `2026-12-01-stock-03-board-room-hour-mic-track-only` |
+| 2026-12-09 | Nemotron 3, offline | 02-board-room mic | `nemotron-3-offline` | 6 | 3.28 | 34.21 |  | 5 | 0.0 | 4.29 | 0.0 | `2026-12-09-nemotron-02-offline` |
+| 2026-12-09 | Nemotron 3, low latency | 02-board-room mic | `nemotron-3-streaming` | 6 | 64.5 | 1.74 |  | 5 | 0.0 | 4.91 | 0.11 | `2026-12-09-nemotron-02-low_latency` |
+| 2026-12-09 | Nemotron 3, ultra low latency | 02-board-room mic | `nemotron-3-streaming` | 6 | 184.18 | 0.61 |  | 5 | 0.32 | 5.42 | 0.07 | `2026-12-09-nemotron-02-ultra_low_latency` |
+| 2026-12-09 | Nemotron 3, offline | 01-teams-call system | `nemotron-3-offline` | 6 | 3.06 | 40.23 |  | 3 | 0.0 | 1.73 | 0.0 | `2026-12-09-nemotron-01-system-offline` |
+| 2026-12-09 | Nemotron 3, low latency | 01-teams-call system | `nemotron-3-streaming` | 6 | 63.56 | 1.94 |  | 3 | 0.0 | 1.67 | 0.0 | `2026-12-09-nemotron-01-system-low_latency` |
+| 2026-12-09 | Nemotron 3, offline | 03-board-room-hour mic | `nemotron-3-offline` | 6 | 100.62 | 36.27 |  | 5 | 2.48 | 11.61 | 1.85 | `2026-12-09-nemotron-03-offline` |
+| 2026-12-09 | Nemotron 3, delay5s | 02-board-room mic | `nemotron-3-streaming` | 1 | 43.04 | 2.61 | 797 | 5 | 0.0 | 4.21 | 0.0 | `2026-12-09-nemotron-02-delay5s` |
+| 2026-12-09 | Nemotron 3, delay10s | 02-board-room mic | `nemotron-3-streaming` | 1 | 29.16 | 3.85 | 794 | 5 | 10.61 | 14.47 | 7.17 | `2026-12-09-nemotron-02-delay10s` |
+| 2026-12-09 | Nemotron 3, low latency | 03-board-room-hour mic | `nemotron-3-streaming` | 6 | 2093.12 | 1.74 | 2073 | 5 | 1.85 | 11.39 | 1.16 | `2026-12-09-nemotron-03-low_latency` |
+| 2026-12-09 | Nemotron 3, delay5s | 03-board-room-hour mic | `nemotron-3-streaming` | 6 | 363.06 | 10.05 | 2073 | 6 | 1.93 | 11.54 | 1.47 | `2026-12-09-nemotron-03-delay5s` |
+| 2026-12-09 | Nemotron 3, low latency | 02-board-room mic | `nemotron-3-streaming` | 1 | 176.88 | 0.63 | 800 | 5 | 0.0 | 4.91 | 0.11 | `2026-12-09-nemotron-02-low_latency-t1` |
+| 2026-12-10 | Nemotron 3, low latency | 02-board-room mic | `nemotron-3-streaming` | 2 | 103.06 | 1.09 | 809 | 5 | 0.0 | 4.91 | 0.11 | `2026-12-10-nemotron-02-low_latency-t2` |
+| 2026-12-10 | Nemotron 3, low latency | 02-board-room mic | `nemotron-3-streaming` | 3 | 89.84 | 1.25 | 801 | 5 | 0.0 | 4.91 | 0.11 | `2026-12-10-nemotron-02-low_latency-t3` |
+| 2026-12-10 | Nemotron 3, low latency | 02-board-room mic | `nemotron-3-streaming` | 4 | 72.54 | 1.55 | 816 | 5 | 0.0 | 4.91 | 0.11 | `2026-12-10-nemotron-02-low_latency-t4` |
+| 2026-12-10 | Nemotron 3, low latency | 02-board-room mic | `nemotron-3-streaming` | 6 | 81.23 | 1.38 | 842 | 5 | 0.0 | 4.91 | 0.11 | `2026-12-10-nemotron-02-low_latency-t6-loaded` |
+| 2026-12-10 | Nemotron 3, low latency | 02-board-room mic | `nemotron-3-streaming` | 4 | 101.31 | 1.11 | 815 | 5 | 0.0 | 4.91 | 0.11 | `2026-12-10-nemotron-02-low_latency-t4-loaded` |
+| 2026-12-10 | Nemotron 3, delay5s | 02-board-room mic | `nemotron-3-streaming` | 2 | 26.96 | 4.16 | 806 | 5 | 0.0 | 4.21 | 0.0 | `2026-12-10-nemotron-02-delay5s-t2-loaded` |
+| 2026-12-10 | Nemotron 3, low latency | 02-board-room mic | `nemotron-3-streaming` | 6 | 73.55 | 1.52 | 842 | 5 | 0.0 | 4.91 | 0.11 | `2026-12-10-nemotron-02-low_latency-t6-loaded2` |
+| 2026-12-10 | Nemotron 3, offline | 03-board-room-hour mic | `nemotron-3-offline` | 6 | 17.37 | 34.55 | 2073 | 4 |  |  |  | `2026-12-10-nemotron-03-offline-first600s` |
+| 2026-12-10 | Nemotron 3, offline | 03-board-room-hour mic | `nemotron-3-offline` | 6 | 37.44 | 40.06 | 2073 | 5 |  |  |  | `2026-12-10-nemotron-03-offline-first1500s` |
+| 2026-12-10 | Nemotron 3, two-pass, pass 1 | 03-board-room-hour mic | `nemotron-3-two-pass` |  | 195.73 | 18.64 |  | 5 | 2.48 | 11.61 | 1.85 | `2026-12-10-nemotron-03-two-pass1` |
+| 2026-12-10 | Nemotron 3, two-pass, pass 2 | 03-board-room-hour mic | `nemotron-3-two-pass` |  | 126.5 | 28.85 |  | 5 | 0.17 | 9.52 | 0.16 | `2026-12-10-nemotron-03-two-pass2` |
+| 2026-12-10 | Nemotron 3, two-pass, pass 1 | 02-board-room mic | `nemotron-3-two-pass` |  | 3.02 | 37.1 |  | 5 | 0.0 | 4.29 | 0.0 | `2026-12-10-nemotron-02-two-pass1` |
+| 2026-12-10 | Nemotron 3, two-pass, pass 2 | 02-board-room mic | `nemotron-3-two-pass` |  | 3.11 | 36.05 |  | 5 | 0.0 | 4.25 | 0.0 | `2026-12-10-nemotron-02-two-pass2` |
+| 2026-12-10 | Nemotron 3, two-pass, pass 1 | 01-teams-call system | `nemotron-3-two-pass` |  | 3.17 | 38.88 |  | 3 | 0.0 | 1.73 | 0.0 | `2026-12-10-nemotron-01-two-pass1` |
+| 2026-12-10 | Nemotron 3, two-pass, pass 2 | 01-teams-call system | `nemotron-3-two-pass` |  | 3.26 | 37.77 |  | 3 | 0.0 | 1.77 | 0.0 | `2026-12-10-nemotron-01-two-pass2` |
+| 2026-12-10 | Nemotron 3, offline | 01-teams-call system | `nemotron-3-offline` | 6 | 3.68 | 33.5 | 863 | 3 | 0.0 | 1.73 | 0.0 | `2026-12-10-nemotron-offline-repeat-01` |
+| 2026-12-10 | Nemotron 3, offline | 02-board-room mic | `nemotron-3-offline` | 6 | 3.7 | 30.28 | 830 | 5 | 0.0 | 4.29 | 0.0 | `2026-12-10-nemotron-offline-repeat-02` |
+| 2026-12-10 | Nemotron 3, offline | 02-board-room mic | `nemotron-3-offline` | 6 | 3.48 | 32.24 | 830 | 5 | 0.0 | 4.29 | 0.0 | `2026-12-10-nemotron-offline-repeat-02b` |
+| 2026-12-10 | Nemotron 3, offline | 03-board-room-hour mic | `nemotron-3-offline` | 6 | 135.89 | 26.85 | 3690 | 5 | 2.48 | 11.61 | 1.85 | `2026-12-10-nemotron-offline-repeat-03` |
+| 2026-12-10 | Nemotron 3, two-pass (pieces second pass), pass 1 | 03-board-room-hour mic | `nemotron-3-two-pass` |  | 108.76 | 33.55 |  | 5 | 2.48 | 11.61 | 1.85 | `2026-12-10-nemotron-03-twop-pass1` |
+| 2026-12-10 | Nemotron 3, two-pass (pieces second pass), pass 2 | 03-board-room-hour mic | `nemotron-3-two-pass` |  | 180.39 | 20.23 |  | 5 | 0.17 | 9.52 | 0.16 | `2026-12-10-nemotron-03-twop-pass2` |
+| 2026-12-10 | Nemotron 3, two-pass (builtin second pass), pass 1 | 02-board-room mic | `nemotron-3-two-pass` |  | 2.78 | 40.33 |  | 5 | 0.0 | 4.29 | 0.0 | `2026-12-10-nemotron-02-twob-pass1` |
+| 2026-12-10 | Nemotron 3, two-pass (builtin second pass), pass 2 | 02-board-room mic | `nemotron-3-two-pass` |  | 3.03 | 37.02 |  | 5 | 0.0 | 4.25 | 0.0 | `2026-12-10-nemotron-02-twob-pass2` |
+| 2026-12-10 | Nemotron 3, two-pass (builtin second pass), pass 1 | 01-teams-call system | `nemotron-3-two-pass` |  | 2.77 | 44.42 |  | 3 | 0.0 | 1.73 | 0.0 | `2026-12-10-nemotron-01-twob-pass1` |
+| 2026-12-10 | Nemotron 3, two-pass (builtin second pass), pass 2 | 01-teams-call system | `nemotron-3-two-pass` |  | 2.96 | 41.65 |  | 3 | 0.0 | 1.77 | 0.0 | `2026-12-10-nemotron-01-twob-pass2` |
+| 2026-12-10 | Nemotron 3, two-pass (builtin second pass), pass 1 | 03-board-room-hour mic | `nemotron-3-two-pass` |  | 135.3 | 26.97 |  | 5 | 2.48 | 11.61 | 1.85 | `2026-12-10-nemotron-03-twob-pass1` |
+| 2026-12-10 | Nemotron 3, two-pass (builtin second pass), pass 2 | 03-board-room-hour mic | `nemotron-3-two-pass` |  | 123.62 | 29.52 |  | 5 | 0.17 | 9.52 | 0.16 | `2026-12-10-nemotron-03-twob-pass2` |
+
+## Other tests
+
+### Stock speaker separation: where the time goes, and whether it grows with length
+
+`2026-11-30-stock-separation-where-the-time-goes` · 2026-11-30 · 02-board-room · `community-1-stock`
+
+pyannote's pipeline called directly on the microphone track, 5 speakers given, 6 PyTorch threads; then on the same track repeated five times. Script: time_diarize.py in the 2026-11-30 archive.
+
+- import seconds: 14.1
+- model load seconds: 4.1
+- runs:
+
+| audio minutes | seconds | times recording length | segmentation done at seconds | voice vectors done at seconds |
+|---|---|---|---|---|
+| 1.9 | 82.0 | 0.73 | 2.9 | 81.9 |
+| 1.9 | 81.1 | 0.72 | 2.2 | 81.0 |
+| 9.3 | 445.4 | 0.79 | 11.7 | 445.1 |
+
+- Note: About 97% of the time is the voice-vector network; clustering takes well under a second.
+- Note: Time grows in step with length.
+
+### Recorder soak test
+
+`2026-12-01-recorder-soak-40-minutes` · 2026-12-01
+
+The recorder ran for 40 minutes while the hour-long pipeline test used the processor. Script: soak_recorder.py in the 2026-11-30 archive.
+
+- recorded seconds: 2400.08
+- errors: 0
+
+### Nemotron streaming: how many threads it needs to keep up
+
+`2026-12-09-nemotron-streaming-thread-count` · 2026-12-09 · 02-board-room · `nemotron-3-streaming`
+
+Nemotron low_latency mode (0.72 s pieces) on the 2-minute board-room recording with 1 to 4 threads. A piece must be done in under 0.72 s to keep up. The per-run rows are in the speaker-separation table (02-low_latency-t1 to t4).
+
+- runs:
+
+| threads | piece seconds median | piece seconds p95 | worst lag seconds | times real time | peak memory mb |
+|---|---|---|---|---|---|
+| 1 | 1.1621 | 1.7531 | 74.2 | 0.63 | 800 |
+| 2 | 0.6653 | 0.9878 | 5.7 | 1.09 | 809 |
+| 3 | 0.5956 | 0.9302 | 3.4 | 1.25 | 801 |
+| 4 | 0.486 | 0.6598 | 0.7 | 1.55 | 816 |
+
+
+### Stock speaker separation: one process with all threads against several with fewer
+
+`2026-12-10-thread-layouts-stock-separation` · 2026-12-10 · 02-board-room · `community-1-stock`
+
+pyannote's pipeline on the 2-minute board-room microphone track (104 windows, 312 window-speaker pairs, 105 of them silent), 5 speakers given. Throughput is recordings finished per second against one process with 6 threads. Scripts: diar_worker.py and diar_driver.py in the 2026-12-10 speed-up archive.
+
+- layouts:
+
+| processes | threads each | seconds each | segmentation s | voice vectors s | wall seconds with loading | throughput |
+|---|---|---|---|---|---|---|
+| 1 | 6 | 79.1 | 2.7 | 76.3 | 102.8 | 1.0 |
+| 2 | 3 | 131.5, 131.4 |  |  | 144.0 | 1.2 |
+| 3 | 2 | 212.3, 212.1, 213.6 |  |  | 238.5 | 1.11 |
+| 1 | 12 | 77.0 |  |  | 90.4 | 1.03 |
+
+- Note: Another session was running Nemotron on the hour recording at the same time (its results are stamped 01:28 and 01:48 UTC), so every figure here may be slow and the ratios are approximate.
+
+### Parakeet speech to text: batch size and thread count
+
+`2026-12-10-parakeet-batch-and-threads` · 2026-12-10 · 02-board-room
+
+Parakeet TDT 0.6B v2 (fp32, onnx-asr) on 30 speech pieces totalling 95.4 s, found by the voice-activity detector. Every layout produced the same 610 tokens. Script: asr_bench.py in the 2026-12-10 speed-up archive.
+
+- layouts:
+
+| threads | batch | seconds |
+|---|---|---|
+| default | 1 | 12.0 |
+| default | 4 | 9.4 |
+| default | 8 | 9.9 |
+| 6 | 1 | 10.0 |
+| 6 | 4 | 8.5 |
+| 6 | 8 | 8.9 |
+| 3 | 1 | 12.5 |
+| 12 | 1 | 14.3 |
+
+- Note: Run a few minutes after the thread-layout test; the other session's Nemotron run may still have been going.
+
+### Nemotron two-pass: time and effect
+
+`2026-12-10-nemotron-two-pass` · 2026-12-10 · `nemotron-3-two-pass`
+
+two_pass.py: the recording is run twice, the second pass starting with the first pass's speaker memory.
+
+- runs:
+
+| recording | pass 1 seconds | pass 2 seconds | wrong speaker percent pass 1 | wrong speaker percent pass 2 | wrong words pass 2 |
+|---|---|---|---|---|---|
+| 03-board-room-hour | 195.7 | 126.5 | 2.48 | 0.17 | 15 |
+| 02-board-room | 3.0 | 3.1 | 0.0 | 0.0 |  |
+| 01-teams-call (system track) | 3.2 | 3.3 | 0.0 | 0.0 |  |
+
+- Note: Another session's tests on this PC overlapped the hour run (the thread-layout test, 01:33 to about 01:41 UTC), so its times may be slow.
+
+### Speaker separation: voice network swapped for pyannote's ONNX class
+
+`2026-12-10-onnx-embedding-swap-trial` · 2026-12-10 · `community-1-onnx-embedding-swap`
+
+Speaker separation only, with the stock pipeline and then with only its voice network replaced by pyannote's ONNX WeSpeaker class. Scripts: bench_torch.py, bench_swap.py and compare.py in the 2026-12-10 ONNX swap archive; each run's segments are kept beside them.
+
+- runs:
+
+| recording | variant | seconds each run | segmentation s | voice vectors s | clustering and rest s | speakers | segments | der percent | file |
+|---|---|---|---|---|---|---|---|---|---|
+| 01-teams-call (system) | stock, PyTorch, through the test harness | 90.83 | 2.47 | 88.14 | 0.22 | 3 | 23 | 17.31 | swap-torch-01.json |
+| 02-board-room (mic) | stock, PyTorch, through the test harness | 76.47 | 2.29 | 74.07 | 0.09 | 5 | 39 | 11.99 | swap-torch-02.json |
+| 01-teams-call (system) | stock, PyTorch, called directly | 86.33, 84.52 |  |  |  | 3 | 23 | 17.31 | torch-01.json |
+| 02-board-room (mic) | stock, PyTorch, called directly | 95.79, 100.24 |  |  |  | 5 | 39 | 11.99 | torch-02.json |
+| 01-teams-call (system) | voice network on ONNX Runtime | 12.23, 12.06, 12.11 | 2.37 | 9.64 | 0.21 | 3 | 24 | 16.41 | swap-onnx-01.json |
+| 02-board-room (mic) | voice network on ONNX Runtime | 15.11, 14.75, 14.82 | 2.23 | 12.77 | 0.11 | 5 | 39 | 11.99 | swap-onnx-02.json |
+| 03-board-room-hour (mic) | voice network on ONNX Runtime | 549.84 | 67.16 | 470.95 | 11.55 | 5 | 1368 | 13.26 | swap-onnx-03.json |
+
+- voice vector match between runtimes: cosine 0.9999998 or better
+- Note: That session measured the swap's labels as differing from stock by 0%, 1.2% and 0.3% of speech time on the three recordings.
+- Note: Another job shared the processor for part of the hour run (549.8 s).
+- Note: The same session's four Nemotron whole-recording runs are in the speaker-separation table (offline-repeat-01 to -03).
+
+### Nemotron two-pass through the model's own whole-recording path: time under load
+
+`2026-12-10-nemotron-two-pass-builtin-timing` · 2026-12-10 · 03-board-room-hour · `nemotron-3-two-pass`
+
+two_pass_builtin.py --second builtin on the hour recording, run twice while other programs were using the processor.
+
+- runs:
+
+| prepare audio seconds | pass 1 seconds | pass 2 seconds | total seconds | cores busy elsewhere | peak memory mb |
+|---|---|---|---|---|---|
+| 4.1 | 185.8 | 296.0 | 485.8 | 7 to 9 | 3696 |
+| 4.0 | 135.3 | 123.6 | 262.9 | 5 to 7 | 3696 |
+
+- Note: Neither run had the PC to itself, so both overstate the time.
+
+### Voice network (WeSpeaker ResNet34): PyTorch against ONNX Runtime
+
+`2026-12-10-voice-network-pytorch-against-onnx` · 2026-12-10
+
+The network's backbone timed on 16 ten-second pieces, and its output compared between the two runtimes. Scripts: backbone_check.py and backbone_random.py in the 2026-12-10 speed-up archive.
+
+- features ms per piece: 5.4
+- pytorch ms per piece: batch 16 297
+- onnx runtime ms per piece: batch 1 130; batch 2 136; batch 4 138; batch 8 142; batch 16 145
+- largest difference: backbone output 8.29e-06; final voice vector 8.05e-07; on noise of 1, 3, 10 and 27 s 2e-06 to 5e-06; segmentation network 2.7e-05
+- silent speaker slot: the vector is exactly the last layer's bias in both, which is what the pipeline now fills in without running the network
+- Note: ONNX Runtime is about 2.3 times faster per piece and fastest one piece at a time.
+
+### Speaker separation: each step of the speed-up against stock
+
+`2026-12-10-speed-up-steps-compared` · 2026-12-10 · 02-board-room
+
+Speaker separation only, on the 2-minute board-room microphone track, 5 speakers given, model already loaded. Voice vectors and speaker segments compared with stock. Script: equiv.py in the 2026-12-10 speed-up archive.
+
+- variants:
+
+| variant | solution | seconds | segmentation s | voice vectors s | windows | segments | largest vector difference from stock | segments identical to stock |
+|---|---|---|---|---|---|---|---|---|
+| stock | community-1-stock | 79.1 | 2.4 | 76.6 | 104 | 39 | 0 |  |
+| shared windows, PyTorch, step 0.1 | community-1-shared-windows | 20.8 | 2.2 | 18.5 | 104 | 39 | 1.31e-06 | True |
+| shared windows, ONNX Runtime, step 0.1 | community-1-onnx-step-0.1 | 15.7 | 1.5 | 14.1 | 104 | 39 | 1.91e-06 | True |
+| shared windows, ONNX Runtime, step 0.2 | community-1-onnx-step-0.2 | 8.1 | 0.8 | 7.2 | 53 | 39 |  |  |
+
+- Note: All four found 5 speakers.
+
+### Automated tests after the speed-up
+
+`2026-12-10-test-suite-after-speed-up` · 2026-12-10
+
+`pytest` on the whole suite, then on tests/test_diarize.py alone.
+
+- whole suite: 212 passed in 250.67 s
+- tests/test diarize.py: 5 passed in 29.91 s
+
+### Live worker during the meeting: 01-teams-call
+
+`2026-12-10-live-worker-during-the-meeting-01-teams-call` · 2026-12-10 · 01-teams-call · `nemotron-two-pass-in-app-live`
+
+play_live.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, closes it, runs the pipeline on that folder, then runs it with --no-live on a clean copy and compares the two transcripts.
+
+- recording seconds: 123.2
+- played at speed: 1.0
+- worker processor seconds: 
+- worker share of one core: 
+- worker peak memory gb: 
+- worker seconds to stop: 2.31
+- sound dropped: False
+- worker last report: stage stopped; mic {"transcribed": 119.0, "words": 122}; system {"speakers_scored": 108.8, "transcribed": 103.3, "pieces": 30}
+- after stop seconds with live work: load 0.2; diarize 12.7; voiceprints 11.1; transcribe 4.2; total 28.7
+- after stop seconds without: load 0.2; diarize 18.4; voiceprints 7.1; transcribe 20.1; total 46.3
+- done before stop: speakers {"system": {"passes": 2, "first_pass_done_before": 108.8, "speakers_first_pass": 3, "speakers": 3}}; words {"mic": {"status": "processed", "transcribed_before_seconds": 119.0, "words": 122}, "system": {"status": "processed", "speakers_detected": 3, "transcribed_before_seconds": 103.3, "words": 198}}
+- same transcript as without: turns [32, 32]; words [320, 320]; same speakers and text True; same with times False; turns that differ 0; same diarization True
+- Note: Processor cores busy with other programs: 2.0 before the recording, 4.2 before the run with live work, 1.5 before the run without.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: The harness measured the console host, not the worker, so the worker's processor time and memory are not recorded for this run.
+
+### Live worker during the meeting: 02-board-room
+
+`2026-12-10-live-worker-during-the-meeting-02-board-room` · 2026-12-10 · 02-board-room · `nemotron-two-pass-in-app-live`
+
+play_live.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, closes it, runs the pipeline on that folder, then runs it with --no-live on a clean copy and compares the two transcripts.
+
+- recording seconds: 112.1
+- played at speed: 1.0
+- worker processor seconds: 
+- worker share of one core: 
+- worker peak memory gb: 
+- worker seconds to stop: 2.32
+- sound dropped: False
+- worker last report: stage stopped; mic {"speakers_scored": 108.8, "transcribed": 78.1, "pieces": 32}; system {"speakers_scored": 0.0, "transcribed": 0.0, "pieces": 0}
+- after stop seconds with live work: load 0.2; diarize 11.5; voiceprints 7.3; transcribe 6.0; total 24.9
+- after stop seconds without: load 0.2; diarize 14.1; voiceprints 7.2; transcribe 11.8; total 33.3
+- done before stop: speakers {"mic": {"passes": 2, "first_pass_done_before": 108.8, "speakers_first_pass": 5, "speakers": 5}}; words {"mic": {"status": "processed", "speakers_detected": 5, "transcribed_before_seconds": 77.7, "words": 311}, "system": {"status": "silent"}}
+- same transcript as without: turns [27, 27]; words [311, 310]; same speakers and text False; same with times False; turns that differ 1; same diarization True
+- Note: Processor cores busy with other programs: 6.2 before the recording, 1.4 before the run with live work, 2.3 before the run without.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: The harness measured the console host, not the worker, so the worker's processor time and memory are not recorded for this run.
+- Note: One turn differs from the run without live work: the worker's piece ended 0.01 s before the final one, in the first sound of the next speaker's word, and the speech model heard 'deaths we're getting for' instead of 'desks we're getting?'.
+
+### Live worker during the meeting: 03-board-room-hour
+
+`2026-12-10-live-worker-during-the-meeting-03-board-room-hour` · 2026-12-10 · 03-board-room-hour · `nemotron-two-pass-in-app-live`
+
+play_live.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, closes it, runs the pipeline on that folder, then runs it with --no-live on a clean copy and compares the two transcripts.
+
+- recording seconds: 3648.9
+- played at speed: 1.0
+- worker processor seconds: 2012.6
+- worker share of one core: 0.55
+- worker peak memory gb: 3.76
+- worker seconds to stop: 1.8
+- sound dropped: False
+- worker last report: stage stopped; mic {"speakers_scored": 3644.8, "transcribed": 3740.1, "pieces": 1072}; system {"speakers_scored": 0.0, "transcribed": 0.0, "pieces": 0}
+- after stop seconds with live work: load 4.5; diarize 130.9; voiceprints 70.8; transcribe 12.1; total 218.6
+- after stop seconds without: load 5.1; diarize 201.3; voiceprints 67.7; transcribe 279.5; total 553.9
+- done before stop: speakers {"mic": {"passes": 2, "first_pass_done_before": 3644.8, "speakers_first_pass": 5, "speakers": 5}}; words {"mic": {"status": "processed", "speakers_detected": 5, "transcribed_before_seconds": 3683.4, "words": 8785}, "system": {"status": "silent"}}
+- same transcript as without: turns [577, 577]; words [8785, 8791]; same speakers and text False; same with times False; turns that differ 32; same diarization True
+- Note: Processor cores busy with other programs: 2.4 before the recording, 1.3 before the run with live work, 2.2 before the run without.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: Worker processor time and peak memory come from a 30-second sampler of the worker process (step1-hour-worker-samples.csv), not from play_live.py, which measured the console host; processor time is up to 30 s before the stop.
+- Note: 32 of 577 turns differ from the run without live work, from pieces reused with edges up to 0.1 s apart; word errors 273 against 277.
+
+### Whisper tie-break between the full and 8-bit Parakeet builds on real recordings
+
+`2026-12-10-whisper-tie-break-between-the-full-and-8-bit-parakeet-builds-on-real-recordings` · 2026-12-10 · 10 short real recordings (the user's own meetings, 1 to 4 minutes) · `nemotron-two-pass-in-app-int8`
+
+Whisper large-v3 (int8, CPU, no prompt) on the same speaker stretches; for each place the two Parakeet builds' word sequences differ (difflib over normalised words), Whisper's words in the same time span (0.15 s either side, context words trimmed) are compared with each build's. The two builds' words are from the 8-bit trial (afterword-52), stretch by stretch.
+
+- places: 65
+- words full: 96
+- words int8: 87
+- whisper sides with full: 14
+- whisper sides with int8: 12
+- whisper agrees with neither: 39
+- full words in full wins: 10
+- int8 words in int8 wins: 4
+- Note: Inconclusive: Whisper sides with the full build in 14 places, the 8-bit build in 12, and neither in 39 of 65.
+- Note: Whisper is a weak referee here: a third model agreeing with one build is not ground truth. Counts only; the words are from real meetings.
+- Note: Whisper took 1514.9 s.
+
+### Live worker during the meeting: 02-board-room, all steps, 8-bit speech model
+
+`2026-12-10-live-worker-during-the-meeting-02-board-room-all-steps-8-bit-speech-model` · 2026-12-10 · 02-board-room · `nemotron-two-pass-in-app-int8`
+
+play_live.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, closes it, runs the pipeline on that folder, then runs it with --no-live on a clean copy and compares the two transcripts.
+
+- recording seconds: 112.1
+- played at speed: 1.0
+- worker processor seconds: 63.9
+- worker share of one core: 0.569
+- worker peak memory gb: 1.67
+- worker seconds to stop: 2.02
+- sound dropped: False
+- worker last report: stage stopped; mic {"speakers_scored": 108.8, "transcribed": 78.1, "pieces": 32, "voiceprints": 20}; system {"speakers_scored": 0.0, "transcribed": 0.0, "pieces": 0, "voiceprints": 0}
+- after stop seconds with live work: load 0.2; diarize 11.5; voiceprints 2.9; transcribe 5.6; total 20.2
+- after stop seconds without: load 0.2; diarize 13.6; voiceprints 3.6; transcribe 10.4; total 27.9
+- done before stop: speakers {"mic": {"passes": 2, "first_pass_done_before": 108.8, "speakers_first_pass": 5, "speakers": 5}}; words {"mic": {"status": "processed", "speakers_detected": 5, "transcribed_before_seconds": 77.7, "words": 312}, "system": {"status": "silent"}}
+- same transcript as without: turns [27, 27]; words [312, 311]; same speakers and text False; same with times False; turns that differ 2; same diarization True
+- Note: Processor cores busy with other programs: 1.8 before the recording, 0.2 before the run with live work, 1.2 before the run without.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: Code: local branch nemotron-and-live at bdb4b59 (steps 1 to 5), run from a worktree; the commit field shows the shared folder's.
+- Note: The check after the meeting reused 19 segment voiceprints made by the worker.
+
+### Live worker during the meeting: 03-board-room-hour, all steps
+
+`2026-12-10-live-worker-during-the-meeting-03-board-room-hour-all-steps` · 2026-12-10 · 03-board-room-hour · `nemotron-two-pass-in-app-fast-voiceprints`
+
+play_live.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, closes it, runs the pipeline on that folder, then runs it with --no-live on a clean copy and compares the two transcripts.
+
+- recording seconds: 3648.9
+- played at speed: 1.0
+- worker processor seconds: 2472.9
+- worker share of one core: 0.678
+- worker peak memory gb: 3.86
+- worker seconds to stop: 2.2
+- sound dropped: False
+- worker last report: stage stopped; mic {"speakers_scored": 3644.8, "transcribed": 3740.1, "pieces": 1072, "voiceprints": 967}; system {"speakers_scored": 0.0, "transcribed": 0.0, "pieces": 0, "voiceprints": 0}
+- after stop seconds with live work: load 5.5; diarize 136.6; voiceprints 25.3; transcribe 16.6; total 184.2
+- after stop seconds without: load 4.5; diarize 205.4; voiceprints 63.3; transcribe 287.7; total 561.2
+- done before stop: speakers {"mic": {"passes": 2, "first_pass_done_before": 3644.8, "speakers_first_pass": 5, "speakers": 5}}; words {"mic": {"status": "processed", "speakers_detected": 5, "transcribed_before_seconds": 3683.4, "words": 8785}, "system": {"status": "silent"}}
+- same transcript as without: turns [577, 577]; words [8785, 8791]; same speakers and text False; same with times False; turns that differ 32; same diarization True
+- Note: Processor cores busy with other programs: 0.3 before the recording, 2.5 before the run with live work, 1.0 before the run without.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: Code: local branch nemotron-and-live at bdb4b59 (steps 1-5, full Parakeet model, voiceprints without pyannote, voiceprints made during the meeting). 951 of the check's segments reused from the live worker. Played at meeting speed on a quiet machine.
+
+### 8-bit Parakeet v2 against full precision: speech to text only, one speaker stretch at a time
+
+`2026-12-10-8-bit-parakeet-v2-against-full-precision-speech-to-text-only-one-speaker-stretch-at-a-time` · 2026-12-10 · 01-teams-call, 02-board-room, 03-board-room-hour
+
+test-data/benchmark-runs/2026-12-10-parakeet-int8/scripts/stt_bench.py: run.py's step 4 (_transcribe_by_speaker) on a frozen copy of the app code (pyannote era, before nemotron-and-live), fed the speaker segments stored in each folder's transcript.raw.json so both builds get identical pieces; one process per build, builds alternating; 2-min clips 6 passes, hour 1 pass; scored with scripts/score.py
+
+- builds: full {"size_mb": 2396.5, "load_seconds": [2.76, 3.28, 9.29], "memory_after_load_gb": [2.17, 2.17, 2.17], "peak_memory_gb": [2.87, 3.17, 3.46]}; int8 {"size_mb": 630.6, "load_seconds": [1.62, 1.72, 3.06], "memory_after_load_gb": [0.74, 0.75, 0.75], "peak_memory_gb": [1.56, 1.71, 2.15]}
+- recordings: 01-teams-call {"speed_up_median": 1.07, "full": {"median_seconds": 14.71, "passes_seconds": [15.18, 14.85, 16.03, 14.57, 14.4, 14.05], "times_real_time": 8.4, "other_programs_threads_busy": [3.65, 3.51, 3.96, 2.28, 2.2, 1.91], "word_error_rate": 0.0426, "word_error_rate_with_vocabulary": 0.0395, "errors": 14, "missing_words": 3, "wrong_speaker_words": 30}, "int8": {"median_seconds": 13.79, "passes_seconds": [13.6, 13.98, 14.2, 12.96, 12.84, 14.55], "times_real_time": 8.9, "other_programs_threads_busy": [2.92, 3.67, 3.83, 1.68, 1.85, 4.03], "word_error_rate": 0.0395, "word_error_rate_with_vocabulary": 0.0365, "errors": 13, "missing_words": 2, "wrong_speaker_words": 32}, "errors_only_full": 3, "errors_only_int8": 2, "sign_test_p": 1.0, "between_builds": {"words_differing": 10, "share_differing": 0.0313, "word_starts_over_0.1s_apart": 2, "low_confidence_words": {"full": 8, "int8": 8, "both": 3}}}; 02-board-room {"speed_up_median": 1.17, "full": {"median_seconds": 9.32, "passes_seconds": [10.81, 9.01, 9.55, 9.41, 9.22, 9.16], "times_real_time": 12.0, "other_programs_threads_busy": [4.36, 2.11, 3.25, 2.18, 1.95, 1.91], "word_error_rate": 0.0347, "word_error_rate_with_vocabulary": 0.0315, "errors": 11, "missing_words": 1, "wrong_speaker_words": 25}, "int8": {"median_seconds": 7.96, "passes_seconds": [7.77, 8.05, 9.1, 8.0, 7.93, 7.87], "times_real_time": 14.1, "other_programs_threads_busy": [2.09, 2.66, 3.96, 2.48, 2.3, 2.09], "word_error_rate": 0.0442, "word_error_rate_with_vocabulary": 0.041, "errors": 14, "missing_words": 1, "wrong_speaker_words": 25}, "errors_only_full": 1, "errors_only_int8": 3, "sign_test_p": 0.625, "between_builds": {"words_differing": 4, "share_differing": 0.0129, "word_starts_over_0.1s_apart": 2, "low_confidence_words": {"full": 11, "int8": 11, "both": 6}}}; 03-board-room-hour {"speed_up_median": 1.24, "full": {"median_seconds": 328.12, "passes_seconds": [328.12], "times_real_time": 11.1, "other_programs_threads_busy": [4.33], "word_error_rate": 0.035, "word_error_rate_with_vocabulary": 0.0325, "errors": 313, "missing_words": 87, "wrong_speaker_words": 282}, "int8": {"median_seconds": 264.37, "passes_seconds": [264.37], "times_real_time": 13.8, "other_programs_threads_busy": [3.13], "word_error_rate": 0.0316, "word_error_rate_with_vocabulary": 0.0289, "errors": 282, "missing_words": 52, "wrong_speaker_words": 285}, "errors_only_full": 63, "errors_only_int8": 66, "sign_test_p": 0.86, "between_builds": {"words_differing": 173, "share_differing": 0.0198, "word_starts_over_0.1s_apart": 75, "low_confidence_words": {"full": 213, "int8": 219, "both": 89}}}
+- Note: Quiet processor (other programs 2-4 of 12 threads busy). An earlier run under load (5-9 threads busy) was off by up to 2x and is not recorded as timing; its words were identical.
+- Note: 8-bit is 1.07x, 1.17x and 1.24x as fast; word error equal within noise (hour 3.50% full, 3.16% 8-bit; errors unique to each 63 against 66).
+- Note: User decided 11 Dec 2026: 8-bit stays an opt-in Settings checkbox, not the default.
+
+### 8-bit Parakeet v2 against full precision: whole track cut at pauses
+
+`2026-12-10-8-bit-parakeet-v2-against-full-precision-whole-track-cut-at-pauses` · 2026-12-10 · 01-teams-call, 02-board-room, 03-board-room-hour
+
+As the stretch test, with --whole-track: ParakeetTranscriber.transcribe without is_speech on each whole track (the path processing during the meeting uses).
+
+- quiet processor short clips: 01-teams-call {"speed_up_median": 0.99, "full": {"median_seconds": 16.71, "passes_seconds": [17.29, 16.13], "times_real_time": 7.4, "other_programs_threads_busy": [2.9, 2.19], "word_error_rate": 0.0608, "word_error_rate_with_vocabulary": 0.0578, "errors": 20, "missing_words": 8}, "int8": {"median_seconds": 16.81, "passes_seconds": [17.45, 16.17], "times_real_time": 7.3, "other_programs_threads_busy": [2.71, 1.66], "word_error_rate": 0.0699, "word_error_rate_with_vocabulary": 0.0669, "errors": 23, "missing_words": 7}, "errors_only_full": 4, "errors_only_int8": 4, "sign_test_p": 1.0, "between_builds": {"words_differing": 10, "share_differing": 0.0319, "word_starts_over_0.1s_apart": 2, "low_confidence_words": {"full": 10, "int8": 13, "both": 4}}}; 02-board-room {"speed_up_median": 1.05, "full": {"median_seconds": 14.62, "passes_seconds": [14.62, 14.63], "times_real_time": 7.7, "other_programs_threads_busy": [2.24, 2.45], "word_error_rate": 0.0946, "word_error_rate_with_vocabulary": 0.0915, "errors": 30, "missing_words": 19}, "int8": {"median_seconds": 13.87, "passes_seconds": [13.91, 13.83], "times_real_time": 8.1, "other_programs_threads_busy": [1.61, 1.77], "word_error_rate": 0.0726, "word_error_rate_with_vocabulary": 0.0694, "errors": 23, "missing_words": 9}, "errors_only_full": 6, "errors_only_int8": 8, "sign_test_p": 0.791, "between_builds": {"words_differing": 19, "share_differing": 0.0631, "word_starts_over_0.1s_apart": 0, "low_confidence_words": {"full": 13, "int8": 13, "both": 8}}}
+- loaded processor including hour: 01-teams-call {"speed_up_median": 2.05, "full": {"median_seconds": 34.75, "passes_seconds": [34.07, 35.42], "times_real_time": 3.5, "other_programs_threads_busy": [8.02, 7.83], "word_error_rate": 0.0608, "word_error_rate_with_vocabulary": 0.0578, "errors": 20, "missing_words": 8}, "int8": {"median_seconds": 16.97, "passes_seconds": [17.17, 16.77], "times_real_time": 7.3, "other_programs_threads_busy": [4.88, 4.61], "word_error_rate": 0.0699, "word_error_rate_with_vocabulary": 0.0669, "errors": 23, "missing_words": 7}, "errors_only_full": 4, "errors_only_int8": 4, "sign_test_p": 1.0, "between_builds": {"words_differing": 10, "share_differing": 0.0319, "word_starts_over_0.1s_apart": 2, "low_confidence_words": {"full": 10, "int8": 13, "both": 4}}}; 02-board-room {"speed_up_median": 3.52, "full": {"median_seconds": 52.22, "passes_seconds": [41.35, 63.08], "times_real_time": 2.1, "other_programs_threads_busy": [8.55, 9.41], "word_error_rate": 0.0946, "word_error_rate_with_vocabulary": 0.0915, "errors": 30, "missing_words": 19}, "int8": {"median_seconds": 14.82, "passes_seconds": [14.82, 14.81], "times_real_time": 7.6, "other_programs_threads_busy": [4.96, 4.95], "word_error_rate": 0.0726, "word_error_rate_with_vocabulary": 0.0694, "errors": 23, "missing_words": 9}, "errors_only_full": 6, "errors_only_int8": 8, "sign_test_p": 0.791, "between_builds": {"words_differing": 19, "share_differing": 0.0631, "word_starts_over_0.1s_apart": 0, "low_confidence_words": {"full": 13, "int8": 13, "both": 8}}}; 03-board-room-hour {"speed_up_median": 1.31, "full": {"median_seconds": 560.42, "passes_seconds": [560.42], "times_real_time": 6.5, "other_programs_threads_busy": [6.22], "word_error_rate": 0.0405, "word_error_rate_with_vocabulary": 0.0378, "errors": 362, "missing_words": 145}, "int8": {"median_seconds": 427.46, "passes_seconds": [427.46], "times_real_time": 8.5, "other_programs_threads_busy": [3.94], "word_error_rate": 0.0406, "word_error_rate_with_vocabulary": 0.038, "errors": 363, "missing_words": 120}, "errors_only_full": 81, "errors_only_int8": 88, "sign_test_p": 0.645, "between_builds": {"words_differing": 157, "share_differing": 0.0183, "word_starts_over_0.1s_apart": 37, "low_confidence_words": {"full": 238, "int8": 257, "both": 90}}}
+- Note: Timings: 2-min clips on a quiet processor (no gain: 0.99x and 1.05x); hour only under load (5-9 threads busy), not comparable.
+- Note: Whole track is less accurate than stretch by stretch for both builds: hour 4.05% against 3.50% word error (full), mostly missing words (145 against 87).
+
+### 8-bit Parakeet v2 against full precision: agreement on real recordings
+
+`2026-12-10-8-bit-parakeet-v2-against-full-precision-agreement-on-real-recordings` · 2026-12-10 · 10 real recordings in the app's data folder (no reference)
+
+stt_bench.py stretch by stretch on each real meeting folder's stored speaker segments, one pass per build; builds aligned word by word with difflib over score.normalise(). Counts only; the transcripts stay out of the repo.
+
+- totals: words differing 103; words compared 1076; share differing 0.0957
+- recordings: 2026-12-01 125151 {"minutes": 0.2, "words": 14, "words_differing": 0, "speed_up": 1.3, "low_confidence_words": {"full": 0, "int8": 0, "both": 0}}; 2026-12-01 130749 {"minutes": 7.5, "words": 322, "words_differing": 25, "speed_up": 1.04, "low_confidence_words": {"full": 49, "int8": 53, "both": 27}}; 2026-12-01 164916 {"minutes": 1.3, "words": 38, "words_differing": 2, "speed_up": 1.01, "low_confidence_words": {"full": 4, "int8": 4, "both": 2}}; 2026-12-02 095215 {"minutes": 1.2, "words": 17, "words_differing": 5, "speed_up": 1.09, "low_confidence_words": {"full": 5, "int8": 8, "both": 2}}; 2026-12-02 123457 {"minutes": 1.2, "words": 22, "words_differing": 0, "speed_up": 1.33, "low_confidence_words": {"full": 3, "int8": 3, "both": 2}}; 2026-12-02 131421 {"minutes": 0.2, "words": 13, "words_differing": 0, "speed_up": 1.35, "low_confidence_words": {"full": 2, "int8": 1, "both": 1}}; 2026-12-02 131542 {"minutes": 1.2, "words": 39, "words_differing": 17, "speed_up": 1.36, "low_confidence_words": {"full": 9, "int8": 7, "both": 1}}; 2026-12-02 132613 {"minutes": 3.0, "words": 146, "words_differing": 11, "speed_up": 1.39, "low_confidence_words": {"full": 15, "int8": 17, "both": 7}}; 2026-12-02 133834 {"minutes": 6.4, "words": 304, "words_differing": 36, "speed_up": 1.12, "low_confidence_words": {"full": 41, "int8": 45, "both": 14}}; 2026-12-09 150915 {"minutes": 1.4, "words": 161, "words_differing": 7, "speed_up": 1.12, "low_confidence_words": {"full": 10, "int8": 14, "both": 4}}
+- builds: full {"size_mb": 2396.5, "load_seconds": [2.71], "memory_after_load_gb": [2.17], "peak_memory_gb": [2.76]}; int8 {"size_mb": 630.6, "load_seconds": [1.54], "memory_after_load_gb": [0.74], "peak_memory_gb": [1.17]}
+- Note: The builds disagree on 103 of 1,076 words (9.6%), against 2% on the synthetic recordings. No reference, so which is right is unknown; see the Whisper tie-break entry (inconclusive).
+
+## Notes on runs
+
+- `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).
+- `2026-11-30-02-board-room-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 5.4% word errors (17 of 317), then 5.0% (16) a minute later after a change to the scorer.
+- `2026-11-30-01-teams-call-second-real-run`: Total is wall-clock time for the whole process, model loading included. Run again at 22:34 with the same scores.
+- `2026-11-30-02-board-room-second-real-run`: Total is wall-clock time for the whole process, model loading included. Run again at 22:34 with the same scores.
+- `2026-11-30-01-teams-call-parakeet-vocabulary`: The list is test-data/benchmark-runs/2026-11-30-first-builds/scripts/vocabulary.json.
+- `2026-11-30-02-board-room-parakeet-vocabulary`: The list is test-data/benchmark-runs/2026-11-30-first-builds/scripts/vocabulary.json.
+- `2026-11-30-02-board-room-whisper-vocabulary`: Engine: see engine-whisper-large-v3 in the solutions.
+- `2026-11-30-01-teams-call-whisper-vocabulary`: Engine: see engine-whisper-large-v3 in the solutions. A run earlier the same hour, since overwritten, scored 2.4% word errors (8 of 329) and 9.4% wrong speaker (30 of 320).
+- `2026-11-30-01-teams-call-stock-step-0.2`: The step was changed by overwriting pyannote's settings after loading, not by the method used from 10 Dec.
+- `2026-11-30-02-board-room-stock-step-0.2`: The step was changed by overwriting pyannote's settings after loading, not by the method used from 10 Dec.
+- `2026-11-30-01-teams-call-stock-step-0.5`: The step was changed by overwriting pyannote's settings after loading, not by the method used from 10 Dec.
+- `2026-11-30-02-board-room-stock-step-0.5`: The step was changed by overwriting pyannote's settings after loading, not by the method used from 10 Dec.
+- `2026-11-30-01-teams-call-first-bench`: bench.py printed minutes to one decimal: separation 1.7, speech to text 0.3, total 2.0 (0.98 x the recording length).
+- `2026-11-30-02-board-room-first-bench`: bench.py printed minutes to one decimal: separation 1.6, speech to text 0.2, total 1.8 (0.96 x the recording length).
+- `2026-11-30-01-teams-call-voiceprint-second-pass`: Two meetings processed against one database (two_meetings.py).
+- `2026-11-30-02-board-room-voiceprint-second-pass`: Two meetings processed against one database (two_meetings.py).
+- `2026-11-30-01-teams-call-through-the-app`: Run by app_end_to_end.py with the app's own database.
+- `2026-11-30-02-board-room-through-the-app`: Run by app_end_to_end.py with the app's own database.
+- `2026-11-30-01-teams-call-flags-added`: 31 transcript lines, 15 with a flag: crosstalk 4, low-confidence 8, speaker-doubt 4.
+- `2026-11-30-02-board-room-flags-added`: 25 transcript lines, 11 with a flag: crosstalk 2, low-confidence 9, speaker-doubt 1.
+- `2026-12-01-hour-board-room-v1`: Peak memory, and zero network attempts, are from scripts/bench.py at the time. A 40-minute recorder soak test ran on the same PC at the same time.
+- `2026-12-01-01-teams-call-packaged-install`: The hour-long test had finished three minutes earlier; the slow separation may reflect a PC still busy.
+- `2026-12-01-01-teams-call-bench-repo`: bench.py printed minutes to one decimal: separation 1.5, voiceprints 0.0, speech to text 0.2, total 1.8 (0.88 x the recording length).
+- `2026-12-01-01-teams-call-bench-packaged-install`: bench.py printed minutes to one decimal: separation 1.5, voiceprints 0.0, speech to text 0.3, total 1.8 (0.86 x the recording length).
+- `2026-12-01-stock-01-teams-call-system-track-only`: One track only, so the Teams call's figures differ from its whole-pipeline row, which also counts the microphone track.
+- `2026-12-01-unidentified-slow-run`: Printed just before the two baseline runs kept in test-data; probably 01-teams-call while something else was running. Kept for completeness, not for comparison.
+- `2026-12-01-stock-02-board-room-mic-track-only`: One track only, so the Teams call's figures differ from its whole-pipeline row, which also counts the microphone track.
+- `2026-12-01-03-board-room-hour-baseline`: 13 vocabulary corrections from the app's database were applied (the made-up name Harbourline). Later runs had none, which alone accounts for their word errors being about 0.3 points higher.
+- `2026-12-01-stock-03-board-room-hour-mic-track-only`: One track only, so the Teams call's figures differ from its whole-pipeline row, which also counts the microphone track.
+- `2026-12-09-01-teams-call-count`: Speaker-count experiment (count_experiment.py).
+- `2026-12-09-01-teams-call-names`: Speaker-count experiment (count_experiment.py).
+- `2026-12-09-01-teams-call-nothing`: Speaker-count experiment (count_experiment.py).
+- `2026-12-09-02-board-room-count`: Speaker-count experiment (count_experiment.py).
+- `2026-12-09-02-board-room-names`: Speaker-count experiment (count_experiment.py).
+- `2026-12-09-02-board-room-nothing`: Speaker-count experiment (count_experiment.py).
+- `2026-12-09-03-board-room-hour-count`: Speaker-count experiment (count_experiment.py).
+- `2026-12-09-03-board-room-hour-names`: Speaker-count experiment (count_experiment.py).
+- `2026-12-09-03-board-room-hour-nothing`: Speaker-count experiment (count_experiment.py).
+- `2026-12-09-nemotron-03-offline`: Helen and Priya shared a label for about the first 17 minutes.
+- `2026-12-09-nemotron-03-delay5s`: Found a sixth speaker (4 s of speech). 125 of the 168 wrong words are Helen's given to Priya, nearly all in the first ten minutes, before the model had heard Helen as a separate voice.
+- `2026-12-10-nemotron-02-low_latency-t6-loaded`: Run while caption_load.py kept the processor busy transcribing, as live captions would.
+- `2026-12-10-nemotron-02-low_latency-t4-loaded`: Run while caption_load.py kept the processor busy transcribing, as live captions would.
+- `2026-12-10-nemotron-02-delay5s-t2-loaded`: Run while caption_load.py kept the processor busy transcribing, as live captions would.
+- `2026-12-10-nemotron-02-low_latency-t6-loaded2`: Run while caption_load.py kept the processor busy transcribing, as live captions would.
+- `2026-12-10-nemotron-03-offline-first600s`: Only the start of the recording. Its output matched the whole-recording run frame for frame (largest difference 0.0), so the model's answer for a moment does not depend on later audio. Helen and Priya shared a label for about the first 17 minutes.
+- `2026-12-10-nemotron-03-offline-first1500s`: Only the start of the recording. Its output matched the whole-recording run frame for frame (largest difference 0.0), so the model's answer for a moment does not depend on later audio. Helen and Priya shared a label for about the first 17 minutes.
+- `2026-12-10-nemotron-03-two-pass1`: two_pass.py.
+- `2026-12-10-nemotron-03-two-pass2`: two_pass.py. The 15 wrong words are Priya's given to Helen, in three places.
+- `2026-12-10-nemotron-02-two-pass1`: two_pass.py.
+- `2026-12-10-nemotron-02-two-pass2`: two_pass.py.
+- `2026-12-10-nemotron-01-two-pass1`: two_pass.py.
+- `2026-12-10-nemotron-01-two-pass2`: two_pass.py.
+- `2026-12-10-nemotron-03-twop-pass1`: two_pass_builtin.py, second pass fed piece by piece.
+- `2026-12-10-nemotron-03-twop-pass2`: two_pass_builtin.py, second pass fed piece by piece.
+- `2026-12-10-nemotron-02-twob-pass1`: two_pass_builtin.py, second pass through the model's own whole-recording path.
+- `2026-12-10-nemotron-02-twob-pass2`: two_pass_builtin.py, second pass through the model's own whole-recording path.
+- `2026-12-10-nemotron-01-twob-pass1`: two_pass_builtin.py, second pass through the model's own whole-recording path.
+- `2026-12-10-nemotron-01-twob-pass2`: two_pass_builtin.py, second pass through the model's own whole-recording path.
+- `2026-12-10-nemotron-03-twob-pass1`: two_pass_builtin.py, second pass through the model's own whole-recording path.
+- `2026-12-10-nemotron-03-twob-pass2`: two_pass_builtin.py, second pass through the model's own whole-recording path.
+- `2026-12-10-03-board-room-hour-diarize-fast-branch`: The commit message gives minutes: speaker separation 9.3 (47.5 before), the whole meeting 15.9 (54.0 before), all 1,374 speaker segments identical to stock. The seconds here are those minutes times 60. No word or speaker scores were reported, and no raw output was kept in the archive.
+- `2026-12-10-02-board-room-onnx-step-0.1`: Speaker segments identical to the 1 Dec baseline (39 segments).
+- `2026-12-10-03-board-room-hour-onnx-step-0.1`: Speaker segments identical to the 1 Dec baseline: 1,374 segments, 0.0% disagreement. Text differs from that baseline in 12 places, all its vocabulary corrections; same 533 turns and speakers.
+- `2026-12-10-03-board-room-hour-onnx-step-0.2`: Disagrees with the 1 Dec baseline on 1.49% of speech time; 1,363 segments against 1,374.
+- `2026-12-10-01-teams-call-onnx-runtime-shared-windows-2-second-step`: Two remote speakers were merged into one (Tom's words went to Priya's label) and 19 of 329 reference words are missing. This is why the 2-second step was not adopted. Another session was using the processor (54% busy before, 79% after), so the times are slow; the scores are not affected.
+- `2026-12-10-02-board-room-onnx-runtime-shared-windows-2-second-step`: Another session was using the processor (54% busy before, 79% after), so the times are slow; the scores are not affected.
+- `2026-12-10-01-teams-call-onnx-runtime-shared-windows-1-second-step`: Scores identical to the stock baselines of 1 and 10 Dec. Another session was using the processor (54% busy before, 79% after), so the times are slow; the scores are not affected.
+- `2026-12-10-01-teams-call-nemotron-in-the-app-started-during-the-meeting-finished-after-it`: Processor cores busy with other programs: 2.0 before the recording, 4.2 before the run with live work, 1.5 before the run without. transformers 5.27.0, PyTorch on the processor. The harness measured the console host, not the worker, so the worker's processor time and memory are not recorded for this run. Recording played to the live worker at 1.0 x meeting speed; the timings are for the work left after Stop.
+- `2026-12-10-01-teams-call-nemotron-in-the-app-everything-after-the-meeting-no-live`: Processor cores busy with other programs: 2.0 before the recording, 4.2 before the run with live work, 1.5 before the run without. transformers 5.27.0, PyTorch on the processor. The harness measured the console host, not the worker, so the worker's processor time and memory are not recorded for this run.
+- `2026-12-10-02-board-room-nemotron-in-the-app-started-during-the-meeting-finished-after-it`: Processor cores busy with other programs: 6.2 before the recording, 1.4 before the run with live work, 2.3 before the run without. transformers 5.27.0, PyTorch on the processor. The harness measured the console host, not the worker, so the worker's processor time and memory are not recorded for this run. One turn differs from the run without live work: the worker's piece ended 0.01 s before the final one, in the first sound of the next speaker's word, and the speech model heard 'deaths we're getting for' instead of 'desks we're getting?'. Recording played to the live worker at 1.0 x meeting speed; the timings are for the work left after Stop.
+- `2026-12-10-02-board-room-nemotron-in-the-app-everything-after-the-meeting-no-live`: Processor cores busy with other programs: 6.2 before the recording, 1.4 before the run with live work, 2.3 before the run without. transformers 5.27.0, PyTorch on the processor. The harness measured the console host, not the worker, so the worker's processor time and memory are not recorded for this run. One turn differs from the run without live work: the worker's piece ended 0.01 s before the final one, in the first sound of the next speaker's word, and the speech model heard 'deaths we're getting for' instead of 'desks we're getting?'.
+- `2026-12-10-03-board-room-hour-nemotron-in-the-app-started-during-the-meeting-finished-after-it`: Processor cores busy with other programs: 2.4 before the recording, 1.3 before the run with live work, 2.2 before the run without. transformers 5.27.0, PyTorch on the processor. Worker processor time and peak memory come from a 30-second sampler of the worker process (step1-hour-worker-samples.csv), not from play_live.py, which measured the console host; processor time is up to 30 s before the stop. 32 of 577 turns differ from the run without live work, from pieces reused with edges up to 0.1 s apart; word errors 273 against 277. Recording played to the live worker at 1.0 x meeting speed; the timings are for the work left after Stop.
+- `2026-12-10-03-board-room-hour-nemotron-in-the-app-everything-after-the-meeting-no-live`: Processor cores busy with other programs: 2.4 before the recording, 1.3 before the run with live work, 2.2 before the run without. transformers 5.27.0, PyTorch on the processor. Worker processor time and peak memory come from a 30-second sampler of the worker process (step1-hour-worker-samples.csv), not from play_live.py, which measured the console host; processor time is up to 30 s before the stop. 32 of 577 turns differ from the run without live work, from pieces reused with edges up to 0.1 s apart; word errors 273 against 277.
+- `2026-12-10-03-board-room-hour-nemotron-in-the-app-8-bit-speech-model-everything-after-the-meeting`: Run with scripts/bench.py --no-live from a worktree of local branch nemotron-and-live at bdb4b59 (steps 1 to 5); the commit field shows the shared folder's, not that branch. Processor quiet: no other heavy jobs (checked before the run). Against the full model on the same code: speech to text 239 s against 278 s, peak memory 2.3 GB against 3.8 GB, word errors 278 against 277.
+- `2026-12-10-03-board-room-hour-nemotron-in-the-app-voiceprints-without-pyannote-everything-after-the-meeting`: Run with scripts/bench.py --no-live from a worktree of local branch nemotron-and-live at bdb4b59 (steps 1 to 5); the commit field shows the shared folder's, not that branch. Processor quiet: no other heavy jobs (checked before the run). Voiceprint stage 61.9 s against 67.7 s with pyannote loaded (step 1 code); transcript identical, flags included.
+- `2026-12-10-02-board-room-nemotron-in-the-app-started-during-the-meeting-finished-after-it-all-steps-8-bit-speech-model`: Processor cores busy with other programs: 1.8 before the recording, 0.2 before the run with live work, 1.2 before the run without. transformers 5.27.0, PyTorch on the processor. Code: local branch nemotron-and-live at bdb4b59 (steps 1 to 5), run from a worktree; the commit field shows the shared folder's. The check after the meeting reused 19 segment voiceprints made by the worker. Recording played to the live worker at 1.0 x meeting speed; the timings are for the work left after Stop.
+- `2026-12-10-02-board-room-nemotron-in-the-app-everything-after-the-meeting-no-live-all-steps-8-bit-speech-model`: Processor cores busy with other programs: 1.8 before the recording, 0.2 before the run with live work, 1.2 before the run without. transformers 5.27.0, PyTorch on the processor. Code: local branch nemotron-and-live at bdb4b59 (steps 1 to 5), run from a worktree; the commit field shows the shared folder's. The check after the meeting reused 19 segment voiceprints made by the worker.
+- `2026-12-10-03-board-room-hour-nemotron-in-the-app-started-during-the-meeting-finished-after-it-all-steps`: Processor cores busy with other programs: 0.3 before the recording, 2.5 before the run with live work, 1.0 before the run without. transformers 5.27.0, PyTorch on the processor. Code: local branch nemotron-and-live at bdb4b59 (steps 1-5, full Parakeet model, voiceprints without pyannote, voiceprints made during the meeting). 951 of the check's segments reused from the live worker. Played at meeting speed on a quiet machine. Recording played to the live worker at 1.0 x meeting speed; the timings are for the work left after Stop.
+- `2026-12-10-03-board-room-hour-nemotron-in-the-app-everything-after-the-meeting-no-live-all-steps`: Processor cores busy with other programs: 0.3 before the recording, 2.5 before the run with live work, 1.0 before the run without. transformers 5.27.0, PyTorch on the processor. Code: local branch nemotron-and-live at bdb4b59 (steps 1-5, full Parakeet model, voiceprints without pyannote, voiceprints made during the meeting). 951 of the check's segments reused from the live worker. Played at meeting speed on a quiet machine.
+
+## Computers
+
+| Key | Processor | Logical cores | Memory GB | System | Notes |
+|---|---|---|---|---|---|
+| `amd-ryzen-5-3600-6-core-processor` | AMD Ryzen 5 3600 6-Core Processor | 12 | 32 | Windows-11-10.0.26200-SP0 | 6 cores, 12 threads. No GPU used. Every run up to 2026-12-10 was made on this PC. |

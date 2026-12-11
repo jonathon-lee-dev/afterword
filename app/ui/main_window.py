@@ -47,14 +47,16 @@ from app.store.db import Database, Meeting
 from app.store.paths import DB_FILE, MEETING_JSON, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir
 from app.store.transcript import MeetingTranscript
 
-from . import theme
+from . import teams_naming, theme
 from .badges import draw_badge
 from .consent import withdraw_offer
 from .process_dialog import ask_to_process
 from .processing import ProcessingView
 from .record_view import COUNT_PROMPTS, MODE_LABELS, RecordView, parse_speaker_count
 from .pending_view import PendingView
+from .people_view import PeopleView
 from .settings_dialog import SettingsDialog
+from .summaries import SummaryService
 from .transcript_view import TranscriptView
 from .tray import IDLE, PROCESSING, RECORDING, Tray
 
@@ -383,6 +385,10 @@ class MainWindow(QMainWindow):
         delete_key.activated.connect(self._delete_current)
         self.processing_view = ProcessingView()
         self.processing_view.finished.connect(self._processing_finished)
+        self._people = QPushButton("People")
+        self._people.setProperty("kind", "ghost")
+        self._people.setToolTip("The people the app knows, and their saved voices")
+        self._people.clicked.connect(self.show_people)
         self._settings = QPushButton("Settings")
         self._settings.setProperty("kind", "ghost")
         self._settings.clicked.connect(self.open_settings)
@@ -398,17 +404,23 @@ class MainWindow(QMainWindow):
         side_layout.addWidget(caption)
         side_layout.addWidget(self._list, 1)
         side_layout.addWidget(self.processing_view)
+        side_layout.addWidget(self._people)
         side_layout.addWidget(self._settings)
 
         self.record_view = RecordView(self.db)
         self.record_view.recording_started.connect(self._recording_started)
         self.record_view.recorded.connect(self._recorded)
-        self.transcript_view = TranscriptView(self.db)
+        # Summaries by Claude, made in the background; it also notices when the computer comes online.
+        self.summaries = SummaryService(self.db, self._data_dir, self)
+        self.transcript_view = TranscriptView(self.db, summaries=self.summaries)
         self.transcript_view.reprocess_requested.connect(self.reprocess)
+        self._teams_worker: teams_naming.TeamsNamesWorker | None = None
+        self.transcript_view.teams_names_requested.connect(lambda folder: self.name_from_teams(folder, asked=True))
         self.pending_view = PendingView()  # a meeting with no transcript yet: being processed, or waiting its turn
+        self.people_view = PeopleView(self.db, self._data_dir, lambda: self.record_view.is_recording)
         self.processing_view.progress.connect(self._processing_progress)
         self._stack = QStackedWidget()
-        for view in (self.record_view, self.transcript_view, self.pending_view):
+        for view in (self.record_view, self.transcript_view, self.pending_view, self.people_view):
             self._stack.addWidget(view)
 
         # Shown only in a narrow window, where the sidebar and the view take turns.
@@ -447,6 +459,8 @@ class MainWindow(QMainWindow):
         self._refresh_icons()
         self._apply_layout()
         self.refresh_meetings()
+        # Meetings still waiting for a summary from an earlier session, once the window is up.
+        QTimer.singleShot(0, self.summaries.run_pending)
 
     # The look
 
@@ -457,11 +471,13 @@ class MainWindow(QMainWindow):
         self._theme_buttons[theme.current()].setChecked(True)
         self._refresh_icons()
         self.transcript_view.restyle()  # its icon, and its row and name colours, belong to the look
+        self.people_view.restyle()
 
     def _refresh_icons(self) -> None:
         self._theme_buttons[theme.LIGHT].setIcon(theme.icon("sun", "ink_2", checked="accent_ink"))
         self._theme_buttons[theme.DARK].setIcon(theme.icon("moon", "ink_2", checked="accent_ink"))
         self._new.setIcon(theme.icon("plus", "on_accent"))
+        self._people.setIcon(theme.icon("user"))
         self._settings.setIcon(theme.icon("settings"))
         self._back.setIcon(theme.icon("back"))
 
@@ -608,6 +624,7 @@ class MainWindow(QMainWindow):
             )
             return False
         self.db.delete_meeting(meeting.id, forget_voices=forget)
+        self.summaries.forget(meeting.folder)
         if meeting.folder in self._queue:
             self._queue.remove(meeting.folder)
             self._show_waiting()
@@ -617,7 +634,7 @@ class MainWindow(QMainWindow):
         return True
 
     def _showing(self, folder: str) -> bool:
-        transcript = self.transcript_view.transcript()
+        transcript = self.transcript_view.transcript  # a property
         return transcript is not None and transcript.folder == Path(folder)
 
     def _release_audio(self) -> None:
@@ -683,9 +700,19 @@ class MainWindow(QMainWindow):
         if self._processing_folder and self._showing_pending(self._processing_folder):
             self.pending_view.set_stage(stage)
 
+    def show_people(self) -> None:
+        """Open the People page: who the app knows, and their saved voices."""
+        self._selected_id = None
+        self._list.setCurrentRow(-1)
+        self.people_view.refresh()  # a voice named in a transcript since it was last open is there now
+        self._show_view(self.people_view)
+
     def open_settings(self) -> None:
-        if SettingsDialog(self.db, self).exec() and self.transcript_view.transcript is not None:
-            self.transcript_view.refresh()
+        if SettingsDialog(self.db, self).exec():
+            if self.transcript_view.transcript is not None:
+                self.transcript_view.refresh()
+            self.people_view.refresh()  # the owner's name may have changed
+            self.summaries.run_pending()  # a key fixed, say, lets waiting summaries go ahead
 
     def ensure_owner(self) -> None:
         """First run: ask whose laptop this is. Their name labels their own microphone."""
@@ -816,6 +843,7 @@ class MainWindow(QMainWindow):
             self.db.set_meeting_status(meeting.id, "done" if ok else "failed")
         if ok:
             MeetingTranscript(Path(folder)).keep_certain_voiceprints(self.db, meeting.id if meeting else None)
+            self.summaries.transcript_ready(folder)  # summarised now, or once online, if summaries are automatic
             if self._tray is not None and not self.isVisible():
                 # The window is hidden, so say so by the clock; clicking the note opens the transcript.
                 self._ready_folder = folder
@@ -830,6 +858,46 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Processing failed", f"{message}\n\nThe recording is kept. Click the meeting to try again.")
         elif showing or (not self.record_view.is_recording and not self.processing_view.is_running):
             self.open_transcript(folder)
+        if ok:
+            self.name_from_teams(folder)
+
+    # Names for the people on a Teams call, from the transcript Teams made (teams_naming.py). Off unless chosen.
+
+    def name_from_teams(self, folder: str, asked: bool = False) -> None:
+        """Ask Microsoft 365 who the remote voices of a meeting are. `asked`: the user clicked for it."""
+        meeting_path = Path(folder) / MEETING_JSON
+        if self._teams_worker is not None and self._teams_worker.isRunning():
+            return
+        try:
+            meeting = json.loads(meeting_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not teams_naming.available(self.db, meeting):
+            return
+        owner = self.db.owner()
+        self._teams_worker = teams_naming.TeamsNamesWorker(
+            folder, teams_naming.calendar_lookup(self.db), owner.name if owner else None, self
+        )
+        self._teams_worker.done.connect(self._teams_names_found)
+        self._teams_worker.start()
+        if self._showing(folder):
+            self.transcript_view.set_teams_note("Asking Microsoft 365 for the Teams transcript…", busy=True)
+
+    def _teams_names_found(self, folder: str, result) -> None:
+        if self._shut or not (Path(folder) / TRANSCRIPT_JSON).is_file():
+            return  # the app is closing, or the meeting was deleted meanwhile
+        if isinstance(result, teams_naming.CalendarError):
+            text = str(result)
+        else:
+            given = []
+            if result is not None and result.names:
+                meeting = self._meeting_for(folder)
+                given = MeetingTranscript(Path(folder)).name_from_teams(result.names, self.db, meeting.id if meeting else None)
+            text = teams_naming.message(result, given)
+            if given and self._showing(folder):
+                self.open_transcript(folder)  # read again from the file, which now has the names
+        if self._showing(folder):
+            self.transcript_view.set_teams_note(text)
 
     # The icon in the notification area: closing the window hides it, Quit ends the app
 
@@ -917,6 +985,14 @@ class MainWindow(QMainWindow):
         self._shut = True
         self._meeting_timer.stop()
         self.processing_view.cancel()
+        self.people_view.shut_down()
+        self.summaries.shut_down()
+        if self._teams_worker is not None and self._teams_worker.isRunning():
+            # It is only waiting for Microsoft 365 to answer. Give it a moment, then stop it: nothing is half-written.
+            self._teams_worker.done.disconnect()
+            if not self._teams_worker.wait(3000):
+                self._teams_worker.terminate()
+                self._teams_worker.wait(1000)
         if self._tray is not None:
             self._tray.hide()
         self.db.close()

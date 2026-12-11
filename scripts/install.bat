@@ -7,7 +7,7 @@ cd /d "%~dp0.."
 echo.
 echo  Afterword setup
 echo  ---------------
-echo  This downloads about 3.5 GB and can take 10 to 30 minutes.
+echo  This downloads about 4.5 GB and can take 10 to 30 minutes.
 echo  Leave this window open until it says "Setup is finished".
 echo.
 

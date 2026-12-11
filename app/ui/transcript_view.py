@@ -42,19 +42,31 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app import summary
 from app.export.txt import hhmmss
 from app.pipeline.flags import CROSSTALK, LOW_CONFIDENCE, SPEAKER_DOUBT
 from app.store.db import Database
 from app.store.transcript import MeetingTranscript
 
-from . import theme
+from . import teams_naming, theme
 from .badges import badge_width, draw_badge
 from .export_dialog import ExportDialog
 from .record_view import MODE_LABELS
+from .summaries import SummaryService
+from .summary_dialog import SummaryDialog
 from .widgets import FlowLayout, LevelTrace
 
 TIME, SPEAKER, TEXT, CHECK = range(4)
 NEW_SPEAKER = "New speaker…"
+
+
+def how_named(speaker: dict) -> str:
+    """Beside a name the app gave by itself: where the name came from, so the user knows how far to trust it."""
+    if speaker.get("named_from") == "teams":
+        return "(named from the Teams transcript)"
+    if (speaker.get("match") or {}).get("invited") is False:
+        return "(named automatically; not on the invite)"
+    return "(named automatically)"
 
 # Every cell is in the app's one typeface at one size; the time only has its digits set to one width.
 _PAD_X, _PAD_Y = 10, 12  # space around the words in every cell; above and below, room for the avatar
@@ -484,10 +496,12 @@ class ClipPlayer:
 
 class TranscriptView(QWidget):
     reprocess_requested = Signal(str)  # meeting folder
+    teams_names_requested = Signal(str)  # meeting folder: ask Teams' transcript who the remote voices are
 
-    def __init__(self, db: Database, parent: QWidget | None = None):
+    def __init__(self, db: Database, parent: QWidget | None = None, summaries: SummaryService | None = None):
         super().__init__(parent)
         self._db = db
+        self._summaries = summaries  # makes summaries by Claude; without it there is no Summary button
         self._transcript: MeetingTranscript | None = None
         self._meeting_id: int | None = None
         self._player = ClipPlayer(self)
@@ -551,6 +565,7 @@ class TranscriptView(QWidget):
         meeting_tools = (
             "push",
             ("again", "Process again", self.process_again, None),
+            ("summary", "Summary", self.show_summary, None),  # only once summaries are switched on (Settings)
             ("export", "Copy or export…", self.export, "primary"),
         )
         line_tools = (
@@ -591,6 +606,7 @@ class TranscriptView(QWidget):
                     self._buttons[key] = button
                     flow.addWidget(button)
             bars.append(bar)
+        self._buttons["summary"].hide()  # until a transcript opens with summaries switched on (_update_buttons)
 
         self._summary = QLabel()
         self._summary.setObjectName("summary")
@@ -616,6 +632,17 @@ class TranscriptView(QWidget):
         naming_layout.setContentsMargins(14, 14, 14, 14)
         naming_layout.setSpacing(10)
         naming_layout.addWidget(caption)
+        # Only for an online meeting found in the calendar, when the user chose it under Settings (teams_naming.py).
+        self._teams_button = QPushButton("Get names from Teams")
+        self._teams_button.setToolTip("Name the people on the call from the transcript Teams made of this meeting")
+        self._teams_button.clicked.connect(lambda: self.teams_names_requested.emit(str(self._transcript.folder)))
+        self._teams_button.hide()
+        self._teams_note = QLabel()
+        self._teams_note.setProperty("role", "small")
+        self._teams_note.setWordWrap(True)
+        self._teams_note.hide()
+        naming_layout.addWidget(self._teams_button)
+        naming_layout.addWidget(self._teams_note)
         naming_layout.addLayout(self._naming)
         naming_layout.addStretch()
         scroll = QScrollArea()
@@ -705,7 +732,16 @@ class TranscriptView(QWidget):
         when, kind = meeting_title(self._transcript.meeting, Path(folder))
         self._title.setText(when)
         self._kind.setText(kind)
+        self._teams_button.setVisible(teams_naming.available(self._db, self._transcript.meeting))
+        self._teams_button.setEnabled(True)
+        self.set_teams_note("")
         self.refresh()
+
+    def set_teams_note(self, text: str, busy: bool = False) -> None:
+        """What asking Teams for names found, under the button; `busy` while the answer is awaited."""
+        self._teams_note.setText(text)
+        self._teams_note.setVisible(bool(text))
+        self._teams_button.setEnabled(not busy)
 
     def _named_order(self) -> dict[str, int]:
         """Each voice that has a name, by its place among them: the voice's colour, in the naming panel and its avatar."""
@@ -825,7 +861,7 @@ class TranscriptView(QWidget):
             heading = FlowLayout()
             heading.addWidget(title)
             if confirmed_by_app:
-                automatic = QLabel("(named automatically)")
+                automatic = QLabel(how_named(speaker))
                 automatic.setProperty("role", "small")
                 heading.addWidget(automatic)
             layout.addLayout(heading)
@@ -866,8 +902,9 @@ class TranscriptView(QWidget):
         has_row = transcript is not None and 0 <= row < len(transcript.turns)
         for key in ("play", "speaker", "delete"):
             self._buttons[key].setEnabled(has_row)
-        for key in ("again", "export"):
+        for key in ("again", "summary", "export"):
             self._buttons[key].setEnabled(transcript is not None)
+        self._buttons["summary"].setVisible(self._summaries is not None and summary.is_on(self._db))
         any_suggestion = transcript is not None and any(t.get("suggested_speaker") for t in transcript.turns)
         self._buttons["accept_all"].setEnabled(any_suggestion)
         self._buttons["next"].setEnabled(transcript is not None and bool(transcript.flagged()))
@@ -968,3 +1005,10 @@ class TranscriptView(QWidget):
 
     def export(self) -> None:
         self.export_dialog().exec()
+
+    def summary_dialog(self) -> SummaryDialog:
+        """Claude's summary of the transcript, with Summarise again and Edit prompt."""
+        return SummaryDialog(self._transcript, self._db, self._summaries, self._title.text(), self)
+
+    def show_summary(self) -> None:
+        self.summary_dialog().exec()
