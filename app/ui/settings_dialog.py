@@ -1,5 +1,5 @@
 """Settings: the owner's name, Teams meeting detection, the Microsoft 365 calendar, automatic recording,
-processing during the meeting, summaries by Claude, starting at login, the vocabulary list, the naming
+processing during the meeting, the AI service for summaries and corrections, starting at login, the vocabulary list, the naming
 thresholds, and checking for a newer version. The saved voices are on the People page."""
 
 from PySide6.QtCore import Qt, QThread, QUrl, Signal
@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import __version__, autostart, summary, updates
+from app import __version__, ai, autostart, corrections, summary, updates
 from app.capture import teams
 from app import graph_calendar
 from app.capture.live_feed import LIVE_SETTING
@@ -35,6 +35,7 @@ from app.pipeline.voiceprints import FAST_SETTING, MATCH_MARGIN, MATCH_THRESHOLD
 from app.store.db import Database
 from app.store.paths import app_data_dir
 
+from . import theme
 from .consent import AUTO_RECORD_SETTING, NOTICE_SETTING, SAMPLE_INVITE_LINE, confirm_auto_record, standing_notice
 from .record_view import COUNT_WHEN_NEEDED_SETTING, SHORT_MEETING_SECONDS
 from .summary_dialog import PromptEditor
@@ -53,23 +54,22 @@ class _UpdateCheckWorker(QThread):
             self.done.emit(error)
 
 
-class _KeyCheckWorker(QThread):
-    """Asks Anthropic whether the API key works, off the window's thread."""
+class _AIWorker(QThread):
+    """Asks the AI service something small (does the key work, which models are there), off the window's thread."""
 
-    done = Signal(object)  # None when the key works, or a SummaryError
+    done = Signal(object)  # the answer (None when there is nothing to say), or an AIError
 
-    def __init__(self, key: str, parent=None):
+    def __init__(self, ask, parent=None):
         super().__init__(parent)
-        self._key = key
+        self._ask = ask
 
     def run(self) -> None:
         try:
-            summary.check_key(self._key)
-            self.done.emit(None)
-        except summary.SummaryError as error:
+            self.done.emit(self._ask())
+        except ai.AIError as error:
             self.done.emit(error)
         except Exception as error:  # noqa: BLE001 - shown to the user instead of closing the app
-            self.done.emit(summary.SummaryError(f"The key could not be checked ({type(error).__name__}: {error})."))
+            self.done.emit(ai.AIError(f"The service could not be asked ({type(error).__name__}: {error})."))
 
 
 class _SignInWorker(QThread):
@@ -256,13 +256,42 @@ class SettingsDialog(QDialog):
             ),
         )
 
-        # Summaries by Claude (app/summary.py): off until switched on with an API key
-        self._key_worker: _KeyCheckWorker | None = None
-        self._summaries = QCheckBox()
-        self._summaries.setChecked(summary.is_on(db))
+        # The AI service, for summaries and suggested word corrections (app/ai.py): off until switched on
+        self._ai_worker: _AIWorker | None = None
+        self._ai_on = QCheckBox()
+        self._ai_on.setChecked(summary.is_on(db))
+        self._service = theme.DropDown()
+        self._service.setAccessibleName("AI service")
+        for key, service in ai.SERVICES.items():
+            self._service.addItem(service.label, key)
+        self._shown_service = ai.service_key(db)
+        self._service.setCurrentIndex(self._service.findData(self._shown_service))
+        self._typed_keys: dict[str, str] = {}  # keys pasted for each service, saved with Save
+        self._models = {key: ai.model(db, key) for key in ai.SERVICES}  # the model chosen for each service
+        self._address = QLineEdit(ai.base_url(db, "custom"))
+        self._address.setPlaceholderText("For example http://localhost:11434/v1 for Ollama on this computer")
+        self._address.setAccessibleName("The service's web address")
+        self._model = theme.DropDown()
+        self._model.setEditable(True)
+        self._model.setAccessibleName("Model")
+        self._model.lineEdit().setPlaceholderText("The model's ID, or Load models to pick one")
+        self._load_models = QPushButton("Load models")
+        self._load_models.setToolTip("Ask the service which models this key can use")
+        self._load_models.clicked.connect(self._start_model_list)
+        model_row = QHBoxLayout()
+        model_row.setSpacing(6)
+        model_row.addWidget(self._model, 1)
+        model_row.addWidget(self._load_models)
+        self._service_form = QFormLayout()
+        self._service_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self._service_form.setHorizontalSpacing(12)
+        self._service_form.setVerticalSpacing(8)
+        self._service_form.addRow("Service", self._service)
+        self._service_form.addRow("Web address", self._address)
+        self._service_form.addRow("Model", model_row)
         self._key = QLineEdit()
         self._key.setEchoMode(QLineEdit.EchoMode.Password)
-        self._key.setAccessibleName("Anthropic API key")
+        self._key.setAccessibleName("API key")
         self._test_key = QPushButton("Test key")
         self._test_key.clicked.connect(self._start_key_check)
         self._remove_key = QPushButton("Remove key")
@@ -272,31 +301,32 @@ class SettingsDialog(QDialog):
         key_buttons = FlowLayout()
         key_buttons.addWidget(self._test_key)
         key_buttons.addWidget(self._remove_key)
+        self._privacy = self._note("")
+        self._corrections = QCheckBox()
+        self._corrections.setChecked(db.get_setting(corrections.ENABLED_SETTING, "0") == "1")
         self._auto_summary = QCheckBox()
         self._auto_summary.setChecked(db.get_setting(summary.AUTO_SETTING, "0") == "1")
         self._prompt = PromptEditor(summary.prompt(db))
         summary_section = self._section(
-            "Meeting summaries (optional)",
-            self._check_row(self._summaries, f"Summarise transcripts with {summary.MODEL_NAME}, Anthropic's AI model"),
-            self._note(
-                "Adds a Summary button to each transcript. The transcript's text, names included, is sent to "
-                "Anthropic over the internet and Claude writes the summary. Recordings and voiceprints stay on this "
-                "computer. Anthropic does not train its models on what is sent through its API unless the account "
-                "allows it. Each summary is charged to the API key's account: a few US cents for a one-hour meeting."
-            ),
+            "AI summaries and corrections (optional)",
+            self._check_row(self._ai_on, "Use an AI service to summarise transcripts and suggest corrections"),
+            self._privacy,
+            self._service_form,
             self._key,
             key_buttons,
             self._key_status,
-            self._check_row(self._auto_summary, "Summarise each new transcript automatically, as soon as the computer is online"),
+            self._check_row(self._corrections, "Suggest corrections to misheard names and words (you accept or keep each one)"),
+            self._check_row(self._auto_summary, "Do this automatically for each new transcript, as soon as the computer is online"),
             self._note(
-                "When a meeting finishes processing it is summarised straight away if the computer is online, or "
-                "else as soon as it next is. Windows tells Afterword when the connection changes, so nothing is sent "
-                "to check. Meetings processed before this was on are summarised only when you ask."
+                "When a meeting finishes processing it is checked and summarised straight away if the computer is "
+                "online, or else as soon as it next is. Windows tells Afterword when the connection changes, so "
+                "nothing is sent to check. Meetings processed before this was on are done only when you ask."
             ),
-            self._note("The prompt: what Claude is asked to do, after it reads the transcript."),
+            self._note("The summary prompt: what the AI is asked to do, after it reads the transcript."),
             self._prompt,
         )
-        self._show_key_status()
+        self._service.currentIndexChanged.connect(self._service_changed)
+        self._show_service()
 
         # Starting at login (Windows only)
         self._at_login = QCheckBox()
@@ -555,63 +585,145 @@ class SettingsDialog(QDialog):
             self._update_worker.done.disconnect()
         if self._sign_in_worker is not None and self._sign_in_worker.isRunning():
             self._sign_in_worker.done.disconnect()
-        if self._key_worker is not None and self._key_worker.isRunning():
-            self._key_worker.done.disconnect()
+        if self._ai_worker is not None and self._ai_worker.isRunning():
+            self._ai_worker.done.disconnect()
         super().done(result)
 
-    # Summaries by Claude
+    # The AI service
 
-    def _show_key_status(self, text: str | None = None) -> None:
-        saved = summary.has_key(app_data_dir())
-        self._key.setPlaceholderText(
-            "A key is saved. Paste a new one here to replace it." if saved
-            else "Anthropic API key, from your organisation's Claude Console (starts sk-ant-)"
-        )
+    def _service_changed(self) -> None:
+        # What was typed for the service shown until now is kept, and saved with Save.
+        self._typed_keys[self._shown_service] = self._key.text().strip()
+        self._models[self._shown_service] = self._model.currentText().strip()
+        self._shown_service = self._service.currentData()
+        self._show_service()
+
+    def _show_service(self, status: str | None = None) -> None:
+        """Show the chosen service's web address, model, key and terms."""
+        service = self._shown_service
+        info = ai.SERVICES[service]
+        self._service_form.setRowVisible(1, service == "custom")
+        chosen = self._models.get(service) or info.model
+        self._model.clear()
+        self._model.addItems([model for model in dict.fromkeys([info.model, chosen]) if model])
+        self._model.setCurrentText(chosen)
+        self._key.setText(self._typed_keys.get(service, ""))
+        saved = ai.has_key(app_data_dir(), service)
+        self._key.setPlaceholderText("A key is saved. Paste a new one here to replace it." if saved else info.key_hint)
         self._remove_key.setEnabled(saved)
-        self._key_status.setText(text or ("An API key is saved, encrypted for your Windows account." if saved else "No API key is saved."))
+        self._key_status.setText(
+            status or (f"A key for {info.label} is saved, encrypted for your Windows account." if saved else f"No key is saved for {info.label}.")
+        )
+        sent = (
+            f"The transcript's text, names included, is sent to {info.company} over the internet. {info.company} does "
+            "not train its models on what is sent through its API unless the account allows it."
+            if info.company
+            else "The transcript's text, names included, is sent to the service at the web address below. Check that "
+            "service's terms for how it keeps and uses what it is sent. A service on this computer, such as Ollama, "
+            "sends nothing out."
+        )
+        self._privacy.setText(
+            f"Adds a Summary button to each transcript and, if chosen below, suggested corrections. {sent} Recordings "
+            "and voiceprints stay on this computer. Requests are charged to the API key's account: cents for a "
+            "one-hour meeting."
+        )
+
+    def _current_choice(self) -> ai.Choice:
+        service = self._shown_service
+        address = self._address.text().strip() if service == "custom" else ai.SERVICES[service].base_url
+        key = self._key.text().strip() or ai.load_key(app_data_dir(), service)
+        return ai.Choice(service, address, self._model.currentText().strip(), key)
+
+    @staticmethod
+    def _missing(chosen: ai.Choice, need_model: bool = True) -> str | None:
+        """What must be filled in before the service can be asked, in words for the user."""
+        if chosen.kind == ai.COMPATIBLE and not chosen.base_url:
+            return "Enter the service's web address first."
+        if not chosen.key and ai.needs_key(chosen.service, chosen.base_url):
+            return "Paste an API key first."
+        if need_model and not chosen.model:
+            return "Choose a model first."
+        return None
+
+    def _ask(self, ask, done, busy: str) -> None:
+        self._test_key.setEnabled(False)
+        self._load_models.setEnabled(False)
+        self._key_status.setText(busy)
+        self._ai_worker = _AIWorker(ask, self)
+        self._ai_worker.done.connect(done)
+        self._ai_worker.start()
+
+    def _asked(self) -> None:
+        self._test_key.setEnabled(True)
+        self._load_models.setEnabled(True)
 
     def _start_key_check(self) -> None:
-        key = self._key.text().strip() or summary.load_key(app_data_dir())
-        if not key:
-            self._show_key_status("Paste an API key first.")
+        chosen = self._current_choice()
+        problem = self._missing(chosen)
+        if problem:
+            self._key_status.setText(problem)
             return
-        self._test_key.setEnabled(False)
-        self._key_status.setText("Asking Anthropic…")
-        self._key_worker = _KeyCheckWorker(key, self)
-        self._key_worker.done.connect(self._key_check_done)
-        self._key_worker.start()
+        self._ask(lambda: ai.check(chosen), lambda result: self._key_check_done(result, chosen.model), f"Asking {chosen.company}…")
 
-    def _key_check_done(self, result) -> None:
-        self._test_key.setEnabled(True)
-        self._key_status.setText(str(result) if result is not None else f"The key works, and can use {summary.MODEL_NAME}.")
+    def _key_check_done(self, result, model: str) -> None:
+        self._asked()
+        self._key_status.setText(str(result) if isinstance(result, ai.AIError) else f"The key works, and can use {ai.model_name(model)}.")
+
+    def _start_model_list(self) -> None:
+        chosen = self._current_choice()
+        problem = self._missing(chosen, need_model=False)
+        if problem:
+            self._key_status.setText(problem)
+            return
+        self._ask(lambda: ai.list_models(chosen), self._models_listed, f"Asking {chosen.company} which models this key can use…")
+
+    def _models_listed(self, result) -> None:
+        self._asked()
+        if isinstance(result, ai.AIError):
+            self._key_status.setText(str(result))
+            return
+        current = self._model.currentText().strip()
+        self._model.clear()
+        self._model.addItems(result)
+        self._model.setCurrentText(current if current in result or not result else result[0])
+        self._key_status.setText(
+            f"{len(result)} models are available. Pick one, then Test key." if result else "The service listed no models for this key."
+        )
 
     def _do_remove_key(self) -> None:
-        summary.forget_key(app_data_dir())
-        self._key.clear()
-        self._show_key_status("The API key is removed.")
+        ai.forget_key(app_data_dir(), self._shown_service)
+        self._typed_keys.pop(self._shown_service, None)
+        self._show_service("The key is removed.")
 
-    def _summaries_agreed(self) -> bool:
-        """Summaries need a key, saved or typed."""
-        if not self._summaries.isChecked() or self._key.text().strip() or summary.has_key(app_data_dir()):
+    def _ai_agreed(self) -> bool:
+        """The AI service needs a web address, a model and (unless it is on this computer) a key."""
+        if not self._ai_on.isChecked():
             return True
-        QMessageBox.warning(
-            self,
-            "Anthropic API key",
-            "To switch on summaries, paste an Anthropic API key. Your organisation's administrator can create one "
-            "in the Claude Console (platform.claude.com), under API keys.",
-        )
+        problem = self._missing(self._current_choice())
+        if problem is None:
+            return True
+        QMessageBox.warning(self, "AI service", f"To switch on the AI service: {problem}\n\n{ai.SERVICES[self._shown_service].key_hint}.")
         self._key.setFocus()
         return False
 
-    def _save_summary_settings(self) -> None:
-        if self._key.text().strip():
-            summary.save_key(app_data_dir(), self._key.text())
-        self._db.set_setting(summary.ENABLED_SETTING, "1" if self._summaries.isChecked() else "0")
+    def _save_ai_settings(self) -> None:
+        self._typed_keys[self._shown_service] = self._key.text().strip()
+        self._models[self._shown_service] = self._model.currentText().strip()
+        for service, key in self._typed_keys.items():
+            if key:
+                ai.save_key(app_data_dir(), service, key)
+        for service, model in self._models.items():
+            # The suggested model is stored as "use the suggestion", so a better one in a later version reaches this user.
+            self._db.set_setting(ai.MODEL_SETTING.format(service), "" if model == ai.SERVICES[service].model else model)
+        self._db.set_setting(ai.SERVICE_SETTING, self._shown_service)
+        self._db.set_setting(ai.BASE_URL_SETTING, self._address.text().strip())
+        self._db.set_setting(summary.ENABLED_SETTING, "1" if self._ai_on.isChecked() else "0")
         self._db.set_setting(summary.AUTO_SETTING, "1" if self._auto_summary.isChecked() else "0")
+        self._db.set_setting(corrections.ENABLED_SETTING, "1" if self._corrections.isChecked() else "0")
         summary.set_prompt(self._db, self._prompt.text())
 
     def accept(self) -> None:
-        if not self._auto_record_agreed() or not self._summaries_agreed():
+        if not self._auto_record_agreed() or not self._ai_agreed():
             return
         self._db.set_setting(AUTO_RECORD_SETTING, "1" if self._auto.isChecked() else "0")
         self._db.set_setting(NOTICE_SETTING, self._notice.text().strip())
@@ -623,7 +735,7 @@ class SettingsDialog(QDialog):
         self._db.set_setting(teams.DETECT_SETTING, "1" if self._detect.isChecked() else "0")
         self._db.set_setting(LIVE_SETTING, "1" if self._live.isChecked() else "0")
         self._save_calendar_settings()
-        self._save_summary_settings()
+        self._save_ai_settings()
         self._db.set_setting(ENGINE_SETTING, "parakeet-int8" if self._int8.isChecked() else DEFAULT_ENGINE)
         self._db.set_setting(DIARIZER_SETTING, DEFAULT_DIARIZER if self._nemotron.isChecked() else "pyannote")
         self._db.set_setting(FAST_SETTING, "1" if self._fast_prints.isChecked() else "0")
