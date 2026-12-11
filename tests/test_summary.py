@@ -1,24 +1,22 @@
-"""Summaries by Claude: the prompt, the key, the request, saved summaries, the background service and
-their place in Settings and on the transcript. The Anthropic client is a stand-in: nothing goes online."""
+"""Summaries by the AI service: the prompt, what is sent, saved summaries, the background service and their
+place in Settings and on the transcript. The clients are stand-ins (ai_fakes.py): nothing goes online."""
 
-import json
 import os
-from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import anthropic
-import httpx2
+import openai
 import pytest
 from PySide6.QtCore import QEvent
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
 
-from app import summary
+from ai_fakes import CLAUDE, GROK, FakeClaude, FakeOpenAI, connection_error, make_meeting, status_error, switch_on
+from app import ai, corrections, summary
 from app.store.db import Database
 from app.store.transcript import MeetingTranscript
-from app.ui import settings_dialog as settings_module
+from app.ui.ai_service import SUMMARY, AIService
 from app.ui.settings_dialog import SettingsDialog
-from app.ui.summaries import SummaryService
 from app.ui.summary_dialog import PromptDialog, PromptEditor, SummaryDialog
 from app.ui.transcript_view import TranscriptView
 
@@ -58,89 +56,15 @@ def db(data):
     database.close()
 
 
-def make_meeting(root, name="2026-12-11_093000", turns=None, subject="Budget review"):
-    folder = root / "meetings" / name
-    folder.mkdir(parents=True)
-    turns = turns if turns is not None else [
-        {"start": 0, "end": 3, "speaker": "S1", "track": "mic", "text": "Shall we agree the budget?", "flags": [], "words": []},
-        {"start": 4, "end": 7, "speaker": "S2", "track": "system", "text": "Yes, I will send the figures by Friday.", "flags": [], "words": []},
-    ]
-    transcript = {
-        "meta": {"mode": "own-laptop"},
-        "speakers": [
-            {"id": "S1", "track": "mic", "name": "Alex", "person_id": 1},
-            {"id": "S2", "track": "system", "name": "Priya", "person_id": 2},
-        ],
-        "turns": turns,
-    }
-    (folder / "transcript.json").write_text(json.dumps(transcript), encoding="utf-8")
-    meeting = {"mode": "own-laptop", "started_at": "2026-12-11T09:30:00+10:00", "attendee_names": ["Priya", "Tom"]}
-    if subject:
-        meeting["calendar"] = {"subject": subject}
-    (folder / "meeting.json").write_text(json.dumps(meeting), encoding="utf-8")
-    return folder
-
-
-class _Stream:
-    """What client.beta.messages.stream(...) gives: a context manager whose stream has get_final_message()."""
-
-    def __init__(self, client, request):
-        self._client, self._request = client, request
-
-    def __enter__(self):
-        return self._client.answer_for(self._request)
-
-    def __exit__(self, *args):
-        return False
-
-
-class FakeClient:
-    """Stands in for anthropic.Anthropic: records each request and answers with `answer`, or raises `error`."""
-
-    def __init__(self, answer=ANSWER, stop_reason="end_turn", error=None):
-        self.requests = []
-        self.answer, self.stop_reason, self.error = answer, stop_reason, error
-        self.beta = SimpleNamespace(messages=SimpleNamespace(stream=lambda **request: _Stream(self, request)))
-        self.models = SimpleNamespace(retrieve=self._retrieve)
-
-    def answer_for(self, request):
-        self.requests.append(request)
-        if self.error:
-            raise self.error
-        content = [SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=self.answer)]
-        message = SimpleNamespace(stop_reason=self.stop_reason, content=content)
-        return SimpleNamespace(get_final_message=lambda: message)
-
-    def _retrieve(self, model):
-        self.requests.append({"retrieve": model})
-        if self.error:
-            raise self.error
-
-
-def status_error(cls, code, message="error"):
-    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
-    return cls(message, response=httpx2.Response(code, request=request), body=None)
-
-
-def connection_error():
-    return anthropic.APIConnectionError(request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
-
-
 def service_for(db, data, client):
     """The service without the network watch, with the request made at once on this thread."""
-    service = SummaryService(db, data, watch_network=False)
+    service = AIService(db, data, watch_network=False)
     service.client = client
     service.start_thread = lambda work: work()
     return service
 
 
-def switch_on(db, data, automatic=False):
-    db.set_setting(summary.ENABLED_SETTING, "1")
-    db.set_setting(summary.AUTO_SETTING, "1" if automatic else "0")
-    summary.save_key(data, "sk-ant-test")
-
-
-# ---------------------------------------------------------------- the prompt and the key
+# ---------------------------------------------------------------- the prompt
 
 
 def test_the_default_prompt_is_used_until_the_user_writes_their_own(db):
@@ -164,88 +88,36 @@ def test_the_default_prompt_asks_for_the_usual_parts_of_a_summary():
     assert "Australian English" in summary.DEFAULT_PROMPT
 
 
-def test_the_key_is_kept_encrypted_in_the_data_folder_not_the_database(db, data):
-    assert summary.load_key(data) is None and not summary.ready(db, data)
-    summary.save_key(data, "  sk-ant-secret-123  \n")
-    assert summary.load_key(data) == "sk-ant-secret-123"
-    assert b"sk-ant-secret-123" not in (data / summary.KEY_FILE).read_bytes() or os.name != "nt"
-    assert not any("sk-ant" in str(value) for value in (db.get_setting(k) for k in ("summary_key", summary.PROMPT_SETTING)))
-    db.set_setting(summary.ENABLED_SETTING, "1")
-    assert summary.ready(db, data)
-    summary.forget_key(data)
-    assert summary.load_key(data) is None and not summary.ready(db, data)
-
-
-def test_an_unreadable_key_file_counts_as_no_key(data):
-    data.mkdir(parents=True, exist_ok=True)
-    (data / summary.KEY_FILE).write_bytes(b"not encrypted for this user")
-    if os.name == "nt":
-        assert summary.load_key(data) is None
-
-
-# ---------------------------------------------------------------- the request
+# ---------------------------------------------------------------- what is sent
 
 
 def test_the_transcript_goes_first_then_the_prompt_with_the_subject_and_attendees(tmp_path):
-    folder = make_meeting(tmp_path)
-    text = summary.transcript_text(MeetingTranscript(folder))
+    text = summary.transcript_text(MeetingTranscript(make_meeting(tmp_path)))
     lines = text.splitlines()
     assert lines[0] == "Meeting transcript"
     assert "Subject: Budget review" in lines and "Attendees: Priya, Tom" in lines
-    assert "[00:00:04] Priya: Yes, I will send the figures by Friday." in lines
-
-    request = summary.request(text, "Be brief.")
-    assert request["model"] == "claude-sonnet-5-5"
-    assert request["fallbacks"] == "default" and request["betas"] == [summary.FALLBACK_BETA]
-    assert request["output_config"] == {"effort": "medium"}
-    assert "thinking" not in request and "temperature" not in request
-    content = request["messages"][0]["content"]
+    assert "[00:00:04] Speaker 1: Yes, Pria will send the figures by Friday." in lines
+    content = summary.content(text, "Be brief.")
     assert content.startswith("<transcript>\nMeeting transcript") and content.endswith("</transcript>\n\nBe brief.")
 
 
-def test_summarise_returns_the_text_of_the_answer_only():
-    client = FakeClient()
-    assert summary.summarise("[00:00:00] Alex: Hello.", "Summarise.", "sk-ant-test", client) == ANSWER
-    assert len(client.requests) == 1
+def test_summarise_with_claude_or_an_openai_compatible_service():
+    claude, grok = FakeClaude(answer=ANSWER), FakeOpenAI(answer=ANSWER)
+    assert summary.summarise("[00:00:00] Alex: Hello.", "Summarise.", CLAUDE, claude) == ANSWER
+    assert summary.summarise("[00:00:00] Alex: Hello.", "Summarise.", GROK, grok) == ANSWER
+    assert claude.requests[0]["messages"][0]["content"].endswith("Summarise.")
+    assert grok.requests[0]["model"] == "grok-4.3"
 
 
 def test_a_summary_cut_off_at_its_length_limit_says_so():
-    answer = summary.summarise("[00:00:00] Alex: Hello.", "Summarise.", "key", FakeClient(stop_reason="max_tokens"))
+    answer = summary.summarise("[00:00:00] Alex: Hello.", "Summarise.", CLAUDE, FakeClaude(answer=ANSWER, stop_reason="max_tokens"))
     assert answer.startswith(ANSWER) and "cut off" in answer
 
 
-@pytest.mark.parametrize(
-    "error, words, try_later",
-    [
-        (lambda: status_error(anthropic.AuthenticationError, 401), "did not accept the API key", False),
-        (lambda: status_error(anthropic.PermissionDeniedError, 403), "not allowed", False),
-        (lambda: status_error(anthropic.RateLimitError, 429), "busy", True),
-        (lambda: status_error(anthropic.BadRequestError, 400, "Your credit balance is too low"), "credit balance is too low", False),
-        (lambda: status_error(anthropic.InternalServerError, 529), "error 529", True),
-        (connection_error, "Could not reach Anthropic", True),
-    ],
-)
-def test_errors_are_put_in_words_and_say_whether_to_try_later(error, words, try_later):
+def test_an_empty_transcript_is_final():
     with pytest.raises(summary.SummaryError) as raised:
-        summary.summarise("[00:00:00] Alex: Hello.", "Summarise.", "key", FakeClient(error=error()))
-    assert words in str(raised.value) and raised.value.try_later == try_later and not raised.value.final
-
-
-def test_a_refusal_or_an_empty_transcript_is_final():
-    with pytest.raises(summary.SummaryError) as raised:
-        summary.summarise("[00:00:00] Alex: Hello.", "Summarise.", "key", FakeClient(stop_reason="refusal"))
+        summary.summarise("  ", "Summarise.", CLAUDE, FakeClaude())
     assert raised.value.final
-    with pytest.raises(summary.SummaryError) as raised:
-        summary.summarise("  ", "Summarise.", "key", FakeClient())
-    assert raised.value.final
-
-
-def test_checking_the_key_asks_for_the_model_and_spends_nothing():
-    client = FakeClient()
-    summary.check_key("key", client)
-    assert client.requests == [{"retrieve": "claude-sonnet-5-5"}]
-    with pytest.raises(summary.SummaryError, match="did not accept"):
-        summary.check_key("key", FakeClient(error=status_error(anthropic.AuthenticationError, 401)))
 
 
 # ---------------------------------------------------------------- saved summaries
@@ -256,44 +128,45 @@ def test_a_saved_summary_knows_when_the_transcript_has_changed_since(tmp_path):
     transcript = MeetingTranscript(folder)
     text = summary.transcript_text(transcript)
     summary.mark_pending(folder)
-    assert summary.save(folder, summary.new_summary(text, ANSWER, own_prompt=False))
+    assert summary.save(folder, summary.new_summary(text, ANSWER, own_prompt=False, model="grok-4.3"))
     saved = summary.saved(folder)
-    assert saved.text == ANSWER and saved.model == summary.MODEL and not saved.own_prompt
+    assert saved.text == ANSWER and saved.model == "grok-4.3" and not saved.own_prompt
     assert not summary.is_pending(folder)  # saving it ends the wait
     assert not summary.is_stale(saved, text)
-    transcript.set_text(1, "Yes, I will send the figures on Monday.")
+    transcript.set_text(1, "Yes, Priya will send the figures on Monday.")
     assert summary.is_stale(saved, summary.transcript_text(MeetingTranscript(folder)))
 
 
 def test_no_summary_is_saved_into_a_deleted_meeting(tmp_path):
     folder = tmp_path / "gone"
-    assert not summary.save(folder, summary.new_summary("text", ANSWER, False))
+    assert not summary.save(folder, summary.new_summary("text", ANSWER, False, "m"))
     assert not folder.exists()
 
 
 # ---------------------------------------------------------------- the service
 
 
-def test_asking_for_a_summary_makes_and_saves_it(qapp, db, data, tmp_path):
-    switch_on(db, data)
+def test_asking_for_a_summary_makes_and_saves_it_with_the_chosen_service(qapp, db, data, tmp_path):
+    switch_on(db, data, service="xai")
     summary.set_prompt(db, "Action items only.")
     folder = make_meeting(tmp_path)
-    client = FakeClient()
+    client = FakeOpenAI(answer=ANSWER)
     service = service_for(db, data, client)
     results = []
     service.finished.connect(lambda *args: results.append(args))
-    service.request(str(folder))
-    assert results == [(str(folder), True, "")]
-    assert summary.saved(folder).text == ANSWER and summary.saved(folder).own_prompt
+    service.request(SUMMARY, str(folder))
+    assert results == [(SUMMARY, str(folder), True, "")]
+    saved = summary.saved(folder)
+    assert saved.text == ANSWER and saved.own_prompt and saved.model == "grok-4.3"
     assert client.requests[0]["messages"][0]["content"].endswith("Action items only.")
 
 
 def test_a_failure_is_kept_to_show_when_the_summary_is_opened(qapp, db, data, tmp_path):
     switch_on(db, data)
     folder = make_meeting(tmp_path)
-    service = service_for(db, data, FakeClient(error=status_error(anthropic.AuthenticationError, 401)))
-    service.request(str(folder))
-    assert "did not accept the API key" in service.errors[str(folder)]
+    service = service_for(db, data, FakeClaude(error=status_error(anthropic, "AuthenticationError", 401)))
+    service.request(SUMMARY, str(folder))
+    assert "did not accept the API key" in service.errors[(SUMMARY, str(folder))]
     assert summary.saved(folder) is None
 
 
@@ -301,13 +174,14 @@ def test_automatic_summaries_wait_while_offline_and_go_ahead_once_online(qapp, d
     switch_on(db, data, automatic=True)
     folder = make_meeting(tmp_path)
     db.add_meeting(folder, "2026-12-11T09:30:00+10:00", "own-laptop", "done")
-    client = FakeClient()
+    client = FakeClaude(answer=ANSWER)
     service = service_for(db, data, client)
     online = [False]
     service.online = lambda: online[0]
 
     service.transcript_ready(str(folder))
     assert summary.is_pending(folder) and not client.requests  # offline: it waits
+    assert not (folder / corrections.PENDING_FILE).exists()  # corrections are not chosen
 
     online[0] = True
     service._connection_changed()  # what Windows' "the connection changed" notice calls
@@ -318,7 +192,7 @@ def test_a_connection_failure_keeps_the_meeting_waiting_and_tries_again_later(qa
     switch_on(db, data, automatic=True)
     folder = make_meeting(tmp_path)
     db.add_meeting(folder, None, "own-laptop", "done")
-    client = FakeClient(error=connection_error())
+    client = FakeClaude(answer=ANSWER, error=connection_error(anthropic))
     service = service_for(db, data, client)
     service.transcript_ready(str(folder))  # the system cannot tell whether it is online, so it tries
     assert summary.is_pending(folder) and service._retry.isActive()
@@ -329,18 +203,18 @@ def test_a_connection_failure_keeps_the_meeting_waiting_and_tries_again_later(qa
 
 
 def test_a_refusal_stops_the_wait(qapp, db, data, tmp_path):
-    switch_on(db, data, automatic=True)
+    switch_on(db, data, automatic=True, service="openai")
     folder = make_meeting(tmp_path)
     db.add_meeting(folder, None, "own-laptop", "done")
-    service = service_for(db, data, FakeClient(stop_reason="refusal"))
+    service = service_for(db, data, FakeOpenAI(refusal="No."))
     service.transcript_ready(str(folder))
-    assert not summary.is_pending(folder) and "declined" in service.errors[str(folder)]
+    assert not summary.is_pending(folder) and "declined" in service.errors[(SUMMARY, str(folder))]
 
 
-def test_nothing_is_marked_or_sent_unless_summaries_are_automatic(qapp, db, data, tmp_path):
+def test_nothing_is_marked_or_sent_unless_automatic(qapp, db, data, tmp_path):
     folder = make_meeting(tmp_path)
     db.add_meeting(folder, None, "own-laptop", "done")
-    client = FakeClient()
+    client = FakeClaude()
     service = service_for(db, data, client)
     service.transcript_ready(str(folder))  # off
     switch_on(db, data, automatic=False)
@@ -348,90 +222,128 @@ def test_nothing_is_marked_or_sent_unless_summaries_are_automatic(qapp, db, data
     assert not summary.is_pending(folder) and not client.requests
 
 
-def test_one_summary_at_a_time_with_the_one_asked_for_first(qapp, db, data, tmp_path):
+def test_one_request_at_a_time_with_the_one_asked_for_first(qapp, db, data, tmp_path):
     switch_on(db, data, automatic=True)
     first, second, asked = (make_meeting(tmp_path, name) for name in ("a", "b", "c"))
     for folder in (first, second):
         db.add_meeting(folder, None, "own-laptop", "done")
         summary.mark_pending(folder)
     started = []
-    service = service_for(db, data, FakeClient())
-    service.start_thread = lambda work: started.append(work)  # held, as if Anthropic were still answering
-    service.started.connect(lambda folder: None)
+    service = service_for(db, data, FakeClaude())
+    service.start_thread = lambda work: started.append(work)  # held, as if the service were still answering
     service.run_pending()
-    assert len(started) == 1 and service.running in (str(first), str(second))
-    service.request(str(asked))
-    assert service.waiting_behind(str(asked)) and service._queue[0] == str(asked)
+    assert len(started) == 1 and service.running[1] in (str(first), str(second))
+    service.request(SUMMARY, str(asked))
+    assert service.waiting_behind(SUMMARY, str(asked)) and service._queue[0] == (SUMMARY, str(asked))
     started.pop(0)()
-    assert service.running == str(asked)
+    assert service.running == (SUMMARY, str(asked))
 
 
 def test_a_deleted_meeting_leaves_the_queue(qapp, db, data, tmp_path):
     switch_on(db, data)
     folder = make_meeting(tmp_path)
-    service = service_for(db, data, FakeClient())
+    service = service_for(db, data, FakeClaude())
     service.start_thread = lambda work: None
-    service.request(str(make_meeting(tmp_path, "other")))
-    service.request(str(folder))
+    service.request(SUMMARY, str(make_meeting(tmp_path, "other")))
+    service.request(SUMMARY, str(folder))
     service.forget(str(folder))
-    assert not service.busy(str(folder))
+    assert not service.busy(SUMMARY, str(folder))
 
 
 def test_the_system_says_whether_the_computer_is_online(qapp, db, data):
-    service = SummaryService(db, data)  # Qt's network information, as the app uses it
+    service = AIService(db, data)  # Qt's network information, as the app uses it
     assert service.online() in (True, False, None)
 
 
-# ---------------------------------------------------------------- the screens
+# ---------------------------------------------------------------- Settings
 
 
-def test_settings_switch_summaries_on_with_a_key_automatic_and_a_prompt(qapp, db, data):
+def test_settings_choose_the_service_from_a_drop_down_with_its_model_and_key(qapp, db, data):
     dialog = SettingsDialog(db)
-    assert not dialog._summaries.isChecked() and not dialog._remove_key.isEnabled()
-    assert dialog._prompt.text() == summary.DEFAULT_PROMPT and not dialog._prompt.reset.isEnabled()
-    dialog._summaries.setChecked(True)
+    assert not dialog._ai_on.isChecked() and dialog._service.currentText() == "Claude (Anthropic)"
+    assert dialog._model.currentText() == "claude-sonnet-5-5" and "Anthropic" in dialog._privacy.text()
+    assert dialog._service_form.isRowVisible(1) is False  # the web address is only for "Other"
+
+    dialog._key.setText("sk-ant-1")  # typed for Claude, then the user looks at Grok
+    dialog._service.setCurrentIndex(dialog._service.findData("xai"))
+    assert dialog._model.currentText() == "grok-4.3" and dialog._key.text() == "" and "xAI" in dialog._privacy.text()
+    dialog._key.setText(" xai-2 ")
+    dialog._model.setCurrentText("grok-4.7")
+    dialog._ai_on.setChecked(True)
+    dialog._corrections.setChecked(True)
     dialog._auto_summary.setChecked(True)
-    dialog._key.setText(" sk-ant-new ")
     dialog._prompt.edit.setPlainText("Decisions and action items only.")
-    assert dialog._prompt.reset.isEnabled()
     dialog.accept()
-    assert summary.is_automatic(db) and summary.load_key(data) == "sk-ant-new"
+    assert summary.is_automatic(db) and corrections.is_automatic(db)
+    assert ai.choice(db, data) == ai.Choice("xai", "https://api.x.ai/v1", "grok-4.7", "xai-2")
+    assert ai.load_key(data, "anthropic") == "sk-ant-1"  # both keys kept
     assert summary.prompt(db) == "Decisions and action items only."
 
     again = SettingsDialog(db)
-    assert again._summaries.isChecked() and again._auto_summary.isChecked() and again._remove_key.isEnabled()
-    assert again._key.text() == ""  # a saved key is never shown
+    assert again._service.currentText() == "Grok (xAI)" and again._model.currentText() == "grok-4.7"
+    assert again._remove_key.isEnabled() and again._key.text() == ""  # a saved key is never shown
     again._prompt.reset.click()
-    assert again._prompt.text() == summary.DEFAULT_PROMPT
     again.accept()
     assert not summary.has_own_prompt(db)
 
 
-def test_settings_will_not_switch_summaries_on_without_a_key(qapp, db, data, monkeypatch):
+def test_settings_other_service_needs_a_web_address(qapp, db, data, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *args: warnings.append(args[2])))
+    dialog = SettingsDialog(db)
+    dialog._ai_on.setChecked(True)
+    dialog._service.setCurrentIndex(dialog._service.findData("custom"))
+    assert dialog._service_form.isRowVisible(1)
+    dialog._model.setCurrentText("llama3")
+    dialog.accept()
+    assert "web address" in warnings[0] and not summary.is_on(db)
+    dialog._address.setText("http://localhost:11434/v1")
+    dialog.accept()  # Ollama on this computer needs no key
+    assert summary.ready(db, data) and ai.choice(db, data).base_url == "http://localhost:11434/v1"
+
+
+def test_settings_will_not_switch_on_without_a_key(qapp, db, data, monkeypatch):
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *args: warnings.append(args[1])))
     dialog = SettingsDialog(db)
-    dialog._summaries.setChecked(True)
+    dialog._ai_on.setChecked(True)
     dialog.accept()
-    assert warnings == ["Anthropic API key"] and not summary.is_on(db)
+    assert warnings == ["AI service"] and not summary.is_on(db)
 
 
-def test_settings_remove_the_key(qapp, db, data):
+def test_settings_remove_the_key_of_the_service_shown(qapp, db, data):
     switch_on(db, data)
+    ai.save_key(data, "openai", "sk-o")
     dialog = SettingsDialog(db)
     dialog._remove_key.click()
-    assert summary.load_key(data) is None and not dialog._remove_key.isEnabled()
+    assert ai.load_key(data, "anthropic") is None and ai.load_key(data, "openai") == "sk-o"
+    assert not dialog._remove_key.isEnabled()
 
 
-def test_settings_test_the_key_in_the_background(qapp, db, data, monkeypatch):
-    checked = []
-    monkeypatch.setattr(summary, "check_key", lambda key, client=None: checked.append(key))
+def test_settings_test_the_key_and_load_models_in_the_background(qapp, db, data, monkeypatch):
+    asked = []
+    monkeypatch.setattr(ai, "check", lambda chosen, client=None: asked.append(("check", chosen.model, chosen.key)))
+    monkeypatch.setattr(ai, "list_models", lambda chosen, client=None: ["gpt-6.1-terra", "gpt-6.2-sol"])
     dialog = SettingsDialog(db)
-    dialog._key.setText("sk-ant-try")
+    dialog._service.setCurrentIndex(dialog._service.findData("openai"))
+    dialog._key.setText("sk-try")
     dialog._start_key_check()
-    dialog._key_worker.wait(5000)
+    dialog._ai_worker.wait(5000)
     QApplication.processEvents()
-    assert checked == ["sk-ant-try"] and "works" in dialog._key_status.text()
+    assert asked == [("check", "gpt-6.1-terra", "sk-try")] and "works" in dialog._key_status.text()
+    dialog._start_model_list()
+    dialog._ai_worker.wait(5000)
+    QApplication.processEvents()
+    assert [dialog._model.itemText(i) for i in range(dialog._model.count())] == ["gpt-6.1-terra", "gpt-6.2-sol"]
+    assert "2 models" in dialog._key_status.text()
+
+
+def test_settings_section_is_present(qapp, db):
+    dialog = SettingsDialog(db)
+    assert any(label.text() == "AI SUMMARIES AND CORRECTIONS (OPTIONAL)" for label in dialog.findChildren(QLabel))
+
+
+# ---------------------------------------------------------------- the prompt editor and the summary
 
 
 def test_the_prompt_editor_resets_to_the_default(qapp):
@@ -448,10 +360,10 @@ def test_the_prompt_dialog_saves_the_prompt(qapp, db):
     assert summary.prompt(db) == "Three bullet points."
 
 
-def test_the_summary_button_shows_only_when_summaries_are_on(qapp, db, data, tmp_path):
+def test_the_summary_button_shows_only_when_the_service_is_on(qapp, db, data, tmp_path):
     folder = make_meeting(tmp_path)
-    service = service_for(db, data, FakeClient())
-    view = TranscriptView(db, summaries=service)
+    service = service_for(db, data, FakeClaude())
+    view = TranscriptView(db, ai_service=service)
     view.open(str(folder))
     assert view._buttons["summary"].isHidden()
     switch_on(db, data)
@@ -463,9 +375,10 @@ def test_the_summary_button_shows_only_when_summaries_are_on(qapp, db, data, tmp
 def test_the_summary_dialog_summarises_shows_and_copies(qapp, db, data, tmp_path):
     switch_on(db, data)
     folder = make_meeting(tmp_path)
-    service = service_for(db, data, FakeClient())
+    service = service_for(db, data, FakeClaude(answer=ANSWER))
     dialog = SummaryDialog(MeetingTranscript(folder), db, service, "Thu 11 Dec 2026, 09:30")
     assert dialog.buttons["summarise"].text() == "Summarise" and not dialog.buttons["copy"].isEnabled()
+    assert "Anthropic" in dialog.status.text()
     dialog.buttons["summarise"].click()
     assert "The budget was agreed." in dialog.view.toPlainText()
     assert dialog.buttons["summarise"].text() == "Summarise again" and dialog.buttons["copy"].isEnabled()
@@ -477,20 +390,29 @@ def test_the_summary_dialog_summarises_shows_and_copies(qapp, db, data, tmp_path
     # The app on Windows does not (checked); clearing it here keeps the test run's exit clean.
     clipboard.clear()
 
-    MeetingTranscript(folder).set_text(0, "Shall we agree the whole budget?")
-    reopened = SummaryDialog(MeetingTranscript(folder), db, service)
+    transcript = MeetingTranscript(folder)
+    transcript.set_word_suggestions({1: [{"wrong": "Pria", "right": "Priya", "reason": ""}]}, "m")
+    waiting = SummaryDialog(transcript, db, service)
+    assert "Suggested word corrections are waiting" in waiting.status.text()
+    waiting.done(0)
+
+    transcript.accept_word_suggestion(1, 0)
+    reopened = SummaryDialog(transcript, db, service)
     assert "changed since" in reopened.status.text()
     reopened.done(0)
     dialog.done(0)
 
 
-def test_the_summary_dialog_says_when_summaries_are_off(qapp, db, data, tmp_path):
+def test_the_summary_dialog_says_when_the_service_is_off(qapp, db, data, tmp_path):
     folder = make_meeting(tmp_path)
-    dialog = SummaryDialog(MeetingTranscript(folder), db, service_for(db, data, FakeClient()))
-    assert "Summaries are off" in dialog.status.text() and not dialog.buttons["summarise"].isEnabled()
+    dialog = SummaryDialog(MeetingTranscript(folder), db, service_for(db, data, FakeClaude()))
+    assert "The AI service is off" in dialog.status.text() and not dialog.buttons["summarise"].isEnabled()
     dialog.done(0)
 
 
-def test_settings_section_is_present(qapp, db):
-    dialog = SettingsDialog(db)
-    assert any(label.text() == "MEETING SUMMARIES (OPTIONAL)" for label in dialog.findChildren(settings_module.QLabel))
+def test_openai_errors_reach_the_summary_too(qapp, db, data, tmp_path):
+    switch_on(db, data, service="openai")
+    folder = make_meeting(tmp_path)
+    service = service_for(db, data, FakeOpenAI(error=status_error(openai, "RateLimitError", 429)))
+    service.request(SUMMARY, str(folder))
+    assert "OpenAI is busy" in service.errors[(SUMMARY, str(folder))]

@@ -20,10 +20,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import summary
+from app import ai, summary
 from app.store.transcript import MeetingTranscript
 
-from .summaries import SummaryService
+from .ai_service import SUMMARY, AIService
 from .widgets import FlowLayout, note
 
 
@@ -97,7 +97,7 @@ class PromptDialog(QDialog):
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(10)
         layout.addWidget(heading)
-        layout.addWidget(note("Claude reads the transcript, then these instructions. Used for every summary from now on."))
+        layout.addWidget(note("The AI reads the transcript, then these instructions. Used for every summary from now on."))
         layout.addWidget(self.editor, 1)
         layout.addWidget(buttons)
 
@@ -107,7 +107,7 @@ class PromptDialog(QDialog):
 
 
 class SummaryDialog(QDialog):
-    def __init__(self, transcript: MeetingTranscript, db, service: SummaryService, title: str = "", parent: QWidget | None = None):
+    def __init__(self, transcript: MeetingTranscript, db, service: AIService, title: str = "", parent: QWidget | None = None):
         super().__init__(parent)
         self._transcript = transcript
         self._folder = str(transcript.folder)
@@ -180,16 +180,16 @@ class SummaryDialog(QDialog):
         self.status.style().polish(self.status)
         self.status.setText(text)
 
-    def _changed(self, folder: str, *_) -> None:
-        if folder == self._folder:
+    def _changed(self, kind: str, folder: str, *_) -> None:
+        if folder == self._folder:  # a word check matters too: its suggestions are mentioned here
             self.show_state()
 
     def show_state(self) -> None:
         """Show the saved summary, and say where things stand."""
         saved = summary.saved(self._transcript.folder)
         ready = self._service.ready()
-        busy = self._service.busy(self._folder)
-        error = self._service.errors.get(self._folder)
+        busy = self._service.busy(SUMMARY, self._folder)
+        error = self._service.errors.get((SUMMARY, self._folder))
         if saved:
             self.view.setMarkdown(saved.text)
         else:
@@ -199,27 +199,32 @@ class SummaryDialog(QDialog):
         self.buttons["copy"].setEnabled(saved is not None)
 
         if not ready:
-            self._say("Summaries are off. To use them, switch them on and add an Anthropic API key under Settings.", "warn")
-        elif busy and self._service.waiting_behind(self._folder):
-            self._say("Waiting for another meeting's summary to finish…")
+            self._say("The AI service is off or not set up. Switch it on, and choose a service and add its key, under Settings.", "warn")
+        elif busy and self._service.waiting_behind(SUMMARY, self._folder):
+            self._say("Waiting for the AI service to finish another request…")
         elif busy:
-            self._say(f"{summary.MODEL_NAME} is writing the summary. A long meeting takes a minute or two.")
+            self._say(f"{self._service.model_name()} is writing the summary. A long meeting takes a minute or two.")
         elif error:
             self._say(error, "warn")
         elif saved:
-            text = f"Written by {summary.MODEL_NAME} on {made_when(saved.made_at)}"
+            text = f"Written by {ai.model_name(saved.model)} on {made_when(saved.made_at)}"
             text += ", with your own prompt." if saved.own_prompt else "."
             if summary.is_stale(saved, summary.transcript_text(self._transcript)):
                 self._say(f"{text} The transcript has changed since. Summarise again to include the changes.", "warn")
+            elif self._transcript.has_word_suggestions():
+                self._say(
+                    f"{text} Suggested word corrections are waiting on the transcript. Accept or keep them, "
+                    "then Summarise again to include them.", "warn",
+                )
             else:
                 self._say(f"{text} Check it against the transcript before you send it on.")
         elif summary.is_pending(self._transcript.folder):
             self._say("Waiting to be summarised when the computer is online.")
         else:
-            self._say("Summarise sends the transcript's text to Anthropic, and Claude writes the summary.")
+            self._say(f"Summarise sends the transcript's text to {self._service.company()}, and {self._service.model_name()} writes the summary.")
 
     def summarise(self) -> None:
-        self._service.request(self._folder)
+        self._service.request(SUMMARY, self._folder)
         self.show_state()
 
     def edit_prompt(self) -> None:

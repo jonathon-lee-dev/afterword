@@ -24,7 +24,7 @@ ICON_SHARE = 0.62  # the icon's size, against the height of a line of the badge'
 
 # The meeting list's states, then the transcript's flags: a voice in doubt, people talking over each
 # other, and words the speech engine was unsure of.
-ICONS = ("dot", "ring", "clock", "spinner", "check", "alert", "user", "people", "help")
+ICONS = ("dot", "ring", "clock", "spinner", "check", "alert", "user", "people", "help", "pencil")
 ANIMATED_ICONS = {"dot", "spinner"}  # the two that move: give them a phase that runs from 0 to 1
 
 
@@ -181,4 +181,13 @@ def draw_icon(painter: QPainter, icon: str, centre: QPointF, size: float, ink: Q
         mark.setWeight(QFont.Weight.Bold)
         painter.setFont(mark)
         painter.drawText(box.adjusted(-size, -size, size, size), Qt.AlignmentFlag.AlignCenter, "?")
+    elif icon == "pencil":  # words the AI suggests writing differently: a pencil, point down to the left
+        along, across = QPointF(0.7071, -0.7071), QPointF(0.7071, 0.7071)  # up the pencil, and across it
+        tip = QPointF(box.left() + size * 0.1, box.bottom() - size * 0.1)
+        width = size * 0.26
+
+        def at(up: float, side: float) -> QPointF:
+            return tip + along * (size * up) + across * (width * side)
+
+        painter.drawPolygon([tip, at(0.32, 0.5), at(1.0, 0.5), at(1.0, -0.5), at(0.32, -0.5)])
     painter.restore()

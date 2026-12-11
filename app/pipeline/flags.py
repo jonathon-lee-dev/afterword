@@ -9,6 +9,8 @@ from .types import SpeakerSegment, Turn
 LOW_CONFIDENCE = "low-confidence"
 CROSSTALK = "crosstalk"
 SPEAKER_DOUBT = "speaker-doubt"
+# Set by the app, not the pipeline: the AI service suggested a correction to words in the line (app/corrections.py).
+SUGGESTED_WORDS = "suggested-words"
 
 # A word the speech model gave less than this probability counts as doubtful.
 # A starting value: on the synthetic test recordings it marks about three words

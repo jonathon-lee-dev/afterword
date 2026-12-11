@@ -1,21 +1,18 @@
-"""A summary of a meeting's transcript, written by Claude Sonnet through the Anthropic API.
+"""A summary of a meeting's transcript, written by the AI service chosen under Settings (app/ai.py).
 
-Off until the user switches it on and saves an Anthropic API key under Settings. Then:
+Off until the user switches the AI service on under Settings. Then:
 
 - the Summary button on a transcript sends the transcript's text, as it is now with the
-  user's corrections, to Claude with the user's prompt, and keeps the answer in the meeting's
-  folder (summary.json);
-- with "Summarise automatically" also on, each meeting that finishes processing is marked as
-  waiting (a summary.pending file in its folder) and summarised as soon as the computer is
-  online. app/ui/summaries.py watches the connection.
+  user's corrections, with the user's prompt, and keeps the answer in the meeting's folder
+  (summary.json);
+- with "automatically" also on, each meeting that finishes processing is marked as waiting
+  (a summary.pending file in its folder) and summarised as soon as the computer is online.
+  app/ui/ai_service.py watches the connection.
 
-Only the transcript's text goes to Anthropic: the heading (date, length, who spoke), the
-meeting's subject and attendees if known, and the lines. Recordings and voiceprints never
-leave the computer. The prompt is the user's to change; DEFAULT_PROMPT is used until they do,
-and Reset puts it back.
-
-The API key is kept in an encrypted file in the app's data folder (app/store/protected.py),
-never in the database.
+Only the transcript's text is sent: the heading (date, length, who spoke), the meeting's
+subject and attendees if known, and the lines. Recordings and voiceprints never leave the
+computer. The prompt is the user's to change; DEFAULT_PROMPT is used until they do, and Reset
+puts it back.
 
 Nothing here touches the database or Qt, so the request can run on a background thread:
 callers read the settings first and pass in what is needed.
@@ -27,29 +24,17 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
+from app import ai
 from app.store.paths import TRANSCRIPT_JSON
-from app.store.protected import read_private, write_private
 
-MODEL = "claude-sonnet-5-5"
-MODEL_NAME = "Claude Sonnet 5.5"
-MAX_TOKENS = 16000
-# How hard Claude thinks before it writes. A summary is reading and condensing, which "medium"
-# does well; it keeps the answer quicker and cheaper than the model's default, "high".
-EFFORT = "medium"
-TIMEOUT_SECONDS = 300  # a long meeting's summary takes a minute or two; this leaves room
+SummaryError = ai.AIError  # the name the summary code has always used
 
-# If Claude Sonnet declines a request for policy reasons (a false alarm on, say, a meeting that
-# discusses a cyber-security incident), the API tries the model's standard fallback in the same
-# call, instead of returning no summary.
-FALLBACK_BETA = "server-side-fallback-2026-07-01"
-
-# Settings (the settings table)
-ENABLED_SETTING = "summary_enabled"  # "1": the Summary button, and summaries at all
-AUTO_SETTING = "summary_auto"  # "1": summarise each new transcript once the computer is online
+# Settings (the settings table). The first two cover the word corrections too (app/corrections.py).
+ENABLED_SETTING = "summary_enabled"  # "1": the AI service is switched on
+AUTO_SETTING = "summary_auto"  # "1": new transcripts are summarised (and checked) once the computer is online
 PROMPT_SETTING = "summary_prompt"  # the user's own prompt; empty or missing means DEFAULT_PROMPT
 
-# Files: the key in the app's data folder, the rest in each meeting's folder.
-KEY_FILE = "anthropic-key.bin"
+# Files in each meeting's folder.
 SUMMARY_JSON = "summary.json"
 PENDING_FILE = "summary.pending"
 
@@ -83,22 +68,6 @@ Keep it concise and factual. Use only what is in the transcript: add no informat
 or advice of your own, and leave out small talk."""
 
 
-class SummaryError(Exception):
-    """No summary: the message says why, in words for the user.
-
-    `try_later` is True when the cause may pass on its own (no connection, Anthropic busy), so a
-    meeting waiting for its summary keeps waiting and is tried again soon. `final` is True when
-    asking again would get the same answer (an empty transcript, Claude declining), so it stops
-    waiting. Otherwise the user has something to fix, such as the key, and it is tried again the
-    next time the app starts, the connection changes or Settings are saved.
-    """
-
-    def __init__(self, message: str, try_later: bool = False, final: bool = False):
-        super().__init__(message)
-        self.try_later = try_later
-        self.final = final
-
-
 @dataclass(frozen=True)
 class Summary:
     text: str
@@ -117,6 +86,11 @@ def is_on(db) -> bool:
 
 def is_automatic(db) -> bool:
     return is_on(db) and db.get_setting(AUTO_SETTING, "0") == "1"
+
+
+def ready(db, data_dir: Path) -> bool:
+    """Switched on, with a service set up to send to."""
+    return is_on(db) and ai.configured(db, data_dir)
 
 
 def prompt(db) -> str:
@@ -139,39 +113,11 @@ def reset_prompt(db) -> None:
     db.set_setting(PROMPT_SETTING, "")
 
 
-# ---------------------------------------------------------------- the API key
-
-
-def load_key(data_dir: Path) -> str | None:
-    saved = read_private(Path(data_dir) / KEY_FILE)
-    if saved is None:
-        return None
-    key = saved.decode("utf-8", errors="replace").strip()
-    return key or None
-
-
-def save_key(data_dir: Path, key: str) -> None:
-    write_private(Path(data_dir) / KEY_FILE, key.strip().encode("utf-8"))
-
-
-def forget_key(data_dir: Path) -> None:
-    (Path(data_dir) / KEY_FILE).unlink(missing_ok=True)
-
-
-def has_key(data_dir: Path) -> bool:
-    return load_key(data_dir) is not None
-
-
-def ready(db, data_dir: Path) -> bool:
-    """Switched on, with a key to send."""
-    return is_on(db) and has_key(data_dir)
-
-
 # ---------------------------------------------------------------- what is sent
 
 
 def transcript_text(transcript) -> str:
-    """What Claude reads: the export's heading and lines, after the meeting's subject and the
+    """What the model reads: the export's heading and lines, after the meeting's subject and the
     names of the people invited when they are known (they help with names the speech engine got wrong)."""
     meeting = transcript.meeting or {}
     extra = []
@@ -192,89 +138,19 @@ def text_sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def request(text: str, prompt_text: str) -> dict:
-    """The Messages API request: the transcript first, then the instructions, as Anthropic
-    recommends for a long document."""
-    return {
-        "model": MODEL,
-        "max_tokens": MAX_TOKENS,
-        "output_config": {"effort": EFFORT},
-        "betas": [FALLBACK_BETA],
-        "fallbacks": "default",
-        "messages": [
-            {
-                "role": "user",
-                "content": f"<transcript>\n{text.strip()}\n</transcript>\n\n{prompt_text.strip()}",
-            }
-        ],
-    }
+def content(text: str, prompt_text: str) -> str:
+    """The transcript first, then the instructions, as the model makers recommend for a long document."""
+    return f"<transcript>\n{text.strip()}\n</transcript>\n\n{prompt_text.strip()}"
 
 
-def make_client(key: str):
-    import anthropic
-
-    # The key is passed in, so a key in the environment or an `ant auth login` on this computer is not used instead.
-    return anthropic.Anthropic(api_key=key, timeout=TIMEOUT_SECONDS, max_retries=2)
-
-
-def _error(error: Exception) -> SummaryError:
-    """An SDK error, in words for the user."""
-    import anthropic
-
-    if isinstance(error, anthropic.AuthenticationError):
-        return SummaryError("Anthropic did not accept the API key. Check it under Settings.")
-    if isinstance(error, anthropic.PermissionDeniedError):
-        return SummaryError(f"This API key is not allowed to use {MODEL_NAME}. Check the key's workspace in the Claude Console.")
-    if isinstance(error, anthropic.NotFoundError):
-        return SummaryError(f"{MODEL_NAME} is not available to this API key.")
-    if isinstance(error, anthropic.RateLimitError):
-        return SummaryError("Anthropic is busy, or the account's usage limit was reached. It will try again later.", try_later=True)
-    if isinstance(error, anthropic.BadRequestError):
-        # For example "Your credit balance is too low": Anthropic's own words say what to do.
-        return SummaryError(f"Anthropic refused the request: {error.message}")
-    if isinstance(error, anthropic.APIStatusError):
-        return SummaryError(f"Anthropic's service had a problem (error {error.status_code}). It will try again later.", try_later=True)
-    if isinstance(error, anthropic.APIConnectionError):  # includes a timeout
-        return SummaryError("Could not reach Anthropic. Check the internet connection. It will try again when online.", try_later=True)
-    return SummaryError(f"The summary could not be made ({type(error).__name__}: {error}).")
-
-
-def summarise(text: str, prompt_text: str, key: str, client=None) -> str:
-    """Ask Claude for the summary. Raises SummaryError. Goes online; run it off the window's thread."""
-    import anthropic
-
+def summarise(text: str, prompt_text: str, chosen: ai.Choice, client=None) -> str:
+    """Ask the chosen service for the summary. Raises SummaryError. Goes online: run it off the window's thread."""
     if not text.strip():
         raise SummaryError("The transcript has no lines to summarise.", final=True)
-    if not key:
-        raise SummaryError("No Anthropic API key is saved. Add one under Settings.")
-    client = client or make_client(key)
-    try:
-        # Streamed, so a long answer is not cut off by a request timeout.
-        with client.beta.messages.stream(**request(text, prompt_text)) as stream:
-            message = stream.get_final_message()
-    except anthropic.APIError as error:
-        raise _error(error) from error
-    if message.stop_reason == "refusal":
-        raise SummaryError("Claude declined to summarise this transcript.", final=True)
-    answer = "".join(block.text for block in message.content if block.type == "text").strip()
-    if not answer:
-        raise SummaryError("Claude's answer was empty. Try again.", try_later=True)
-    if message.stop_reason == "max_tokens":
+    answer, cut_off = ai.complete(chosen, content(text, prompt_text), client=client)
+    if cut_off:
         answer += "\n\n*(The summary was cut off because it reached its length limit.)*"
     return answer
-
-
-def check_key(key: str, client=None) -> None:
-    """Check that the key works and can use the model, without spending anything. Raises SummaryError."""
-    import anthropic
-
-    client = client or make_client(key)
-    try:
-        client.models.retrieve(MODEL)
-    except anthropic.APIConnectionError as error:
-        raise SummaryError("Could not reach Anthropic. Check the internet connection, then test again.") from error
-    except anthropic.APIError as error:
-        raise _error(error) from error
 
 
 # ---------------------------------------------------------------- saved summaries
@@ -299,8 +175,8 @@ def save(folder: Path, summary: Summary) -> bool:
     return True
 
 
-def new_summary(text: str, answer: str, own_prompt: bool) -> Summary:
-    return Summary(answer, MODEL, datetime.now().astimezone().isoformat(timespec="seconds"), text_sha(text), own_prompt)
+def new_summary(text: str, answer: str, own_prompt: bool, model: str) -> Summary:
+    return Summary(answer, model, datetime.now().astimezone().isoformat(timespec="seconds"), text_sha(text), own_prompt)
 
 
 def is_stale(summary: Summary, text: str) -> bool:
