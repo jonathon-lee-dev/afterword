@@ -201,6 +201,8 @@ The pipeline runs as a child process (`python -m app.pipeline <meeting folder>`)
 - **A full hour (F1).** Write to disk continuously, flush every few seconds, and stop the laptop sleeping while recording (`SetThreadExecutionState` on Windows, a `caffeinate` child process on Mac). If the app crashes, the partial files remain and can be processed.
 - **Attendee names (D4).** A text box on the recording screen takes names, one per line, saved to `meeting.json`.
 - **Speaker count (F4).** On Stop in board-room mode, a small prompt asks how many people spoke. It can be left blank. As built, the prompt also appears in own-device mode, asking how many other people spoke on the call. The first real test call showed why: with no count, one remote person came back as three voices.
+  - Measured on the synthetic test meetings (9 Dec 2026), each processed three ways: with the count, with attendee names only, and with neither. Word error never changed. With names only, every result was identical to the count's. With neither, the 2-minute Teams call split one remote voice in two; the 2-minute and 61-minute board-room meetings came out identical (61 minutes: 3.5% word error, 3.2% of words under the wrong speaker, 5 of 5 voices). Synthetic voices split less than real ones.
+  - As built after that: a setting, off by default, asks the question only when it helps. It is then skipped when attendee names were typed in (on a call, names other than the owner's), and after a board-room meeting of 15 minutes or more. A call with no other names is always asked, because a count of 1 skips speaker separation, about 0.8 times the recording length.
 
 ## 7. Processing pipeline (F4, F5, F6, F10)
 

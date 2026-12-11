@@ -25,8 +25,14 @@ from app.ui import export_dialog as export_module
 from app.ui import main_window as main_module
 from app.ui.process_dialog import ProcessDialog, length_text
 from app.ui.processing import describe, estimate_text, pipeline_python, recording_seconds
+from app.ui.record_view import (
+    COUNT_WHEN_NEEDED_SETTING,
+    SHORT_MEETING_SECONDS,
+    count_needed,
+    parse_names,
+    parse_speaker_count,
+)
 from app.ui.record_view import live_feed as _real_live_feed
-from app.ui.record_view import parse_names, parse_speaker_count
 from app.ui import transcript_view as transcript_module
 from app.ui import consent
 from app.ui import settings_dialog as settings_module
@@ -212,6 +218,45 @@ def test_record_then_stop_writes_the_meeting_folder_and_starts_processing(window
     assert sf.info(os.path.join(folder, "mic.flac")).duration == pytest.approx(sf.info(os.path.join(folder, "system.flac")).duration, abs=0.05)
     assert [m.status for m in window.db.meetings()] == ["recorded"]
     assert not view.is_recording and view._button.text() == "Record"
+
+
+def test_the_count_is_needed_only_without_names_after_a_call_or_a_short_meeting():
+    hour, short = 3600.0, 120.0
+    # Names typed in: never needed. On a call, the owner's own name does not count.
+    assert not count_needed("own-laptop", ["Alex", "Priya"], "Alex", short)
+    assert not count_needed("board-room", ["Alex", "Priya"], "Alex", short)
+    # No other names after a call: asked, however long, as it may be one-to-one.
+    assert count_needed("own-laptop", [], "Alex", hour)
+    assert count_needed("own-laptop", ["Alex"], "Alex", hour)
+    # No names in the board room: asked only after a short meeting.
+    assert count_needed("board-room", [], "Alex", short)
+    assert not count_needed("board-room", [], "Alex", hour)
+    assert not count_needed("board-room", [], "Alex", SHORT_MEETING_SECONDS)
+
+
+def test_the_count_is_asked_every_time_unless_switched_to_only_when_it_helps(window, monkeypatch):
+    # Off by default, it is asked even with names typed in (see the record-then-stop test above).
+    view = window.record_view
+    view._names.setPlainText("Priya\nTom")
+    assert view._should_ask_count(3600.0)
+
+    dialog = SettingsDialog(window.db)
+    assert not dialog._count_when_needed.isChecked()
+    dialog._count_when_needed.setChecked(True)
+    dialog.accept()
+    assert window.db.get_setting(COUNT_WHEN_NEEDED_SETTING) == "1"
+
+    # Switched on, a call with names typed in is not asked about, and no count is written.
+    asked, folders = [], []
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: asked.append(1) or ("2", True)))
+    monkeypatch.setattr(window, "process", folders.append)
+    view.start()
+    view.stop()
+    assert asked == []
+    assert json.loads(Path(folders[0], "meeting.json").read_text(encoding="utf-8"))["speaker_count"] is None
+
+    view._names.setPlainText("")
+    assert view._should_ask_count(3600.0)  # a call with no names may be one-to-one: asked
 
 
 def _watch(window, monkeypatch):
