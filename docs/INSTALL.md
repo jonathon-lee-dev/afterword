@@ -56,28 +56,19 @@ It also appears as **Afterword** in Task Manager's **Startup apps** list, where 
 3. Click **Check microphone** and talk for five seconds as you would in the meeting. It tells you if the sound is too quiet, too loud or too noisy.
 4. For a Teams call, check **Computer sound from**. It must be the device you hear Teams through. If you use a headset, pick the headset.
 5. Optional: type the attendees' names, one per line. They become one-click choices later.
-6. Click **Record**. A reminder asks you to tell everyone they are being recorded. Recording starts when you confirm.
+6. Click **Record**. Recording starts at once.
 7. Leave the app running during the meeting. The clock counts up, and the two level traces above it should move when people talk.
 8. Click **Stop** at the end. It asks how many people spoke: everyone in the room for a board-room meeting, or the other people on the call (not you) for a Teams call. Enter the number if you know it. Without it, the app sometimes splits one person into two or three voices. A call with one other person is also processed much faster when you say so. To be asked only when it helps, open **Settings** and tick the box under **After recording**: the question is then skipped when you typed in attendee names, and after a board-room meeting of 15 minutes or more.
 
 ### Teams meetings are noticed for you
 
-While Afterword is running, open or in the notification area, it notices when you join a Teams meeting. Its window comes forward with the same reminder, headed **A Teams meeting has started**.
+While Afterword is running, open or in the notification area, it notices when you join a Teams meeting and starts recording by itself.
 
-- Click **I've told them. Start recording** to record, or **Don't record** to leave this meeting alone. Nothing is recorded until you confirm.
+- A note in the corner of the screen says **Afterword is recording this meeting** for ten seconds. It does not take the focus from Teams. Click **Stop** on it to leave this meeting unrecorded.
 - Check the meeting type, microphone and **Computer sound from** before the meeting, because the recording uses whatever is chosen at that moment.
 - When you leave the meeting, the recording stops by itself and asks how many people spoke.
 - A recording you started yourself with **Record** is never stopped for you.
 - To turn this off, open **Settings** and untick the box under **Teams meetings**.
-
-### Recording without the reminder
-
-If everyone in your meetings is always told beforehand, for example by a line in every meeting invite, you can skip the reminder:
-
-1. Open **Settings**. Under **Recording reminder**, tick the box and write how your attendees are told. **Copy a sample invite line** puts a sample sentence for your invites on the clipboard.
-2. Click **Save** and confirm. The app asks once, when you switch it on.
-
-From then on, recording starts as soon as you click **Record** or a Teams meeting starts. A note in the corner of the screen says so for ten seconds and has a **Stop** button. It does not take the focus from Teams. Nothing joins the call, so attendees only know they are recorded if you have told them. In some states, such as New South Wales, everyone must agree to be recorded. Check with your manager or privacy contact before using this in meetings with people outside your organisation. To bring the reminder back, untick the box.
 
 This works with the Teams app on Windows. It does not notice Teams in a web browser, or meetings in other apps.
 

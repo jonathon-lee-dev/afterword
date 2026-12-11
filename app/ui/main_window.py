@@ -49,7 +49,6 @@ from app.store.transcript import MeetingTranscript
 
 from . import teams_naming, theme
 from .badges import draw_badge
-from .consent import withdraw_offer
 from .process_dialog import ask_to_process
 from .processing import ProcessingView
 from .record_view import COUNT_PROMPTS, MODE_LABELS, RecordView, parse_speaker_count
@@ -753,16 +752,13 @@ class MainWindow(QMainWindow):
     def _meeting_started(self) -> None:
         if self.record_view.is_recording:
             return
-        # The reminder is the offer: nothing is recorded until the user acknowledges it (F2).
-        # With automatic recording there is nothing to answer, so the window stays behind Teams.
-        if not self.record_view.records_automatically:
-            self._bring_forward()
+        # Recording starts without a question, so the window stays behind Teams;
+        # a note in the corner of the screen says it has started (recording_notice.py).
         self.record_view.start(detected=True)
         if self.record_view.is_recording:
             self.show_record()
 
     def _meeting_ended(self) -> None:
-        withdraw_offer()
         if not (self.record_view.is_recording and self.record_view.detected):
             return  # a recording the user started by hand is theirs to stop
         self._bring_forward()
@@ -931,7 +927,7 @@ class MainWindow(QMainWindow):
             self.record_view.stop()
         else:
             self.show_record()
-            self.record_view.start()  # shows the reminder first, as Record does
+            self.record_view.start()
 
     def _open_ready(self) -> None:
         folder, self._ready_folder = self._ready_folder, None

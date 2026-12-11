@@ -58,7 +58,6 @@ def _stand_ins() -> None:
     record_module.input_devices = lambda: [Device("Headset (USB Audio Device)", True), Device("Microphone Array (Realtek Audio)", False)]
     record_module.system_capture = _FakeSystem
     record_module.MicSource = _FakeSource
-    record_module.confirm_recording = lambda parent=None, detected=False: True
     QInputDialog.getText = staticmethod(lambda *a, **k: ("3", True))  # "how many people spoke?"
 
 

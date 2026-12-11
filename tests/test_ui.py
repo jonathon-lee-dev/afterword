@@ -34,7 +34,7 @@ from app.ui.record_view import (
 )
 from app.ui.record_view import live_feed as _real_live_feed
 from app.ui import transcript_view as transcript_module
-from app.ui import consent
+from app.ui import recording_notice
 from app.ui import settings_dialog as settings_module
 from app.ui.settings_dialog import SettingsDialog
 from app.ui import tray as tray_module
@@ -93,7 +93,6 @@ def window(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(record_module, "live_feed", lambda db, folder, mode, engine="parakeet": None)  # no live worker in these tests
     monkeypatch.setattr(people_module, "input_devices", lambda: [Device("Laptop mic", True), Device("Table mic", False)])
     monkeypatch.setattr(people_module, "MicSource", _FakeSource)
-    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: True)
     # Every "how many people spoke?" prompt is answered with 1.
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *args, **kwargs: ("1", True)))
     main = MainWindow()
@@ -185,14 +184,14 @@ def test_record_view_lists_devices_and_remembers_the_microphone_per_mode(window)
     assert view._mic.currentData() == "Laptop mic"
 
 
-def test_the_reminder_shows_every_time_and_nothing_records_until_it_is_acknowledged(window, monkeypatch):
+def test_record_starts_at_once_without_a_question_or_a_note(window, monkeypatch):
+    monkeypatch.setattr(window, "process", lambda folder: None)
     asked = []
-    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: asked.append(1) and False)
-    for _ in range(5):
-        window.record_view.start()
-    assert len(asked) == 5
-    assert not window.record_view.is_recording
-    assert window.db.meetings() == []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: asked.append(box.text()))
+    window.record_view.start()
+    assert window.record_view.is_recording and asked == []
+    assert recording_notice._notice is None  # the user pressed Record, so there is nothing to say
+    window.record_view.stop()
 
 
 def test_record_then_stop_writes_the_meeting_folder_and_starts_processing(window, monkeypatch):
@@ -273,35 +272,39 @@ def _watch(window, monkeypatch):
     return state, poll
 
 
-def test_a_teams_meeting_is_offered_with_the_reminder_and_stopped_when_it_ends(window, monkeypatch):
-    processed, asked = [], []
+def test_a_teams_meeting_is_recorded_without_a_question_and_stopped_when_it_ends(window, monkeypatch):
+    processed, asked, forward = [], [], []
     monkeypatch.setattr(window, "process", processed.append)
-    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: asked.append(detected) or True)
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: asked.append(box.text()))
     teams, poll = _watch(window, monkeypatch)
+    monkeypatch.setattr(window, "_bring_forward", lambda: forward.append(1))
 
     poll()
-    assert asked == [] and not window.record_view.is_recording  # no meeting, nothing offered
+    assert not window.record_view.is_recording  # no meeting, nothing recorded
 
     teams["in_meeting"] = True
     poll()
-    assert asked == [True]  # offered once, through the reminder
     assert window.record_view.is_recording and window.record_view.detected
+    assert asked == [] and forward == []  # no question, and Teams keeps the focus
+    notice = recording_notice._notice
+    assert notice is not None and notice.isVisible()  # a note says it has started
 
     teams["in_meeting"] = False
     poll()
-    assert not window.record_view.is_recording
+    assert not window.record_view.is_recording and recording_notice._notice is None
     assert processed == [window.db.meetings()[0].folder]
-    assert asked == [True]
+    assert asked == []
 
 
-def test_a_declined_meeting_is_not_recorded_and_not_offered_again(window, monkeypatch):
-    asked = []
-    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: asked.append(detected) and False)
+def test_a_meeting_stopped_from_the_note_is_not_recorded_again(window, monkeypatch):
+    monkeypatch.setattr(window, "process", lambda folder: None)
     teams, poll = _watch(window, monkeypatch)
     teams["in_meeting"] = True
-    poll(50)
-    assert asked == [True]
-    assert not window.record_view.is_recording and window.db.meetings() == []
+    poll()
+    recording_notice._notice.stop_button.click()  # the note's Stop stops the recording
+    assert not window.record_view.is_recording and recording_notice._notice is None
+    poll(50)  # the same meeting carries on
+    assert not window.record_view.is_recording and len(window.db.meetings()) == 1
 
 
 def test_a_recording_started_by_hand_is_not_stopped_when_a_meeting_ends(window, monkeypatch):
@@ -317,8 +320,7 @@ def test_a_recording_started_by_hand_is_not_stopped_when_a_meeting_ends(window, 
 
 
 def test_meeting_detection_can_be_switched_off_in_settings(window, monkeypatch):
-    asked = []
-    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: asked.append(detected) or True)
+    monkeypatch.setattr(window, "process", lambda folder: None)
     dialog = SettingsDialog(window.db)
     assert dialog._detect.isChecked()  # on unless switched off
     dialog._detect.setChecked(False)
@@ -326,12 +328,12 @@ def test_meeting_detection_can_be_switched_off_in_settings(window, monkeypatch):
     teams, poll = _watch(window, monkeypatch)
     teams["in_meeting"] = True
     poll()
-    assert asked == [] and not window.record_view.is_recording
+    assert not window.record_view.is_recording
 
-    # Switched back on while the meeting is still running, the meeting is offered.
+    # Switched back on while the meeting is still running, the meeting is recorded.
     window.db.set_setting("detect_teams", "1")
     poll()
-    assert asked == [True]
+    assert window.record_view.is_recording and window.record_view.detected
     window.record_view.stop()
 
 
@@ -506,85 +508,6 @@ def test_signing_in_to_microsoft_365_from_settings(window, monkeypatch):
     assert window.db.get_setting("graph_account") == ""
 
 
-def _record_automatically(db, notice="A line in every meeting invite"):
-    db.set_setting(consent.AUTO_RECORD_SETTING, "1")
-    db.set_setting(consent.NOTICE_SETTING, notice)
-
-
-def test_automatic_recording_skips_the_reminder_only_while_the_standing_notice_is_written_down(window, monkeypatch):
-    monkeypatch.setattr(window, "process", lambda folder: None)
-    asked = []
-    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: asked.append(detected) and False)
-    _record_automatically(window.db, notice="  ")
-    window.record_view.start()
-    assert asked == [False] and not window.record_view.is_recording  # no notice written: the reminder shows
-
-    window.db.set_setting(consent.NOTICE_SETTING, "A line in every meeting invite")
-    window.record_view.start()
-    assert asked == [False] and window.record_view.is_recording  # straight in
-    notice = consent._notice
-    assert notice is not None and notice.isVisible()
-    assert any("A line in every meeting invite" in label.text() for label in notice.findChildren(QLabel))
-
-    notice.stop_button.click()  # the notice's Stop stops the recording
-    assert not window.record_view.is_recording and consent._notice is None
-
-
-def test_a_teams_meeting_records_automatically_without_taking_the_focus(window, monkeypatch):
-    processed, asked, forward = [], [], []
-    monkeypatch.setattr(window, "process", processed.append)
-    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: asked.append(detected) or True)
-    _record_automatically(window.db)
-    teams, poll = _watch(window, monkeypatch)
-    monkeypatch.setattr(window, "_bring_forward", lambda: forward.append(1))
-
-    teams["in_meeting"] = True
-    poll()
-    assert window.record_view.is_recording and window.record_view.detected
-    assert asked == [] and forward == []  # no reminder, and Teams keeps the focus
-    assert consent._notice is not None
-
-    teams["in_meeting"] = False
-    poll()
-    assert not window.record_view.is_recording and consent._notice is None
-    assert processed == [window.db.meetings()[0].folder]
-
-
-def test_automatic_recording_is_switched_on_only_with_the_notice_written_and_a_yes(window, monkeypatch):
-    warned, agreed = [], []
-    monkeypatch.setattr(settings_module.QMessageBox, "warning", staticmethod(lambda *a, **k: warned.append(1)))
-    answer = {"yes": False}
-    monkeypatch.setattr(settings_module, "confirm_auto_record", lambda parent=None: agreed.append(1) or answer["yes"])
-
-    dialog = SettingsDialog(window.db)
-    assert not dialog._auto.isChecked()  # off unless switched on
-    dialog._auto.setChecked(True)
-    dialog.accept()
-    assert warned == [1] and agreed == []  # nothing written: not saved
-    assert not consent.auto_record_on(window.db)
-
-    dialog._notice.setText("A line in every meeting invite")
-    dialog.accept()
-    assert agreed == [1] and not dialog._auto.isChecked()  # answered no: left off
-    assert not consent.auto_record_on(window.db)
-
-    dialog._auto.setChecked(True)
-    answer["yes"] = True
-    dialog.accept()
-    assert consent.auto_record_on(window.db)
-    assert consent.standing_notice(window.db) == "A line in every meeting invite"
-
-    again = SettingsDialog(window.db)
-    assert again._auto.isChecked() and again._notice.text() == "A line in every meeting invite"
-    again.accept()
-    assert agreed == [1, 1]  # asked once per switching on, not on every save
-
-    again = SettingsDialog(window.db)
-    again._auto.setChecked(False)
-    again.accept()
-    assert not consent.auto_record_on(window.db)
-
-
 @pytest.fixture
 def tray(window, monkeypatch):
     """The window with its icon in the notification area. `tray.notes` collects the notifications' titles."""
@@ -629,9 +552,7 @@ def test_the_icon_and_a_second_copy_of_the_app_bring_the_hidden_window_back(wind
     window.hide()
 
 
-def test_a_teams_meeting_brings_the_hidden_window_back_with_the_reminder(window, tray, monkeypatch):
-    asked = []
-    monkeypatch.setattr(record_module, "confirm_recording", lambda parent=None, detected=False: asked.append(window.isVisible()) or True)
+def test_a_teams_meeting_is_recorded_while_the_window_stays_hidden(window, tray):
     state = {"in_meeting": False}
     window.watch_meetings(lambda: state["in_meeting"])
     window._meeting_timer.stop()
@@ -639,8 +560,8 @@ def test_a_teams_meeting_brings_the_hidden_window_back_with_the_reminder(window,
     state["in_meeting"] = True
     for _ in range(10):
         window._poll_meeting()
-    assert asked == [True]  # the window was in front before the reminder asked
     assert window.record_view.is_recording and tray.state == RECORDING
+    assert not window.isVisible() and recording_notice._notice is not None  # only the note says so
     window.record_view.stop()
     window.hide()
 

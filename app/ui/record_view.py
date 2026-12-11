@@ -49,7 +49,7 @@ from app.pipeline.transcribe import DEFAULT_ENGINE, ENGINE_SETTING, usable_engin
 from app.store.paths import MEETING_JSON, MEETINGS_DIR, MODELS_DIR, app_data_dir
 
 from . import theme
-from .consent import auto_record_on, confirm_recording, hide_recording_notice, show_recording_notice, standing_notice
+from .recording_notice import hide_recording_notice, show_recording_notice
 from .processing import pipeline_python
 from .widgets import LevelTrace, RecordButton, StatusPill
 
@@ -444,20 +444,12 @@ class RecordView(QWidget):
         self._button_label.setText(word)
         self._pill.show_state(recording)
 
-    @property
-    def records_automatically(self) -> bool:
-        """Recording starts without the reminder, because attendees are told another way (Settings)."""
-        return auto_record_on(self._db)
-
     def start(self, detected: bool = False) -> None:
-        """Record, once the reminder is acknowledged, or at once if recording is automatic.
+        """Record, at once and without a question.
 
-        `detected`: offered because a Teams meeting started.
+        `detected`: started because a Teams meeting started, not by the user.
         """
         if self.is_recording:
-            return
-        automatic = self.records_automatically
-        if not automatic and not confirm_recording(self, detected):
             return
         mic_name, output_name = self._mic.currentData(), self._output.currentData()
         try:
@@ -495,9 +487,9 @@ class RecordView(QWidget):
         self._status.setText(warning or "Recording.")
         self._warning = warning
         self._timer.start()
-        if automatic:
-            # No reminder was shown, so say that recording has started, in a note that needs no click.
-            show_recording_notice(standing_notice(self._db), detected, self.stop)
+        if detected:
+            # The user did not press Record, so say that recording has started, in a note that needs no click.
+            show_recording_notice(self.stop)
         self.recording_started.emit(str(folder))
 
     def stop(self) -> None:
