@@ -36,7 +36,6 @@ from app.store.db import Database
 from app.store.paths import app_data_dir
 
 from . import theme
-from .consent import AUTO_RECORD_SETTING, NOTICE_SETTING, SAMPLE_INVITE_LINE, confirm_auto_record, standing_notice
 from .record_view import COUNT_WHEN_NEEDED_SETTING, SHORT_MEETING_SECONDS
 from .summary_dialog import PromptEditor
 from .widgets import FlowLayout, note, section
@@ -128,10 +127,10 @@ class SettingsDialog(QDialog):
         self._detect.setChecked(db.get_setting(teams.DETECT_SETTING, "1") == "1")
         detect_section = self._section(
             "Teams meetings",
-            self._check_row(self._detect, "When a Teams meeting starts, offer to record it, and stop recording when it ends"),
+            self._check_row(self._detect, "When a Teams meeting starts, record it, and stop recording when it ends"),
             self._note(
-                "Nothing is recorded until you confirm that everyone has been told, unless recording is automatic "
-                "(below). The app has to be running: open, or in the notification area by the clock."
+                "Recording starts by itself, and a note in the corner of the screen says so and has a Stop button. "
+                "The app has to be running: open, or in the notification area by the clock."
             ),
         )
         detect_section.setVisible(teams.available())
@@ -180,30 +179,6 @@ class SettingsDialog(QDialog):
             ),
         )
         self._show_calendar_status()
-
-        # Automatic recording: no reminder, for users whose attendees are always told another way
-        self._auto = QCheckBox()
-        self._auto.setChecked(db.get_setting(AUTO_RECORD_SETTING, "0") == "1")
-        auto_row = self._check_row(
-            self._auto, "Start recording without the reminder, because my attendees are always told beforehand"
-        )
-        self._notice = QLineEdit(standing_notice(db))
-        self._notice.setPlaceholderText("How they are told, for example: a line in every meeting invite")
-        self._notice.setAccessibleName("How your attendees are told they are recorded")
-        copy_sample = QPushButton("Copy a sample invite line")
-        copy_sample.clicked.connect(lambda: QGuiApplication.clipboard().setText(SAMPLE_INVITE_LINE))
-        sample_row = FlowLayout()
-        sample_row.addWidget(copy_sample)
-        auto_section = self._section(
-            "Recording reminder",
-            auto_row,
-            self._notice,
-            self._note(
-                "Recording then starts as soon as you press Record or a Teams meeting starts, and a note in the "
-                "corner of the screen says so. Nothing joins the call, so attendees only know if you have told them."
-            ),
-            sample_row,
-        )
 
         # The "how many people spoke" question on Stop: every time, unless switched to only when it helps
         self._count_when_needed = QCheckBox()
@@ -431,7 +406,7 @@ class SettingsDialog(QDialog):
         content.setContentsMargins(20, 16, 20, 16)
         content.setSpacing(18)
         sections = (
-            owner_section, detect_section, calendar_section, auto_section, count_section, live_section,
+            owner_section, detect_section, calendar_section, count_section, live_section,
             summary_section, login_section, vocabulary_section, naming_section, updates_section,
         )
         for section in sections:
@@ -498,26 +473,6 @@ class SettingsDialog(QDialog):
             wrong, right = self._vocabulary.item(row, 0), self._vocabulary.item(row, 1)
             pairs.append((wrong.text() if wrong else "", right.text() if right else ""))
         return pairs
-
-    def _auto_record_agreed(self) -> bool:
-        """Automatic recording needs the standing notice written down, and a yes when it is newly switched on."""
-        if not self._auto.isChecked():
-            return True
-        if not self._notice.text().strip():
-            QMessageBox.warning(
-                self,
-                "How are attendees told?",
-                "To record without the reminder, write how your attendees are told they are recorded, "
-                "for example \"a line in every meeting invite\".",
-            )
-            self._notice.setFocus()
-            return False
-        if self._db.get_setting(AUTO_RECORD_SETTING, "0") == "1":
-            return True  # already agreed to
-        if confirm_auto_record(self):
-            return True
-        self._auto.setChecked(False)
-        return False
 
     def _start_update_check(self) -> None:
         self._check_updates.setEnabled(False)
@@ -723,10 +678,8 @@ class SettingsDialog(QDialog):
         summary.set_prompt(self._db, self._prompt.text())
 
     def accept(self) -> None:
-        if not self._auto_record_agreed() or not self._ai_agreed():
+        if not self._ai_agreed():
             return
-        self._db.set_setting(AUTO_RECORD_SETTING, "1" if self._auto.isChecked() else "0")
-        self._db.set_setting(NOTICE_SETTING, self._notice.text().strip())
         self._db.set_setting(COUNT_WHEN_NEEDED_SETTING, "1" if self._count_when_needed.isChecked() else "0")
         name = self._owner.text().strip()
         if name:
