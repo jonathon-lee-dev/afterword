@@ -1,0 +1,340 @@
+"""The AI service that writes summaries and suggests word corrections: Claude, or any service that
+accepts OpenAI's request format (OpenAI itself, Grok from xAI, or another, such as a local Ollama).
+
+The user picks the service from a drop-down under Settings, with its model and API key. Everything
+else in the app (app/summary.py, app/corrections.py) asks through complete(), so it works the same
+whichever service is chosen.
+
+Claude goes through Anthropic's own SDK. The others go through OpenAI's SDK, pointed at the
+service's web address, using Chat Completions, the request format every such service accepts.
+
+Each service's key is kept in its own encrypted file in the app's data folder
+(app/store/protected.py), so switching between them does not mean pasting a key again.
+
+Nothing here touches the database or Qt: Choice is read from the settings first and passed in, so
+the request can run on a background thread.
+"""
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlparse
+
+from app.store.protected import read_private, write_private
+
+ANTHROPIC, COMPATIBLE = "anthropic", "openai-compatible"  # the two kinds of service
+
+
+@dataclass(frozen=True)
+class Service:
+    label: str  # in the drop-down
+    kind: str
+    base_url: str  # "" for Claude (the SDK knows it) and for a service the user enters
+    model: str  # the model suggested to start with; the user can pick another
+    company: str  # who the transcript is sent to, in the Settings note
+    key_file: str
+    key_hint: str  # where to get a key
+
+
+SERVICES = {
+    "anthropic": Service(
+        "Claude (Anthropic)", ANTHROPIC, "", "claude-sonnet-5-5", "Anthropic", "anthropic-key.bin",
+        "Anthropic API key, from the Claude Console at platform.claude.com",
+    ),
+    "openai": Service(
+        "OpenAI", COMPATIBLE, "https://api.openai.com/v1", "gpt-6.1-terra", "OpenAI", "openai-key.bin",
+        "OpenAI API key, from platform.openai.com",
+    ),
+    "xai": Service(
+        "Grok (xAI)", COMPATIBLE, "https://api.x.ai/v1", "grok-4.3", "xAI", "xai-key.bin",
+        "xAI API key, from console.x.ai",
+    ),
+    "custom": Service(
+        "Other OpenAI-compatible service", COMPATIBLE, "", "", "", "custom-key.bin",
+        "The service's API key (leave empty for a local service that needs none)",
+    ),
+}
+DEFAULT_SERVICE = "anthropic"
+
+# Settings (the settings table)
+SERVICE_SETTING = "ai_service"  # a key of SERVICES
+BASE_URL_SETTING = "ai_base_url"  # the web address of the "custom" service
+MODEL_SETTING = "ai_model_{}"  # the model chosen for each service, by its key
+
+# Names for the models people are likely to see; any other model shows as its ID.
+MODEL_NAMES = {
+    "claude-sonnet-5-5": "Claude Sonnet 5.5",
+    "claude-haiku-5-5": "Claude Haiku 5.5",
+    "claude-opus-5-5": "Claude Opus 5.5",
+}
+
+MAX_TOKENS = 16000  # for Claude; other services are left to their own limit, which not all let you set
+EFFORT = "medium"  # Claude: how hard it thinks first. Reading and condensing does well at medium.
+TIMEOUT_SECONDS = 300
+# If Claude declines a request for policy reasons (a false alarm on, say, a meeting about a cyber-security
+# incident), the API tries the model's standard fallback in the same call instead of returning nothing.
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+
+class AIError(Exception):
+    """No answer: the message says why, in words for the user.
+
+    `try_later` is True when the cause may pass on its own (no connection, the service busy), so work
+    waiting for the connection keeps waiting and is tried again soon. `final` is True when asking again
+    would get the same answer (nothing to send, the model declining), so it stops waiting. Otherwise
+    the user has something to fix, such as the key, and it is tried again the next time the app starts,
+    the connection changes or Settings are saved.
+    """
+
+    def __init__(self, message: str, try_later: bool = False, final: bool = False):
+        super().__init__(message)
+        self.try_later = try_later
+        self.final = final
+
+
+@dataclass(frozen=True)
+class Choice:
+    """The service, model and key chosen under Settings: what a request needs."""
+
+    service: str
+    base_url: str
+    model: str
+    key: str | None
+
+    @property
+    def kind(self) -> str:
+        return SERVICES[self.service].kind
+
+    @property
+    def company(self) -> str:
+        return SERVICES[self.service].company or urlparse(self.base_url).hostname or "the service"
+
+
+def model_name(model: str) -> str:
+    return MODEL_NAMES.get(model, model)
+
+
+# ---------------------------------------------------------------- settings
+
+
+def service_key(db) -> str:
+    key = db.get_setting(SERVICE_SETTING, DEFAULT_SERVICE) or DEFAULT_SERVICE
+    return key if key in SERVICES else DEFAULT_SERVICE
+
+
+def base_url(db, service: str) -> str:
+    if service == "custom":
+        return (db.get_setting(BASE_URL_SETTING, "") or "").strip()
+    return SERVICES[service].base_url
+
+
+def model(db, service: str) -> str:
+    return (db.get_setting(MODEL_SETTING.format(service), "") or "").strip() or SERVICES[service].model
+
+
+def choice(db, data_dir: Path, service: str | None = None) -> Choice:
+    service = service or service_key(db)
+    return Choice(service, base_url(db, service), model(db, service), load_key(data_dir, service))
+
+
+def needs_key(service: str, address: str = "") -> bool:
+    """A local service (on this computer) may need no key; every other one does."""
+    if service != "custom":
+        return True
+    return (urlparse(address).hostname or "") not in ("localhost", "127.0.0.1", "::1")
+
+
+def configured(db, data_dir: Path) -> bool:
+    """A service, model and (where it needs one) a key are set."""
+    service = service_key(db)
+    address = base_url(db, service)
+    if SERVICES[service].kind == COMPATIBLE and not address:
+        return False
+    if not model(db, service):
+        return False
+    return has_key(data_dir, service) or not needs_key(service, address)
+
+
+# ---------------------------------------------------------------- keys
+
+
+def load_key(data_dir: Path, service: str) -> str | None:
+    saved = read_private(Path(data_dir) / SERVICES[service].key_file)
+    if saved is None:
+        return None
+    key = saved.decode("utf-8", errors="replace").strip()
+    return key or None
+
+
+def save_key(data_dir: Path, service: str, key: str) -> None:
+    write_private(Path(data_dir) / SERVICES[service].key_file, key.strip().encode("utf-8"))
+
+
+def forget_key(data_dir: Path, service: str) -> None:
+    (Path(data_dir) / SERVICES[service].key_file).unlink(missing_ok=True)
+
+
+def has_key(data_dir: Path, service: str) -> bool:
+    return load_key(data_dir, service) is not None
+
+
+# ---------------------------------------------------------------- requests
+
+
+def make_client(chosen: Choice):
+    """The SDK client for the chosen service. The key is passed in, so a key in the environment, or an
+    `ant auth login` on this computer, is never used instead."""
+    if chosen.kind == ANTHROPIC:
+        import anthropic
+
+        return anthropic.Anthropic(api_key=chosen.key or "", timeout=TIMEOUT_SECONDS, max_retries=2)
+    import openai
+
+    # A local service may need no key, but the SDK insists on one: any text will do there.
+    return openai.OpenAI(api_key=chosen.key or "none", base_url=chosen.base_url, timeout=TIMEOUT_SECONDS, max_retries=2)
+
+
+def anthropic_request(chosen: Choice, content: str, schema: dict | None = None) -> dict:
+    config = {"effort": EFFORT}
+    if schema is not None:
+        config["format"] = {"type": "json_schema", "schema": schema}
+    return {
+        "model": chosen.model,
+        "max_tokens": MAX_TOKENS,
+        "output_config": config,
+        "betas": [FALLBACK_BETA],
+        "fallbacks": "default",
+        "messages": [{"role": "user", "content": content}],
+    }
+
+
+def compatible_request(chosen: Choice, content: str, schema: dict | None = None) -> dict:
+    request = {"model": chosen.model, "messages": [{"role": "user", "content": content}]}
+    if schema is not None:
+        request["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema, "strict": True}}
+    return request
+
+
+def complete(chosen: Choice, content: str, schema: dict | None = None, client=None) -> tuple[str, bool]:
+    """Ask the chosen service. Returns (the answer's text, whether it was cut off at its length limit).
+    With `schema`, the answer is JSON matching it. Raises AIError. Goes online: run it off the window's thread."""
+    if chosen.kind == COMPATIBLE and not chosen.base_url:
+        raise AIError("No web address is set for the AI service. Add one under Settings.")
+    if not chosen.key and needs_key(chosen.service, chosen.base_url):
+        raise AIError(f"No API key is saved for {SERVICES[chosen.service].label}. Add one under Settings.")
+    if not chosen.model:
+        raise AIError("No model is chosen for the AI service. Choose one under Settings.")
+    client = client or make_client(chosen)
+    if chosen.kind == ANTHROPIC:
+        return _complete_anthropic(chosen, content, schema, client)
+    return _complete_compatible(chosen, content, schema, client)
+
+
+def _complete_anthropic(chosen: Choice, content: str, schema: dict | None, client) -> tuple[str, bool]:
+    import anthropic
+
+    try:
+        # Streamed, so a long answer is not cut off by a request timeout.
+        with client.beta.messages.stream(**anthropic_request(chosen, content, schema)) as stream:
+            message = stream.get_final_message()
+    except anthropic.APIError as error:
+        raise _error(error, anthropic, chosen) from error
+    if message.stop_reason == "refusal":
+        raise AIError(f"{model_name(chosen.model)} declined this request.", final=True)
+    answer = "".join(block.text for block in message.content if block.type == "text").strip()
+    if not answer:
+        raise AIError(f"The answer from {chosen.company} was empty. Try again.", try_later=True)
+    return answer, message.stop_reason == "max_tokens"
+
+
+def _complete_compatible(chosen: Choice, content: str, schema: dict | None, client) -> tuple[str, bool]:
+    import openai
+
+    try:
+        response = client.chat.completions.create(**compatible_request(chosen, content, schema))
+    except openai.APIError as error:
+        raise _error(error, openai, chosen) from error
+    if not response.choices:
+        raise AIError(f"The answer from {chosen.company} was empty. Try again.", try_later=True)
+    first = response.choices[0]
+    if getattr(first.message, "refusal", None) or first.finish_reason == "content_filter":
+        raise AIError(f"{model_name(chosen.model)} declined this request.", final=True)
+    answer = (first.message.content or "").strip()
+    if not answer:
+        raise AIError(f"The answer from {chosen.company} was empty. Try again.", try_later=True)
+    return answer, first.finish_reason == "length"
+
+
+def complete_json(chosen: Choice, content: str, schema: dict, client=None) -> dict:
+    """complete() with a schema, its answer read as JSON."""
+    answer, cut_off = complete(chosen, content, schema, client)
+    try:
+        data = json.loads(answer)
+    except ValueError as error:
+        problem = "was cut off" if cut_off else "could not be read"
+        raise AIError(f"The answer from {chosen.company} {problem}. Try again.", try_later=True) from error
+    if not isinstance(data, dict):
+        raise AIError(f"The answer from {chosen.company} could not be read. Try again.", try_later=True)
+    return data
+
+
+def _error(error: Exception, sdk, chosen: Choice) -> AIError:
+    """An SDK error, in words for the user. Both SDKs name their errors the same way."""
+    company, model = chosen.company, model_name(chosen.model)
+    if isinstance(error, sdk.AuthenticationError):
+        return AIError(f"{company} did not accept the API key. Check it under Settings.")
+    if isinstance(error, sdk.PermissionDeniedError):
+        return AIError(f"This API key is not allowed to use {model}. Check the key's permissions with {company}.")
+    if isinstance(error, sdk.NotFoundError):
+        return AIError(f"{model} is not available to this API key, or the web address is wrong. Choose another model under Settings.")
+    if isinstance(error, sdk.RateLimitError):
+        return AIError(f"{company} is busy, or the account's usage limit was reached. It will try again later.", try_later=True)
+    if isinstance(error, sdk.BadRequestError):
+        # For example "Your credit balance is too low": the service's own words say what to do.
+        return AIError(f"{company} refused the request: {error.message}")
+    if isinstance(error, sdk.APIStatusError):
+        return AIError(f"{company}'s service had a problem (error {error.status_code}). It will try again later.", try_later=True)
+    if isinstance(error, sdk.APIConnectionError):  # includes a timeout
+        return AIError(f"Could not reach {company}. Check the internet connection. It will try again when online.", try_later=True)
+    return AIError(f"The request could not be made ({type(error).__name__}: {error}).")
+
+
+# ---------------------------------------------------------------- checking the key, and listing models
+
+# Models a summary cannot use, by words in their IDs (OpenAI lists its speech, image and embedding models too).
+_NOT_FOR_TEXT = ("embedding", "tts", "whisper", "dall-e", "image", "audio", "realtime", "transcribe", "moderation", "search", "sora")
+
+
+def check(chosen: Choice, client=None) -> None:
+    """Check that the key works and can use the chosen model, without spending anything. Raises AIError."""
+    sdk = _sdk(chosen)
+    client = client or make_client(chosen)
+    try:
+        client.models.retrieve(chosen.model)
+    except sdk.APIConnectionError as error:
+        raise AIError(f"Could not reach {chosen.company}. Check the internet connection and the web address, then test again.") from error
+    except sdk.APIError as error:
+        raise _error(error, sdk, chosen) from error
+
+
+def list_models(chosen: Choice, client=None) -> list[str]:
+    """The text models the key can use, newest first where the service says. Raises AIError."""
+    sdk = _sdk(chosen)
+    client = client or make_client(chosen)
+    try:
+        found = [item.id for item in client.models.list()]
+    except sdk.APIConnectionError as error:
+        raise AIError(f"Could not reach {chosen.company}. Check the internet connection and the web address.") from error
+    except sdk.APIError as error:
+        raise _error(error, sdk, chosen) from error
+    return [model for model in found if not any(word in model.lower() for word in _NOT_FOR_TEXT)]
+
+
+def _sdk(chosen: Choice):
+    if chosen.kind == ANTHROPIC:
+        import anthropic
+
+        return anthropic
+    import openai
+
+    return openai

@@ -24,6 +24,7 @@ dependencies = [
     "transformers>=5.27",
     "msal>=1.40",
     "anthropic>=2.20.0",
+    "openai>=3.66.0",
 ]
 
 [dependency-groups]

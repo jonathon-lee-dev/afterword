@@ -5,14 +5,16 @@ the pipeline's own output, is never touched, so scoring measures the engines.
 """
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 
+from app import corrections
 from app.export.docx import write_docx
 from app.export.txt import display_names, header_lines, render_txt, write_txt
 from app.graph_calendar import email_for
-from app.pipeline.flags import LOW_CONFIDENCE, SPEAKER_DOUBT
+from app.pipeline.flags import LOW_CONFIDENCE, SPEAKER_DOUBT, SUGGESTED_WORDS
 from app.pipeline.voiceprints import MIN_PRINT_SECONDS
 
 from .db import Database
@@ -72,8 +74,73 @@ class MeetingTranscript:
             {"w": w, "start": round(turn["start"] + i * step, 2), "end": round(turn["start"] + (i + 1) * step, 2), "conf": None}
             for i, w in enumerate(words)
         ]
-        turn["flags"] = [flag for flag in turn.get("flags", []) if flag != LOW_CONFIDENCE]
+        turn["flags"] = [flag for flag in turn.get("flags", []) if flag not in (LOW_CONFIDENCE, SUGGESTED_WORDS)]
+        turn.pop("suggested_words", None)  # the person has rewritten the line: suggestions for the old words no longer fit
         self.save()
+
+    # Suggested corrections to words (app/corrections.py)
+
+    def word_suggestions(self, index: int) -> list[dict]:
+        return self.turns[index].get("suggested_words") or []
+
+    def has_word_suggestions(self) -> bool:
+        return any(turn.get("suggested_words") for turn in self.turns)
+
+    def set_word_suggestions(self, found: dict[int, list[dict]], model: str) -> int:
+        """Replace every suggestion with these, by line index. Returns how many there are."""
+        for turn in self.turns:
+            self._drop_suggestions(turn)
+        for index, suggestions in found.items():
+            if 0 <= index < len(self.turns) and suggestions:
+                turn = self.turns[index]
+                turn["suggested_words"] = list(suggestions)
+                turn["flags"] = [*turn.get("flags", []), SUGGESTED_WORDS]
+        self.data.setdefault("meta", {})["words_checked"] = {
+            "model": model,
+            "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        }
+        self.save()
+        return sum(len(turn.get("suggested_words") or []) for turn in self.turns)
+
+    def accept_word_suggestion(self, index: int, number: int) -> bool:
+        """Make a suggested correction. False when its words are no longer in the line (it is dropped)."""
+        turn = self.turns[index]
+        suggestions = list(turn.get("suggested_words") or [])
+        if not 0 <= number < len(suggestions):
+            return False
+        made = corrections.apply(turn, suggestions.pop(number), self.low_confidence_below())
+        # Another suggestion for the words just changed no longer fits.
+        self._set_suggestions(turn, [item for item in suggestions if corrections.find(turn["words"], item["wrong"])])
+        self.save()
+        return made
+
+    def keep_words(self, index: int, number: int) -> None:
+        """The words were right: drop the suggestion."""
+        turn = self.turns[index]
+        suggestions = list(turn.get("suggested_words") or [])
+        if 0 <= number < len(suggestions):
+            suggestions.pop(number)
+            self._set_suggestions(turn, suggestions)
+            self.save()
+
+    def accept_all_word_suggestions(self) -> int:
+        made = 0
+        for index, turn in enumerate(self.turns):
+            while turn.get("suggested_words"):
+                made += self.accept_word_suggestion(index, 0)
+        return made
+
+    @staticmethod
+    def _set_suggestions(turn: dict, suggestions: list[dict]) -> None:
+        if suggestions:
+            turn["suggested_words"] = suggestions
+        else:
+            MeetingTranscript._drop_suggestions(turn)
+
+    @staticmethod
+    def _drop_suggestions(turn: dict) -> None:
+        turn.pop("suggested_words", None)
+        turn["flags"] = [flag for flag in turn.get("flags", []) if flag != SUGGESTED_WORDS]
 
     def set_speaker(self, index: int, speaker_id: str) -> None:
         """Give one line to another speaker. That settles any doubt about who said it."""

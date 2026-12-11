@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QInputDialog,
     QLabel,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSplitter,
@@ -42,9 +43,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import summary
+from app import corrections, summary
 from app.export.txt import hhmmss
-from app.pipeline.flags import CROSSTALK, LOW_CONFIDENCE, SPEAKER_DOUBT
+from app.pipeline.flags import CROSSTALK, LOW_CONFIDENCE, SPEAKER_DOUBT, SUGGESTED_WORDS
 from app.store.db import Database
 from app.store.transcript import MeetingTranscript
 
@@ -52,7 +53,7 @@ from . import teams_naming, theme
 from .badges import badge_width, draw_badge
 from .export_dialog import ExportDialog
 from .record_view import MODE_LABELS
-from .summaries import SummaryService
+from .ai_service import WORDS, AIService
 from .summary_dialog import SummaryDialog
 from .widgets import FlowLayout, LevelTrace
 
@@ -79,7 +80,10 @@ _PLAY, _PLAY_GAP = 8, 6  # the play mark before the time of the selected or hove
 # below the line of words it sits on. Its look is the app's one badge look, from badges.py.
 _BADGE_GAP, _BADGE_RISE = 5, 2
 # Each flag's badge: its colour (from check_badges), the soft colour behind its words, and its icon.
-_FLAG_LOOKS = {"doubt_ink": ("doubt_bg", "user"), "cross_ink": ("cross_bg", "people"), "unsure_ink": ("unsure_bg", "help")}
+_FLAG_LOOKS = {
+    "doubt_ink": ("doubt_bg", "user"), "cross_ink": ("cross_bg", "people"), "unsure_ink": ("unsure_bg", "help"),
+    "info_ink": ("info_bg", "pencil"),  # a suggested correction to words (app/corrections.py)
+}
 # The column headings and their icons, drawn in theme.py.
 _HEADINGS = (("Time", "clock"), ("Speaker", "user"), ("What was said", "said"), ("Check", "flag"))
 STRIPE_ROLE = Qt.ItemDataRole.UserRole + 1  # the colour of the stripe down a flagged line's left edge
@@ -97,15 +101,26 @@ _TRACE_COLOURS = {"mic": "wave_mic", "system": "wave_sys"}
 TRACE_BARS = 28
 
 
-def turn_html(turn: dict, low_confidence_below: float, highlight: str) -> str:
-    """A line's words, with the ones the speech engine was unsure of highlighted."""
-    if LOW_CONFIDENCE not in turn.get("flags", []):
+def turn_html(turn: dict, low_confidence_below: float, highlight: str, suggested: str | None = None) -> str:
+    """A line's words, with the ones the speech engine was unsure of highlighted, and the ones a suggested
+    correction would change underlined (on `suggested`, the colour of their badge)."""
+    flags = turn.get("flags", [])
+    marked: set[int] = set()
+    if suggested and SUGGESTED_WORDS in flags:
+        for item in turn.get("suggested_words") or []:
+            span = corrections.find(turn["words"], item["wrong"])
+            if span:
+                marked.update(range(*span))
+    if LOW_CONFIDENCE not in flags and not marked:
         return escape(turn["text"])
     parts = []
-    for word in turn["words"]:
+    for i, word in enumerate(turn["words"]):
         text = escape(word["w"])
-        doubtful = word.get("conf") is not None and word["conf"] < low_confidence_below
-        parts.append(f'<span style="background-color:{highlight}">{text}</span>' if doubtful else text)
+        if i in marked:
+            text = f'<span style="background-color:{suggested}; text-decoration: underline">{text}</span>'
+        elif word.get("conf") is not None and word["conf"] < low_confidence_below:
+            text = f'<span style="background-color:{highlight}">{text}</span>'
+        parts.append(text)
     return " ".join(parts)
 
 
@@ -119,6 +134,9 @@ def check_badges(turn: dict, names: dict[str, str]) -> list[tuple[str, str]]:
         badges.append((f"Sounds like {suggested}?" if suggested else "Speaker unsure", "doubt_ink"))
     if CROSSTALK in flags:
         badges.append(("Talked over", "cross_ink"))
+    if SUGGESTED_WORDS in flags:
+        for item in turn.get("suggested_words") or []:
+            badges.append((f"{item['wrong']} → {item['right']}?", "info_ink"))
     if LOW_CONFIDENCE in flags:
         badges.append(("Unsure words", "unsure_ink"))
     return badges
@@ -498,10 +516,15 @@ class TranscriptView(QWidget):
     reprocess_requested = Signal(str)  # meeting folder
     teams_names_requested = Signal(str)  # meeting folder: ask Teams' transcript who the remote voices are
 
-    def __init__(self, db: Database, parent: QWidget | None = None, summaries: SummaryService | None = None):
+    def __init__(self, db: Database, parent: QWidget | None = None, ai_service: AIService | None = None):
         super().__init__(parent)
         self._db = db
-        self._summaries = summaries  # makes summaries by Claude; without it there is no Summary button
+        # Asks the AI service for summaries and word corrections; without it there is no Summary or Check words button.
+        self._ai = ai_service
+        self._asked_words: str | None = None  # the meeting whose word check the user started, to report on
+        if ai_service is not None:
+            ai_service.started.connect(self._ai_changed)
+            ai_service.finished.connect(self._ai_finished)
         self._transcript: MeetingTranscript | None = None
         self._meeting_id: int | None = None
         self._player = ClipPlayer(self)
@@ -565,7 +588,9 @@ class TranscriptView(QWidget):
         meeting_tools = (
             "push",
             ("again", "Process again", self.process_again, None),
-            ("summary", "Summary", self.show_summary, None),  # only once summaries are switched on (Settings)
+            # These two only once the AI service is switched on (Settings), Check words only with corrections chosen.
+            ("words", "Check words", self.check_words, None),
+            ("summary", "Summary", self.show_summary, None),
             ("export", "Copy or export…", self.export, "primary"),
         )
         line_tools = (
@@ -578,6 +603,7 @@ class TranscriptView(QWidget):
         flag_tools = (
             ("next", "Next flagged", self.next_flagged, "accent"),
             ("accept_all", "Accept all suggestions", self.accept_all_suggestions, None),
+            ("accept_words", "Accept all corrections", self.accept_all_word_suggestions, None),
         )
         self._flag_count = QLabel()
         self._flag_count.setProperty("role", "strong")
@@ -606,7 +632,10 @@ class TranscriptView(QWidget):
                     self._buttons[key] = button
                     flow.addWidget(button)
             bars.append(bar)
-        self._buttons["summary"].hide()  # until a transcript opens with summaries switched on (_update_buttons)
+        for key in ("words", "summary"):
+            self._buttons[key].hide()  # until a transcript opens with the AI service switched on (_update_buttons)
+        self._buttons["words"].setToolTip("Ask the AI service for corrections to misheard names and words, to accept or keep one by one")
+        self._buttons["accept_words"].hide()  # only while there are suggested corrections
 
         self._summary = QLabel()
         self._summary.setObjectName("summary")
@@ -763,6 +792,7 @@ class TranscriptView(QWidget):
         colours = self._speaker_colours()
         order = self._named_order()
         highlight = theme.colour("unsure_bg").name()  # the same yellow as the "Unsure words" badge
+        suggested = theme.colour("info_bg").name()  # and the blue of a suggested correction's badge
         threshold = transcript.low_confidence_below()
         # One typeface at one size in every cell: names a little heavier, times with digits of one width.
         name_font = QFont(self._table.font())
@@ -791,17 +821,20 @@ class TranscriptView(QWidget):
                     item.setData(AVATAR_ROLE, theme.avatar_colour(place) if place is not None else None)
                     item.setToolTip("Double-click to change the speaker")
                 elif column == TEXT:
-                    item.setData(Qt.ItemDataRole.UserRole, turn_html(turn, threshold, highlight))
+                    item.setData(Qt.ItemDataRole.UserRole, turn_html(turn, threshold, highlight, suggested))
                     item.setToolTip("Double-click to edit")
                 else:
                     item.setData(BADGES_ROLE, badges)
                 self._table.setItem(i, column, item)
-            # A line whose speaker is in doubt carries its own two answers, so nobody hunts through a toolbar.
+            # A line whose speaker is in doubt, or with a suggested correction, carries its own answers,
+            # so nobody hunts through a toolbar.
             old = self._table.cellWidget(i, TEXT)
             if old is not None:
                 old.hide()  # Qt deletes it a moment later; until then it must not show through
-            if SPEAKER_DOUBT in flags:
-                self._table.setCellWidget(i, TEXT, self._line_answers(i, bool(turn.get("suggested_speaker"))))
+            if SPEAKER_DOUBT in flags or turn.get("suggested_words"):
+                self._table.setCellWidget(
+                    i, TEXT, self._line_answers(i, SPEAKER_DOUBT in flags, bool(turn.get("suggested_speaker")), turn.get("suggested_words") or [])
+                )
             else:
                 self._table.removeCellWidget(i, TEXT)
         self._fit_columns()
@@ -817,16 +850,25 @@ class TranscriptView(QWidget):
         self._draw_naming(names, colours)
         self._update_buttons()
 
-    def _line_answers(self, row: int, suggested: bool) -> QWidget:
-        """Accept suggestion (when there is one) and Speaker is right, to sit under the words of a doubted line."""
-        answers = [("Speaker is right", self.keep_speaker, "plain")]
-        if suggested:
-            answers.insert(0, ("Accept suggestion", self.accept_suggestion, "primary"))
+    def _line_answers(self, row: int, doubted: bool, suggested: bool, word_suggestions: list[dict]) -> QWidget:
+        """The answers to sit under a line's words: for a doubted speaker, Accept suggestion (when there is one)
+        and Speaker is right; for each suggested correction, Use the new words or Keep the old ones."""
+        answers = []
+        if doubted:
+            if suggested:
+                answers.append(("Accept suggestion", self.accept_suggestion, "primary", ""))
+            answers.append(("Speaker is right", self.keep_speaker, "plain", ""))
+        for number, item in enumerate(word_suggestions):
+            reason = item.get("reason") or ""
+            answers.append((f"Use “{item['right']}”", lambda n=number: self.accept_word_suggestion(n), "primary", reason))
+            answers.append((f"Keep “{item['wrong']}”", lambda n=number: self.keep_words(n), "plain", reason))
         buttons = []
-        for text, action, kind in answers:
+        for text, action, kind, tip in answers:
             button = QPushButton(text)
             button.setProperty("small", "true")
             button.setProperty("kind", kind)
+            if tip:
+                button.setToolTip(tip)
             button.clicked.connect(lambda _=False, run=action: self._answer(row, run))
             buttons.append(button)
         return _LineAnswers(buttons)
@@ -904,9 +946,15 @@ class TranscriptView(QWidget):
             self._buttons[key].setEnabled(has_row)
         for key in ("again", "summary", "export"):
             self._buttons[key].setEnabled(transcript is not None)
-        self._buttons["summary"].setVisible(self._summaries is not None and summary.is_on(self._db))
+        self._buttons["summary"].setVisible(self._ai is not None and summary.is_on(self._db))
+        words = self._buttons["words"]
+        words.setVisible(self._ai is not None and corrections.is_on(self._db))
+        checking = transcript is not None and self._ai is not None and self._ai.busy(WORDS, str(transcript.folder))
+        words.setText("Checking words…" if checking else "Check words")
+        words.setEnabled(transcript is not None and not checking)
         any_suggestion = transcript is not None and any(t.get("suggested_speaker") for t in transcript.turns)
         self._buttons["accept_all"].setEnabled(any_suggestion)
+        self._buttons["accept_words"].setVisible(transcript is not None and transcript.has_word_suggestions())
         self._buttons["next"].setEnabled(transcript is not None and bool(transcript.flagged()))
 
     def current_row(self) -> int:
@@ -1007,8 +1055,66 @@ class TranscriptView(QWidget):
         self.export_dialog().exec()
 
     def summary_dialog(self) -> SummaryDialog:
-        """Claude's summary of the transcript, with Summarise again and Edit prompt."""
-        return SummaryDialog(self._transcript, self._db, self._summaries, self._title.text(), self)
+        """The AI service's summary of the transcript, with Summarise again and Edit prompt."""
+        return SummaryDialog(self._transcript, self._db, self._ai, self._title.text(), self)
 
     def show_summary(self) -> None:
         self.summary_dialog().exec()
+
+    # Suggested corrections to words (app/corrections.py)
+
+    def check_words(self) -> None:
+        """Ask the AI service for corrections; they appear on their lines when the answer comes."""
+        if not self._ai.ready():
+            QMessageBox.information(
+                self, "Check words", "The AI service is off or not set up. Switch it on, and choose a service and add its key, under Settings."
+            )
+            return
+        folder = str(self._transcript.folder)
+        self._asked_words = folder
+        self._ai.request(WORDS, folder)
+        self._update_buttons()
+
+    def accept_word_suggestion(self, number: int) -> None:
+        if not self._transcript.accept_word_suggestion(self.current_row(), number):
+            QMessageBox.information(self, "Correction", "The words this correction was for are no longer in the line, so it was dropped.")
+        self.refresh()
+
+    def keep_words(self, number: int) -> None:
+        self._transcript.keep_words(self.current_row(), number)
+        self.refresh()
+
+    def accept_all_word_suggestions(self) -> None:
+        self._transcript.accept_all_word_suggestions()
+        self.refresh()
+
+    def _showing(self, folder: str) -> bool:
+        return self._transcript is not None and str(self._transcript.folder) == folder
+
+    def _ai_changed(self, kind: str, folder: str, *_) -> None:
+        if kind == WORDS and self._showing(folder):
+            self._update_buttons()
+
+    def _ai_finished(self, kind: str, folder: str, ok: bool, message: str) -> None:
+        if kind != WORDS:
+            return
+        asked = self._asked_words == folder  # the user is waiting to hear how it went
+        if asked:
+            self._asked_words = None
+        if self._showing(folder):
+            if ok:
+                # The suggestions were written to the file; read it again, keeping the line in view.
+                row = self.current_row()
+                self._transcript = MeetingTranscript(Path(folder))
+                self.refresh()
+                if 0 <= row < self._table.rowCount():
+                    self.select_row(row)
+            else:
+                self._update_buttons()
+        if asked:
+            if ok:
+                found = not message.startswith("0 ")
+                text = f"{message} They are on their lines, marked in blue: use or keep each one." if found else "No corrections were suggested."
+                QMessageBox.information(self, "Check words", text)
+            else:
+                QMessageBox.warning(self, "Check words", message)
