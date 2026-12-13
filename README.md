@@ -28,7 +28,7 @@ Afterword records a meeting on your laptop and turns it into a transcript of who
 
 Version 0.2.15. Runs on Windows 10 and 11. A Mac version (macOS 14.2 or later, Apple Silicon) is written but has not yet been run on a Mac.
 
-Processing a one-hour meeting takes 15 minutes on a six-core desktop CPU. No laptop has been timed yet; allow up to half the meeting's length. No graphics card is needed.
+On a six-core desktop CPU, the transcript of a one-hour board-room meeting is ready about 80 seconds after you press **Stop**, because the app starts on the transcript while the meeting is still being recorded. With that switched off in Settings, the same meeting takes 8 to 9 minutes after it ends. No laptop has been timed yet, so the estimate the app shows while processing is a cautious one: half the meeting's length. No graphics card is needed.
 
 ## Install and use
 
