@@ -122,8 +122,8 @@
   },
   "nemotron-short-second-pass": {
    "what": "As nemotron-two-pass-in-app-fast-voiceprints, with the second speaker pass stopped early. The first pass has met a speaker once it has heard 2 seconds of them; the second pass reads on until two 27-second pieces in a row, both starting after the first pass had met everyone, match the first pass to within half a second, and the first pass's labels are used from there on (second_pass in app/pipeline/nemotron.py). If they never match it reads to the end, as before.",
-   "status": "Trial, 14 Dec 2026 (its runs are stamped 13 Dec, the date in UTC), on branch shorter-second-pass, with a pull request opened the same day. On the hour recording the second pass reads 18 of 61 minutes and the wait after Stop falls from 145 s to 77 s; wrongly labelled words 15 instead of 26. No change on the two 2-minute recordings.",
-   "to_run_again": "On branch shorter-second-pass (or main once it is merged): `python scripts/bench.py <folder copy> --no-live`. finish_saved.py in test-data/benchmark-runs/2026-12-14-shorter-second-pass/scripts finishes the hour from the during-meeting work saved beside it, without replaying it. To go back to the full second pass, set MATCHING_PIECES in app/pipeline/nemotron.py higher than any recording has pieces."
+   "status": "The default from version 0.2.15. Tested 14 Dec 2026 (its runs are stamped 13 Dec, the date in UTC) and merged the same day (pull request 53). On the hour recording the second pass reads 18 of 61 minutes and the wait after Stop falls from 145 s to 77 s; wrongly labelled words 15 instead of 26. No change on the two 2-minute recordings.",
+   "to_run_again": "From version 0.2.15: `python scripts/bench.py <folder copy> --no-live`. finish_saved.py in test-data/benchmark-runs/2026-12-14-shorter-second-pass/scripts finishes the hour from the during-meeting work saved beside it, without replaying it. To go back to the full second pass, set MATCHING_PIECES in app/pipeline/nemotron.py higher than any recording has pieces."
   }
  },
  "runs": [
