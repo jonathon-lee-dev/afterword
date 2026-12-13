@@ -45,6 +45,7 @@ Every test worth comparing against later goes in here, whatever it measured.
 | `nemotron-two-pass-in-app-live` | As nemotron-two-pass-in-app, with a low-priority worker (app/pipeline/live.py) doing the first speaker pass and speech to text while the meeting is being recorded. After Stop the pipeline does the second pass and voiceprints, and transcribes again only the stretches whose edges the second pass moved by more than 0.1 s. | Built 10 Dec 2026 in the shared folder, not committed. On by default; a switch in Settings turns it off. | play_live.py <test meeting> <work folder> --speed 1 (in test-data/benchmark-runs/2026-12-10-nemotron/scripts once copied there), which plays the recording to the worker and then runs the pipeline with and without the live work |
 | `nemotron-two-pass-in-app-int8` | As nemotron-two-pass-in-app, with the 8-bit build of Parakeet for speech to text (Settings > Processing > Use the smaller speech model). | Built 10 Dec 2026 on local branch nemotron-and-live (commit d6d1f5c). Off by default until the user decides. | `python scripts/bench.py <folder copy> --engine parakeet-int8 --no-live` on that branch |
 | `nemotron-two-pass-in-app-fast-voiceprints` | As nemotron-two-pass-in-app, with voiceprints made without loading pyannote (ONNX backbone plus the last layer saved beside it), and, with live work, the voiceprint check's segment prints made by the live worker during the meeting. | Built 10 Dec 2026 on local branch nemotron-and-live (commit bdb4b59). | `python scripts/bench.py <folder copy> --no-live` on that branch; play_live.py for the live version |
+| `nemotron-short-second-pass` | As nemotron-two-pass-in-app-fast-voiceprints, with the second speaker pass stopped early. The first pass has met a speaker once it has heard 2 seconds of them; the second pass reads on until two 27-second pieces in a row, both starting after the first pass had met everyone, match the first pass to within half a second, and the first pass's labels are used from there on (second_pass in app/pipeline/nemotron.py). If they never match it reads to the end, as before. | The default from version 0.2.15. Tested 14 Dec 2026 (its runs are stamped 13 Dec, the date in UTC) and merged the same day (pull request 53). On the hour recording the second pass reads 18 of 61 minutes and the wait after Stop falls from 145 s to 77 s; wrongly labelled words 15 instead of 26. No change on the two 2-minute recordings. | From version 0.2.15: `python scripts/bench.py <folder copy> --no-live`. finish_saved.py in test-data/benchmark-runs/2026-12-14-shorter-second-pass/scripts finishes the hour from the during-meeting work saved beside it, without replaying it. To go back to the full second pass, set MATCHING_PIECES in app/pipeline/nemotron.py higher than any recording has pieces. |
 
 ## Whole pipeline
 
@@ -84,6 +85,8 @@ Synthetic Teams call, 2.1 minutes (123.2 s), two tracks: Alex on the microphone,
 | 2026-12-10 | ONNX Runtime, shared windows, 1-second step | 0.2.9 | `community-1-onnx-step-0.1` | Parakeet v2 | 159.6 | 1.295 | 94.0 | 11.8 | 52.6 | 4.28 | 4.26 | 9.4 | 1.88 | 17.31 | `2026-12-10-01-teams-call-onnx-runtime-shared-windows-1-second-step` |
 | 2026-12-10 | Nemotron in the app: started during the meeting, finished after it | 0.2.9 | `nemotron-two-pass-in-app-live` | Parakeet v2 | 28.7 | 0.233 | 12.7 | 11.1 | 4.2 |  | 3.95 | 0.0 | 0.0 | 1.77 | `2026-12-10-01-teams-call-nemotron-in-the-app-started-during-the-meeting-finished-after-it` |
 | 2026-12-10 | Nemotron in the app: everything after the meeting (--no-live) | 0.2.9 | `nemotron-two-pass-in-app` | Parakeet v2 | 46.3 | 0.376 | 18.4 | 7.1 | 20.1 |  | 3.95 | 0.0 | 0.0 | 1.77 | `2026-12-10-01-teams-call-nemotron-in-the-app-everything-after-the-meeting-no-live` |
+| 2026-12-13 | Nemotron in the app: started during the meeting, finished after it, shorter second pass | 0.2.14 | `nemotron-short-second-pass` | Parakeet v2 | 19.6 | 0.159 | 12.8 | 2.1 | 4.1 |  | 3.95 | 0.0 | 0.0 | 1.76 | `2026-12-13-01-teams-call-nemotron-in-the-app-started-during-the-meeting-finished-after-it-shorter-second-pass` |
+| 2026-12-13 | Nemotron in the app: everything after the meeting (--no-live), shorter second pass | 0.2.14 | `nemotron-short-second-pass` | Parakeet v2 | 33.7 | 0.274 | 13.4 | 2.7 | 16.8 |  | 3.95 | 0.0 | 0.0 | 1.76 | `2026-12-13-01-teams-call-nemotron-in-the-app-everything-after-the-meeting-no-live-shorter-second-pass` |
 
 ### 01-teams-call-bleed-12db
 
@@ -130,6 +133,10 @@ Synthetic board-room meeting, 1.9 minutes (112.1 s), five voices on one micropho
 | 2026-12-10 | Nemotron in the app: everything after the meeting (--no-live) | 0.2.9 | `nemotron-two-pass-in-app` | Parakeet v2 | 33.3 | 0.297 | 14.1 | 7.2 | 11.8 |  | 3.15 | 0.0 | 0.0 | 4.26 | `2026-12-10-02-board-room-nemotron-in-the-app-everything-after-the-meeting-no-live` |
 | 2026-12-10 | Nemotron in the app: started during the meeting, finished after it, all steps, 8-bit speech model | 0.2.9 | `nemotron-two-pass-in-app-int8` | Parakeet v2-int8 | 20.2 | 0.18 | 11.5 | 2.9 | 5.6 |  | 5.36 | 0.0 | 0.0 | 4.26 | `2026-12-10-02-board-room-nemotron-in-the-app-started-during-the-meeting-finished-after-it-all-steps-8-bit-speech-model` |
 | 2026-12-10 | Nemotron in the app: everything after the meeting (--no-live), all steps, 8-bit speech model | 0.2.9 | `nemotron-two-pass-in-app-int8` | Parakeet v2-int8 | 27.9 | 0.249 | 13.6 | 3.6 | 10.4 |  | 5.05 | 0.0 | 0.0 | 4.26 | `2026-12-10-02-board-room-nemotron-in-the-app-everything-after-the-meeting-no-live-all-steps-8-bit-speech-model` |
+| 2026-12-11 | Nemotron in the app: started during the meeting, finished after it, app 0.2.14 | 0.2.14 | `nemotron-two-pass-in-app-fast-voiceprints` | Parakeet v2 | 20.6 | 0.184 | 11.7 | 2.7 | 6.1 |  | 3.79 | 0.0 | 0.0 | 4.26 | `2026-12-11-02-board-room-nemotron-in-the-app-started-during-the-meeting-finished-after-it-app-0.2.14` |
+| 2026-12-11 | Nemotron in the app: everything after the meeting (--no-live), app 0.2.14 | 0.2.14 | `nemotron-two-pass-in-app-fast-voiceprints` | Parakeet v2 | 28.7 | 0.256 | 13.1 | 3.5 | 11.9 |  | 3.15 | 0.0 | 0.0 | 4.26 | `2026-12-11-02-board-room-nemotron-in-the-app-everything-after-the-meeting-no-live-app-0.2.14` |
+| 2026-12-13 | Nemotron in the app: started during the meeting, finished after it, shorter second pass | 0.2.14 | `nemotron-short-second-pass` | Parakeet v2 | 19.8 | 0.177 | 10.7 | 2.7 | 6.3 |  | 3.79 | 0.0 | 0.0 | 4.27 | `2026-12-13-02-board-room-nemotron-in-the-app-started-during-the-meeting-finished-after-it-shorter-second-pass` |
+| 2026-12-13 | Nemotron in the app: everything after the meeting (--no-live), shorter second pass | 0.2.14 | `nemotron-short-second-pass` | Parakeet v2 | 28.8 | 0.257 | 13.1 | 3.5 | 12.0 |  | 3.15 | 0.0 | 0.0 | 4.27 | `2026-12-13-02-board-room-nemotron-in-the-app-everything-after-the-meeting-no-live-shorter-second-pass` |
 
 ### 03-board-room-hour
 
@@ -150,6 +157,17 @@ Synthetic board-room meeting, 61 minutes (3,649 s), the same five voices on one 
 | 2026-12-10 | Nemotron in the app, voiceprints without pyannote, everything after the meeting | 0.2.9 | `nemotron-two-pass-in-app-fast-voiceprints` | Parakeet v2 | 549.9 | 0.151 | 204.9 | 61.9 | 278.1 | 3.8 | 3.1 | 0.3 | 0.07 | 9.66 | `2026-12-10-03-board-room-hour-nemotron-in-the-app-voiceprints-without-pyannote-everything-after-the-meeting` |
 | 2026-12-10 | Nemotron in the app: started during the meeting, finished after it, all steps | 0.2.9 | `nemotron-two-pass-in-app-fast-voiceprints` | Parakeet v2 | 184.2 | 0.05 | 136.6 | 25.3 | 16.6 |  | 3.06 | 0.3 | 0.07 | 9.66 | `2026-12-10-03-board-room-hour-nemotron-in-the-app-started-during-the-meeting-finished-after-it-all-steps` |
 | 2026-12-10 | Nemotron in the app: everything after the meeting (--no-live), all steps | 0.2.9 | `nemotron-two-pass-in-app-fast-voiceprints` | Parakeet v2 | 561.2 | 0.154 | 205.4 | 63.3 | 287.7 |  | 3.1 | 0.3 | 0.07 | 9.66 | `2026-12-10-03-board-room-hour-nemotron-in-the-app-everything-after-the-meeting-no-live-all-steps` |
+| 2026-12-11 | Nemotron in the app: started during the meeting, finished after it, app 0.2.14 | 0.2.14 | `nemotron-two-pass-in-app-fast-voiceprints` | Parakeet v2 | 182.4 | 0.05 | 130.9 | 27.2 | 19.3 |  | 3.06 | 0.3 | 0.07 | 9.66 | `2026-12-11-03-board-room-hour-nemotron-in-the-app-started-during-the-meeting-finished-after-it-app-0.2.14` |
+| 2026-12-11 | Nemotron in the app: everything after the meeting (--no-live), app 0.2.14 | 0.2.14 | `nemotron-two-pass-in-app-fast-voiceprints` | Parakeet v2 | 589.1 | 0.161 | 210.8 | 68.4 | 304.5 |  | 3.1 | 0.3 | 0.07 | 9.66 | `2026-12-11-03-board-room-hour-nemotron-in-the-app-everything-after-the-meeting-no-live-app-0.2.14` |
+| 2026-12-13 | Nemotron in the app: started during the meeting, finished after it, app 0.2.14, quiet PC, baseline for the shorter second pass | 0.2.14 | `nemotron-two-pass-in-app-fast-voiceprints` | Parakeet v2 | 144.9 | 0.04 | 103.3 | 25.3 | 11.3 |  | 3.06 | 0.3 | 0.07 | 9.66 | `2026-12-13-03-board-room-hour-nemotron-in-the-app-started-during-the-meeting-finished-after-it-app-0.2.14-quiet-pc-baseline-for-the-shorter-second-pass` |
+| 2026-12-13 | Nemotron in the app: started during the meeting, finished after it, shorter second pass | 0.2.14 | `nemotron-short-second-pass` | Parakeet v2 | 76.9 | 0.021 | 36.3 | 25.0 | 10.4 |  | 3.01 | 0.17 | 0.02 | 9.56 | `2026-12-13-03-board-room-hour-nemotron-in-the-app-started-during-the-meeting-finished-after-it-shorter-second-pass` |
+| 2026-12-13 | Nemotron in the app: everything after the meeting (--no-live), shorter second pass | 0.2.14 | `nemotron-short-second-pass` | Parakeet v2 | 504.1 | 0.138 | 132.5 | 67.3 | 299.4 |  | 3.03 | 0.17 | 0.02 | 9.56 | `2026-12-13-03-board-room-hour-nemotron-in-the-app-everything-after-the-meeting-no-live-shorter-second-pass` |
+
+### 2026-12-11_112511
+
+| Date | Run | App | Speaker separation | Speech to text | Total s | x length | Separation s | Voiceprints s | Speech to text s | Id |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-11 | Real board-room recording in the app (0.2.11): 4.6 min, one speaker, live worker on | 0.2.11 | `nemotron-two-pass-in-app-fast-voiceprints` | Parakeet v2 | 37.9 | 0.136 | 17.5 | 2.3 | 17.6 | `2026-12-11-2026-12-11-112511-real-board-room-recording-in-the-app-0.2.11-4.6-min-one-speaker-live-worker-on` |
 
 ### hour-board-room-v1
 
@@ -547,6 +565,179 @@ stt_bench.py stretch by stretch on each real meeting folder's stored speaker seg
 - builds: full {"size_mb": 2396.5, "load_seconds": [2.71], "memory_after_load_gb": [2.17], "peak_memory_gb": [2.76]}; int8 {"size_mb": 630.6, "load_seconds": [1.54], "memory_after_load_gb": [0.74], "peak_memory_gb": [1.17]}
 - Note: The builds disagree on 103 of 1,076 words (9.6%), against 2% on the synthetic recordings. No reference, so which is right is unknown; see the Whisper tie-break entry (inconclusive).
 
+### Live worker during the meeting: 02-board-room, app 0.2.14
+
+`2026-12-11-live-worker-during-the-meeting-02-board-room-app-0.2.14` · 2026-12-11 · 02-board-room · `nemotron-two-pass-in-app-fast-voiceprints`
+
+play_live.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, closes it, runs the pipeline on that folder, then runs it with --no-live on a clean copy and compares the two transcripts.
+
+- recording seconds: 112.1
+- played at speed: 1.0
+- worker processor seconds: 71.2
+- worker share of one core: 0.635
+- worker peak memory gb: 3.35
+- worker seconds to stop: 2.49
+- sound dropped: False
+- worker last report: stage stopped; mic {"speakers_scored": 108.8, "transcribed": 78.1, "pieces": 32, "voiceprints": 20}; system {"speakers_scored": 0.0, "transcribed": 0.0, "pieces": 0, "voiceprints": 0}
+- after stop seconds with live work: load 0.1; diarize 11.7; voiceprints 2.7; transcribe 6.1; total 20.6
+- after stop seconds without: load 0.2; diarize 13.1; voiceprints 3.5; transcribe 11.9; total 28.7
+- done before stop: speakers {"mic": {"passes": 2, "first_pass_done_before": 108.8, "speakers_first_pass": 5, "speakers": 5}}; words {"mic": {"status": "processed", "speakers_detected": 5, "transcribed_before_seconds": 77.7, "words": 311}, "system": {"status": "silent"}}
+- same transcript as without: turns [27, 27]; words [311, 310]; same speakers and text False; same with times False; turns that differ 1; same diarization True
+- Note: Processor cores busy with other programs: 0.7 before the recording, 0.7 before the run with live work, 1.4 before the run without.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: Code: main at d8a9e8e (app 0.2.14), run from a clean worktree with the default settings (full Parakeet model, fast voiceprints, live work on). Run as a check of the harness just before the hour-long run.
+
+### Live worker during the meeting: 03-board-room-hour, app 0.2.14
+
+`2026-12-11-live-worker-during-the-meeting-03-board-room-hour-app-0.2.14` · 2026-12-11 · 03-board-room-hour · `nemotron-two-pass-in-app-fast-voiceprints`
+
+play_live.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, closes it, runs the pipeline on that folder, then runs it with --no-live on a clean copy and compares the two transcripts.
+
+- recording seconds: 3648.9
+- played at speed: 1.0
+- worker processor seconds: 2356.2
+- worker share of one core: 0.646
+- worker peak memory gb: 3.85
+- worker seconds to stop: 1.93
+- sound dropped: False
+- worker last report: stage stopped; mic {"speakers_scored": 3644.8, "transcribed": 3740.1, "pieces": 1072, "voiceprints": 967}; system {"speakers_scored": 0.0, "transcribed": 0.0, "pieces": 0, "voiceprints": 0}
+- after stop seconds with live work: load 4.6; diarize 130.9; voiceprints 27.2; transcribe 19.3; total 182.4
+- after stop seconds without: load 5.0; diarize 210.8; voiceprints 68.4; transcribe 304.5; total 589.1
+- done before stop: speakers {"mic": {"passes": 2, "first_pass_done_before": 3644.8, "speakers_first_pass": 5, "speakers": 5}}; words {"mic": {"status": "processed", "speakers_detected": 5, "transcribed_before_seconds": 3683.4, "words": 8785}, "system": {"status": "silent"}}
+- same transcript as without: turns [577, 577]; words [8785, 8791]; same speakers and text False; same with times False; turns that differ 32; same diarization True
+- Note: Processor cores busy with other programs: 3.1 before the recording, 0.5 before the run with live work, 4.0 before the run without.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: Code: main at d8a9e8e (app 0.2.14), run from a clean worktree with the default settings (full Parakeet model, fast voiceprints, live work on).
+- Note: Other sessions were using the PC: 4.0 of 12 processor threads were busy with other programs just before the run without live work, so its 589.1 s is likely overstated (561.2 s on 10 Dec on a quieter PC). The run with live work started with 0.5 threads busy elsewhere.
+
+### Live worker during the meeting: 01-teams-call, shorter second pass
+
+`2026-12-13-live-worker-during-the-meeting-01-teams-call-shorter-second-pass` · 2026-12-13 · 01-teams-call · `nemotron-short-second-pass`
+
+play_live.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, closes it, runs the pipeline on that folder, then runs it with --no-live on a clean copy and compares the two transcripts.
+
+- recording seconds: 123.2
+- played at speed: 1.0
+- worker processor seconds: 104.8
+- worker share of one core: 0.85
+- worker peak memory gb: 3.44
+- worker seconds to stop: 2.87
+- sound dropped: False
+- worker last report: stage stopped; mic {"transcribed": 119.0, "words": 122}; system {"speakers_scored": 108.8, "transcribed": 103.3, "pieces": 30, "voiceprints": 14}
+- after stop seconds with live work: load 0.2; diarize 12.8; voiceprints 2.1; transcribe 4.1; total 19.6
+- after stop seconds without: load 0.2; diarize 13.4; voiceprints 2.7; transcribe 16.8; total 33.7
+- done before stop: speakers {"system": {"passes": 2, "first_pass_done_before": 108.8, "second_pass_seconds": 108.8, "speakers_first_pass": 3, "speakers": 3}}; words {"mic": {"status": "processed", "transcribed_before_seconds": 119.0, "words": 122}, "system": {"status": "processed", "speakers_detected": 3, "transcribed_before_seconds": 103.3, "words": 198}}
+- same transcript as without: turns [32, 32]; words [320, 320]; same speakers and text True; same with times False; turns that differ 0; same diarization True
+- Note: Processor cores busy with other programs: 0.9 before the recording, 1.6 before the run with live work, 0.5 before the run without.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: Code: main at d8a9e8e (app 0.2.14) plus the shorter second pass (uncommitted change to app/pipeline/nemotron.py on local branch shorter-second-pass, run from a worktree; the patch is in test-data/benchmark-runs/2026-12-14-shorter-second-pass). The commit field shows the shared folder's.
+- Note: The second pass read 108.8 of 123.2 s (4 of 5 pieces), so nothing is saved on a recording this short. Scores identical to 0.2.14.
+
+### Live worker during the meeting: 02-board-room, shorter second pass
+
+`2026-12-13-live-worker-during-the-meeting-02-board-room-shorter-second-pass` · 2026-12-13 · 02-board-room · `nemotron-short-second-pass`
+
+play_live.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, closes it, runs the pipeline on that folder, then runs it with --no-live on a clean copy and compares the two transcripts.
+
+- recording seconds: 112.1
+- played at speed: 1.0
+- worker processor seconds: 67.1
+- worker share of one core: 0.598
+- worker peak memory gb: 3.35
+- worker seconds to stop: 2.39
+- sound dropped: False
+- worker last report: stage stopped; mic {"speakers_scored": 108.8, "transcribed": 78.1, "pieces": 32, "voiceprints": 20}; system {"speakers_scored": 0.0, "transcribed": 0.0, "pieces": 0, "voiceprints": 0}
+- after stop seconds with live work: load 0.1; diarize 10.7; voiceprints 2.7; transcribe 6.3; total 19.8
+- after stop seconds without: load 0.2; diarize 13.1; voiceprints 3.5; transcribe 12.0; total 28.8
+- done before stop: speakers {"mic": {"passes": 2, "first_pass_done_before": 108.8, "second_pass_seconds": 108.8, "speakers_first_pass": 5, "speakers": 5}}; words {"mic": {"status": "processed", "speakers_detected": 5, "transcribed_before_seconds": 77.7, "words": 311}, "system": {"status": "silent"}}
+- same transcript as without: turns [27, 27]; words [311, 310]; same speakers and text False; same with times False; turns that differ 1; same diarization True
+- Note: Processor cores busy with other programs: 1.0 before the recording, 0.3 before the run with live work, 0.5 before the run without.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: Code: main at d8a9e8e (app 0.2.14) plus the shorter second pass (uncommitted change to app/pipeline/nemotron.py on local branch shorter-second-pass, run from a worktree; the patch is in test-data/benchmark-runs/2026-12-14-shorter-second-pass). The commit field shows the shared folder's.
+- Note: The second pass read 108.8 of 112.1 s (4 of 5 pieces), so nothing is saved on a recording this short. Scores identical to 0.2.14.
+
+### Live worker during the meeting: 03-board-room-hour, shorter second pass
+
+`2026-12-13-live-worker-during-the-meeting-03-board-room-hour-shorter-second-pass` · 2026-12-13 · 03-board-room-hour · `nemotron-short-second-pass`
+
+play_live.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, closes it, runs the pipeline on that folder, then runs it with --no-live on a clean copy and compares the two transcripts.
+
+- recording seconds: 3648.9
+- played at speed: 1.0
+- worker processor seconds: 2356.2
+- worker share of one core: 0.646
+- worker peak memory gb: 3.85
+- worker seconds to stop: 1.93
+- sound dropped: False
+- worker last report: stage stopped; mic {"speakers_scored": 3644.8, "transcribed": 3740.1, "pieces": 1072, "voiceprints": 967}; system {"speakers_scored": 0.0, "transcribed": 0.0, "pieces": 0, "voiceprints": 0}
+- after stop seconds with live work: load 4.8; diarize 36.3; voiceprints 25.0; transcribe 10.4; total 76.9
+- after stop seconds without: load 4.6; diarize 132.5; voiceprints 67.3; transcribe 299.4; total 504.1
+- done before stop: speakers {"mic": {"passes": 2, "first_pass_done_before": 3644.8, "second_pass_seconds": 1088.0, "speakers_first_pass": 5, "speakers": 5}}; words {"mic": {"status": "processed", "speakers_detected": 5, "transcribed_before_seconds": 3692.2, "words": 8781}, "system": {"status": "silent"}}
+- same transcript as without: turns [571, 571]; words [8781, 8786]; same speakers and text False; same with times False; turns that differ 15; same diarization True
+- Note: Processor cores busy with other programs: 3.1 before the recording, 0.7 before the run with live work, 0.7 before the run without.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: Code: main at d8a9e8e (app 0.2.14) plus the shorter second pass (uncommitted change to app/pipeline/nemotron.py on local branch shorter-second-pass, run from a worktree; the patch is in test-data/benchmark-runs/2026-12-14-shorter-second-pass). The commit field shows the shared folder's.
+- Note: The hour was not played again: the live worker's saved work from the 11 Dec 2026 playback (0.2.14, same worker code) was copied beside a fresh copy of the recording and the pipeline run on it (finish_saved.py). The 'during the meeting' figures and the first cores-busy figure are that playback's.
+- Note: The second pass read 1088 of 3649 s. With live work: 76.9 s after Stop (77.4 s on a first run minutes earlier) against 144.9 s for 0.2.14 on the same saved work the same quarter-hour; speaker separation 36.3 s against 103.3 s. Wrongly labelled words 15 against 26, word errors 269 against 273.
+- Note: Without live work: 504.1 s against 561.2 s (10 Dec, quiet PC) and 589.1 s (11 Dec, busy PC) for the full second pass; speaker separation 132.5 s against 205.4 s and 210.8 s.
+
+### Live worker during the meeting: 03-board-room-hour, app 0.2.14, quiet PC, baseline for the shorter second pass
+
+`2026-12-13-live-worker-during-the-meeting-03-board-room-hour-app-0.2.14-quiet-pc-baseline-for-the-shorter-second-pass` · 2026-12-13 · 03-board-room-hour · `nemotron-two-pass-in-app-fast-voiceprints`
+
+play_live.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, closes it, runs the pipeline on that folder, then runs it with --no-live on a clean copy and compares the two transcripts.
+
+- recording seconds: 3648.9
+- played at speed: 1.0
+- worker processor seconds: 2356.2
+- worker share of one core: 0.646
+- worker peak memory gb: 3.85
+- worker seconds to stop: 1.93
+- sound dropped: False
+- worker last report: stage stopped; mic {"speakers_scored": 3644.8, "transcribed": 3740.1, "pieces": 1072, "voiceprints": 967}; system {"speakers_scored": 0.0, "transcribed": 0.0, "pieces": 0, "voiceprints": 0}
+- after stop seconds with live work: load 4.7; diarize 103.3; voiceprints 25.3; transcribe 11.3; total 144.9
+- after stop seconds without: 
+- done before stop: speakers {"mic": {"passes": 2, "first_pass_done_before": 3644.8, "speakers_first_pass": 5, "speakers": 5}}; words {"mic": {"status": "processed", "speakers_detected": 5, "transcribed_before_seconds": 3683.4, "words": 8785}, "system": {"status": "silent"}}
+- same transcript as without: 
+- Note: Processor cores busy with other programs: 3.1 before the recording, 0.7 before the run with live work.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: Code: main at d8a9e8e (app 0.2.14), unchanged. The hour was not played again: the live worker's saved work from the 11 Dec 2026 playback was reused (finish_saved.py), so the 'during the meeting' figures are that playback's. Run minutes before the shorter-second-pass run on the same saved work, as its baseline. 144.9 s here against 182.4 s on 11 Dec, when other sessions were using the PC.
+
+### Nemotron: where the second speaker pass differs from the first, and how far it needs to read
+
+`2026-12-13-nemotron-where-the-second-speaker-pass-differs-from-the-first-and-how-far-it-needs-to-read` · 2026-12-13 · 01-teams-call, 02-board-room, 03-board-room-hour · `nemotron-short-second-pass`
+
+passes.py runs both passes over the separated track and keeps every score; a second pass stopped at a piece boundary gives exactly the full second pass's scores up to there, so shorter passes are worked out from the saved scores by joining the second pass's scores before the stop to the first pass's after it (analyse.py). DER is against reference.json, no collar.
+
+- recordings:
+
+| recording | seconds | first pass met everyone at s | seconds the passes label differently | of them after the stop | second pass stops at s | pass seconds first, second | DER first pass only | DER full second pass | DER shorter second pass | confusion full, shorter |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 01-teams-call | 123.2 | 44.0 | 0.1 | 0.0 | 108.8 | 3.3, 3.3 | 1.73 | 1.77 | 1.76 | 0.0, 0.0 |
+| 02-board-room | 112.1 | 53.5 | 0.5 | 0.0 | 108.8 | 2.9, 3.3 | 4.49 | 4.26 | 4.27 | 0.0, 0.0 |
+| 03-board-room-hour | 3648.9 | 1009.1 | 64.1 | 5.4 | 1088.0 | 99.0, 101.0 | 11.37 | 9.66 | 9.56 | 0.11, 0.06 |
+
+- hour recording, second pass stopped at other points:
+
+| second pass reads s | seconds still labelled differently from the full second pass | DER percent | confusion percent |
+|---|---|---|---|
+| 0.0 | 64.1 | 11.37 | 1.8 |
+| 136.0 | 53.7 | 11.03 | 1.49 |
+| 272.0 | 48.3 | 10.88 | 1.33 |
+| 544.0 | 23.3 | 10.1 | 0.54 |
+| 816.0 | 10.7 | 9.71 | 0.17 |
+| 952.0 | 6.4 | 9.59 | 0.06 |
+| 1088.0 | 5.4 | 9.56 | 0.06 |
+| 1360.0 | 4.8 | 9.56 | 0.06 |
+| 2176.0 | 4.1 | 9.55 | 0.06 |
+| 3648.9 | 0.0 | 9.66 | 0.11 |
+
+- Note: On the hour the first pass first told the fifth voice apart at 1006.8 s; the second pass now stops at 1088 s. Before 1088 s the two passes label 58.7 s of speech differently, after it 5.4 s.
+- Note: The speaker labels of the two passes mean the same people throughout, so the scores can be joined.
+- Note: Stopping at 1088 s scores slightly better than reading to the end: the full second pass makes two small mistakes late on (near 2530 s and 2580 s) that the first pass does not.
+- Note: On the two 2-minute recordings the passes differ for 0.1 s and 0.5 s in all, and the second pass stops one piece before the end.
+- Note: Scripts, saved scores and the output are in test-data/benchmark-runs/2026-12-14-shorter-second-pass.
+
 ## Notes on runs
 
 - `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).
@@ -628,6 +819,18 @@ stt_bench.py stretch by stretch on each real meeting folder's stored speaker seg
 - `2026-12-10-02-board-room-nemotron-in-the-app-everything-after-the-meeting-no-live-all-steps-8-bit-speech-model`: Processor cores busy with other programs: 1.8 before the recording, 0.2 before the run with live work, 1.2 before the run without. transformers 5.27.0, PyTorch on the processor. Code: local branch nemotron-and-live at bdb4b59 (steps 1 to 5), run from a worktree; the commit field shows the shared folder's. The check after the meeting reused 19 segment voiceprints made by the worker.
 - `2026-12-10-03-board-room-hour-nemotron-in-the-app-started-during-the-meeting-finished-after-it-all-steps`: Processor cores busy with other programs: 0.3 before the recording, 2.5 before the run with live work, 1.0 before the run without. transformers 5.27.0, PyTorch on the processor. Code: local branch nemotron-and-live at bdb4b59 (steps 1-5, full Parakeet model, voiceprints without pyannote, voiceprints made during the meeting). 951 of the check's segments reused from the live worker. Played at meeting speed on a quiet machine. Recording played to the live worker at 1.0 x meeting speed; the timings are for the work left after Stop.
 - `2026-12-10-03-board-room-hour-nemotron-in-the-app-everything-after-the-meeting-no-live-all-steps`: Processor cores busy with other programs: 0.3 before the recording, 2.5 before the run with live work, 1.0 before the run without. transformers 5.27.0, PyTorch on the processor. Code: local branch nemotron-and-live at bdb4b59 (steps 1-5, full Parakeet model, voiceprints without pyannote, voiceprints made during the meeting). 951 of the check's segments reused from the live worker. Played at meeting speed on a quiet machine.
+- `2026-12-11-2026-12-11-112511-real-board-room-recording-in-the-app-0.2.11-4.6-min-one-speaker-live-worker-on`: Recorded by the user in the installed app on 11 Dec 2026, 11:25, Jabra Link 370 mic, no interruptions, to test processing speed. Live worker ran during the meeting (speakers first pass to 272 s, transcribed to 216 s before Stop). Stop to transcript on disk: about 45 s wall clock (pipeline 37.9 s). No hand-checked reference, so no accuracy scores; 60 of 618 words below 0.6 confidence, mean 0.914. Misheard terms: ONNX, TensorRT, Nemotron, pyannote, diarization; vocabulary entries added after this run. Other sessions' load at the time not known.
+- `2026-12-11-02-board-room-nemotron-in-the-app-started-during-the-meeting-finished-after-it-app-0.2.14`: Processor cores busy with other programs: 0.7 before the recording, 0.7 before the run with live work, 1.4 before the run without. transformers 5.27.0, PyTorch on the processor. Code: main at d8a9e8e (app 0.2.14), run from a clean worktree with the default settings (full Parakeet model, fast voiceprints, live work on). Run as a check of the harness just before the hour-long run. Recording played to the live worker at 1.0 x meeting speed; the timings are for the work left after Stop.
+- `2026-12-11-02-board-room-nemotron-in-the-app-everything-after-the-meeting-no-live-app-0.2.14`: Processor cores busy with other programs: 0.7 before the recording, 0.7 before the run with live work, 1.4 before the run without. transformers 5.27.0, PyTorch on the processor. Code: main at d8a9e8e (app 0.2.14), run from a clean worktree with the default settings (full Parakeet model, fast voiceprints, live work on). Run as a check of the harness just before the hour-long run.
+- `2026-12-11-03-board-room-hour-nemotron-in-the-app-started-during-the-meeting-finished-after-it-app-0.2.14`: Processor cores busy with other programs: 3.1 before the recording, 0.5 before the run with live work, 4.0 before the run without. transformers 5.27.0, PyTorch on the processor. Code: main at d8a9e8e (app 0.2.14), run from a clean worktree with the default settings (full Parakeet model, fast voiceprints, live work on). Other sessions were using the PC: 4.0 of 12 processor threads were busy with other programs just before the run without live work, so its 589.1 s is likely overstated (561.2 s on 10 Dec on a quieter PC). The run with live work started with 0.5 threads busy elsewhere. Recording played to the live worker at 1.0 x meeting speed; the timings are for the work left after Stop.
+- `2026-12-11-03-board-room-hour-nemotron-in-the-app-everything-after-the-meeting-no-live-app-0.2.14`: Processor cores busy with other programs: 3.1 before the recording, 0.5 before the run with live work, 4.0 before the run without. transformers 5.27.0, PyTorch on the processor. Code: main at d8a9e8e (app 0.2.14), run from a clean worktree with the default settings (full Parakeet model, fast voiceprints, live work on). Other sessions were using the PC: 4.0 of 12 processor threads were busy with other programs just before the run without live work, so its 589.1 s is likely overstated (561.2 s on 10 Dec on a quieter PC). The run with live work started with 0.5 threads busy elsewhere.
+- `2026-12-13-01-teams-call-nemotron-in-the-app-started-during-the-meeting-finished-after-it-shorter-second-pass`: Processor cores busy with other programs: 0.9 before the recording, 1.6 before the run with live work, 0.5 before the run without. transformers 5.27.0, PyTorch on the processor. Code: main at d8a9e8e (app 0.2.14) plus the shorter second pass (uncommitted change to app/pipeline/nemotron.py on local branch shorter-second-pass, run from a worktree; the patch is in test-data/benchmark-runs/2026-12-14-shorter-second-pass). The commit field shows the shared folder's. The second pass read 108.8 of 123.2 s (4 of 5 pieces), so nothing is saved on a recording this short. Scores identical to 0.2.14. Recording played to the live worker at 1.0 x meeting speed; the timings are for the work left after Stop.
+- `2026-12-13-01-teams-call-nemotron-in-the-app-everything-after-the-meeting-no-live-shorter-second-pass`: Processor cores busy with other programs: 0.9 before the recording, 1.6 before the run with live work, 0.5 before the run without. transformers 5.27.0, PyTorch on the processor. Code: main at d8a9e8e (app 0.2.14) plus the shorter second pass (uncommitted change to app/pipeline/nemotron.py on local branch shorter-second-pass, run from a worktree; the patch is in test-data/benchmark-runs/2026-12-14-shorter-second-pass). The commit field shows the shared folder's. The second pass read 108.8 of 123.2 s (4 of 5 pieces), so nothing is saved on a recording this short. Scores identical to 0.2.14.
+- `2026-12-13-02-board-room-nemotron-in-the-app-started-during-the-meeting-finished-after-it-shorter-second-pass`: Processor cores busy with other programs: 1.0 before the recording, 0.3 before the run with live work, 0.5 before the run without. transformers 5.27.0, PyTorch on the processor. Code: main at d8a9e8e (app 0.2.14) plus the shorter second pass (uncommitted change to app/pipeline/nemotron.py on local branch shorter-second-pass, run from a worktree; the patch is in test-data/benchmark-runs/2026-12-14-shorter-second-pass). The commit field shows the shared folder's. The second pass read 108.8 of 112.1 s (4 of 5 pieces), so nothing is saved on a recording this short. Scores identical to 0.2.14. Recording played to the live worker at 1.0 x meeting speed; the timings are for the work left after Stop.
+- `2026-12-13-02-board-room-nemotron-in-the-app-everything-after-the-meeting-no-live-shorter-second-pass`: Processor cores busy with other programs: 1.0 before the recording, 0.3 before the run with live work, 0.5 before the run without. transformers 5.27.0, PyTorch on the processor. Code: main at d8a9e8e (app 0.2.14) plus the shorter second pass (uncommitted change to app/pipeline/nemotron.py on local branch shorter-second-pass, run from a worktree; the patch is in test-data/benchmark-runs/2026-12-14-shorter-second-pass). The commit field shows the shared folder's. The second pass read 108.8 of 112.1 s (4 of 5 pieces), so nothing is saved on a recording this short. Scores identical to 0.2.14.
+- `2026-12-13-03-board-room-hour-nemotron-in-the-app-started-during-the-meeting-finished-after-it-app-0.2.14-quiet-pc-baseline-for-the-shorter-second-pass`: Processor cores busy with other programs: 3.1 before the recording, 0.7 before the run with live work. transformers 5.27.0, PyTorch on the processor. Code: main at d8a9e8e (app 0.2.14), unchanged. The hour was not played again: the live worker's saved work from the 11 Dec 2026 playback was reused (finish_saved.py), so the 'during the meeting' figures are that playback's. Run minutes before the shorter-second-pass run on the same saved work, as its baseline. 144.9 s here against 182.4 s on 11 Dec, when other sessions were using the PC. Recording played to the live worker at 1.0 x meeting speed; the timings are for the work left after Stop.
+- `2026-12-13-03-board-room-hour-nemotron-in-the-app-started-during-the-meeting-finished-after-it-shorter-second-pass`: Processor cores busy with other programs: 3.1 before the recording, 0.7 before the run with live work, 0.7 before the run without. transformers 5.27.0, PyTorch on the processor. Code: main at d8a9e8e (app 0.2.14) plus the shorter second pass (uncommitted change to app/pipeline/nemotron.py on local branch shorter-second-pass, run from a worktree; the patch is in test-data/benchmark-runs/2026-12-14-shorter-second-pass). The commit field shows the shared folder's. The hour was not played again: the live worker's saved work from the 11 Dec 2026 playback (0.2.14, same worker code) was copied beside a fresh copy of the recording and the pipeline run on it (finish_saved.py). The 'during the meeting' figures and the first cores-busy figure are that playback's. The second pass read 1088 of 3649 s. With live work: 76.9 s after Stop (77.4 s on a first run minutes earlier) against 144.9 s for 0.2.14 on the same saved work the same quarter-hour; speaker separation 36.3 s against 103.3 s. Wrongly labelled words 15 against 26, word errors 269 against 273. Without live work: 504.1 s against 561.2 s (10 Dec, quiet PC) and 589.1 s (11 Dec, busy PC) for the full second pass; speaker separation 132.5 s against 205.4 s and 210.8 s. Recording played to the live worker at 1.0 x meeting speed; the timings are for the work left after Stop.
+- `2026-12-13-03-board-room-hour-nemotron-in-the-app-everything-after-the-meeting-no-live-shorter-second-pass`: Processor cores busy with other programs: 3.1 before the recording, 0.7 before the run with live work, 0.7 before the run without. transformers 5.27.0, PyTorch on the processor. Code: main at d8a9e8e (app 0.2.14) plus the shorter second pass (uncommitted change to app/pipeline/nemotron.py on local branch shorter-second-pass, run from a worktree; the patch is in test-data/benchmark-runs/2026-12-14-shorter-second-pass). The commit field shows the shared folder's. The hour was not played again: the live worker's saved work from the 11 Dec 2026 playback (0.2.14, same worker code) was copied beside a fresh copy of the recording and the pipeline run on it (finish_saved.py). The 'during the meeting' figures and the first cores-busy figure are that playback's. The second pass read 1088 of 3649 s. With live work: 76.9 s after Stop (77.4 s on a first run minutes earlier) against 144.9 s for 0.2.14 on the same saved work the same quarter-hour; speaker separation 36.3 s against 103.3 s. Wrongly labelled words 15 against 26, word errors 269 against 273. Without live work: 504.1 s against 561.2 s (10 Dec, quiet PC) and 589.1 s (11 Dec, busy PC) for the full second pass; speaker separation 132.5 s against 205.4 s and 210.8 s.
 
 ## Computers
 
