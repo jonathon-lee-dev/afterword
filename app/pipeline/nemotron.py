@@ -15,6 +15,12 @@ in order:
    wrongly labelled words from 216 to 15. The second pass is this app's own
    use of the model, not something NVIDIA documents.
 
+   The second pass stops early. Once the first pass has met every voice it
+   labels as the second does, so the second reads on only until the two agree
+   (`second_pass`), and the rest of the labels are the first pass's. On the
+   hour-long test meeting the fifth voice was told apart at 17 minutes and the
+   second pass stops at 18, a third of the work.
+
 Unlike pyannote, the model takes no hint about how many people spoke, and it
 returns no voice vectors: voiceprints come from voiceprints.py either way.
 """
@@ -40,6 +46,16 @@ FRAME_SECONDS = 0.01
 
 # A speaker counts as talking in a frame when their score is above this probability.
 THRESHOLD = 0.5
+
+# How far the second pass reads (`second_pass`).
+# The first pass has met a speaker once it has heard them talk for this long in all.
+HEARD_SECONDS = 2.0
+# The second pass stops after this many pieces in a row that match the first pass,
+# counting only pieces that start after the first pass had met everyone.
+MATCHING_PIECES = 2
+# Two passes never match to the hundredth of a second. A piece matches when no
+# more than this much of it is labelled differently.
+MATCH_WITHIN_SECONDS = 0.5
 
 _SAMPLE_RATE = 16_000
 _MODEL_FILES = ("config.json", "model.safetensors", "processor_config.json")
@@ -117,15 +133,16 @@ class Nemotron:
         first = first or SpeakerPass(self)
         ahead = first.scored_seconds
         first.feed(samples[first.needs_from :])
-        first.finish()
+        first_logits = first.finish()
         second = SpeakerPass(self, memory=first.memory_for_second_pass())
         second.feed(samples)
-        logits = second.finish()
+        logits, read = second_pass(second, first_logits)
         result = segments_from_logits(logits)
         facts = {
             "passes": 2,
             "first_pass_done_before": round(ahead, 1),
-            "speakers_first_pass": len({s.speaker for s in segments_from_logits(first.logits()).full}),
+            "second_pass_seconds": round(read, 1),
+            "speakers_first_pass": len({s.speaker for s in segments_from_logits(first_logits).full}),
             "speakers": len({s.speaker for s in result.full}),
         }
         return result, facts
@@ -146,6 +163,7 @@ class SpeakerPass:
         self._buffer = np.zeros(0, dtype=np.float32)
         self._buffer_start = 0  # where in the track the buffer begins, in samples
         self._logits: list[np.ndarray] = []
+        self._latest = np.zeros((0, MAX_SPEAKERS), dtype=np.float32)
         self._frames = 0
         self._finished = False
 
@@ -158,6 +176,16 @@ class SpeakerPass:
     def scored_seconds(self) -> float:
         """How much of the track has been scored."""
         return self._frames * FRAME_SECONDS
+
+    @property
+    def scored_frames(self) -> int:
+        """How many hundredths of a second of the track have been scored."""
+        return self._frames
+
+    @property
+    def latest(self) -> np.ndarray:
+        """The scores of the piece scored last."""
+        return self._latest
 
     @property
     def finished(self) -> bool:
@@ -200,6 +228,7 @@ class SpeakerPass:
 
     def _keep(self, logits: np.ndarray) -> None:
         self._logits.append(logits)
+        self._latest = logits
         self._frames += len(logits)
 
     def logits(self) -> np.ndarray:
@@ -274,6 +303,48 @@ class SpeakerPass:
             return None
 
 
+def _talking(logits: np.ndarray, threshold: float = THRESHOLD) -> np.ndarray:
+    """Which speakers are talking in each frame: (frames, speakers) of True and False."""
+    return logits > float(np.log(threshold / (1.0 - threshold)))
+
+
+def met_everyone_at(logits: np.ndarray) -> int:
+    """The frame by which a pass had met every speaker it ever met (HEARD_SECONDS of each). 0 if it met no one."""
+    if not len(logits):
+        return 0
+    talked = np.cumsum(_talking(logits), axis=0)
+    needed = int(round(HEARD_SECONDS / FRAME_SECONDS))
+    met = [int(np.searchsorted(talked[:, speaker], needed)) for speaker in range(talked.shape[1]) if talked[-1, speaker] >= needed]
+    return max(met, default=0)
+
+
+def second_pass(second: SpeakerPass, first_logits: np.ndarray) -> tuple[np.ndarray, float]:
+    """Run the second pass as far as it is needed. Returns the scores for the whole track, and the seconds it read.
+
+    `second` has been fed the whole track; `first_logits` are the first pass's
+    scores for it. The second pass only changes labels from before the first
+    pass had met everyone: after that the first pass's memory already held every
+    voice, and the two label alike. So the second pass stops once MATCHING_PIECES
+    pieces in a row, all starting after that moment, match the first pass, and
+    the first pass's scores are used from there on. If they never match, it
+    reads to the end, as it always did before.
+    """
+    met_everyone = met_everyone_at(first_logits)
+    allowed = MATCH_WITHIN_SECONDS / FRAME_SECONDS
+    matching = 0
+    while second.step():
+        end = second.scored_frames
+        start = end - len(second.latest)
+        if start < met_everyone or end > len(first_logits):
+            continue
+        differing = int((_talking(second.latest) != _talking(first_logits[start:end])).any(axis=1).sum())
+        matching = matching + 1 if differing <= allowed else 0
+        if matching >= MATCHING_PIECES:
+            return np.concatenate([second.logits(), first_logits[end:]]), end * FRAME_SECONDS
+    logits = second.finish()
+    return logits, len(logits) * FRAME_SECONDS
+
+
 def segments_from_logits(logits: np.ndarray, threshold: float = THRESHOLD) -> Diarization:
     """Turn per-frame scores into speaker segments.
 
@@ -285,8 +356,7 @@ def segments_from_logits(logits: np.ndarray, threshold: float = THRESHOLD) -> Di
     """
     if not len(logits):
         return Diarization(exclusive=[], full=[])
-    cut = float(np.log(threshold / (1.0 - threshold)))
-    active = logits > cut
+    active = _talking(logits, threshold)
     full = []
     for speaker in range(active.shape[1]):
         full += [SpeakerSegment(start, end, _label(speaker)) for start, end in _runs(active[:, speaker])]

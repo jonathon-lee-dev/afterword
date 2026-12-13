@@ -3,8 +3,16 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from app.pipeline import nemotron as nemotron_module
 from app.pipeline import pieces
-from app.pipeline.nemotron import MAX_SPEAKERS, SpeakerPass, available, segments_from_logits
+from app.pipeline.nemotron import (
+    MAX_SPEAKERS,
+    SpeakerPass,
+    available,
+    met_everyone_at,
+    second_pass,
+    segments_from_logits,
+)
 from app.store.paths import MODELS_DIR
 
 RATE = 16_000
@@ -133,6 +141,58 @@ def test_the_second_pass_starts_with_the_first_passes_memory_and_an_empty_queue(
     first.finish()
     memory = first.memory_for_second_pass()
     assert memory.seen == 3 and memory.num_fifo_frames == 0
+
+
+def test_a_pass_has_met_everyone_once_the_last_speaker_has_talked_for_two_seconds():
+    # Speaker 0 from the start; speaker 1 says a word at 3 s and talks from 10 s; speaker 2 is only ever a blip.
+    frames = [{0: 3}] * 300 + [{1: 3}] * 50 + [{0: 3}] * 650 + [{1: 3}] * 400 + [{2: 3}] * 20 + [{0: 3}] * 100
+    assert met_everyone_at(_logits(frames)) == 1149  # 0.5 s at 3 s and 1.5 s from 10 s make two seconds
+    assert met_everyone_at(_logits([{}] * 500)) == 0
+    assert met_everyone_at(np.zeros((0, MAX_SPEAKERS), dtype=np.float32)) == 0
+
+
+def _two_passes(model, samples=40_000):
+    audio = _ramp(samples)
+    first = SpeakerPass(model)
+    first.feed(audio)
+    first_logits = first.finish()
+    scored = len(model.pieces)
+    second = SpeakerPass(model, memory=first.memory_for_second_pass())
+    second.feed(audio)
+    return first_logits, second, scored
+
+
+def test_the_second_pass_stops_once_it_matches_the_first_after_everyone_has_been_met():
+    model = _FakeNemotron()
+    first_logits, second, scored = _two_passes(model)
+    assert len(first_logits) == 400 and scored == 40
+    assert met_everyone_at(first_logits) == 200  # the fake's one speaker talks from the second frame on
+
+    logits, read = second_pass(second, first_logits)
+    # Pieces of 10 frames: the two that start at frames 200 and 210 match, and the pass stops there.
+    assert read == pytest.approx(2.2)
+    assert len(model.pieces) - scored == 22
+    assert np.array_equal(logits, first_logits)
+
+
+class _ChangedSecondPass(_FakeNemotron):
+    """A model whose second pass puts the talk under another speaker, so the passes never match."""
+
+    def score(self, piece, memory, first, last):
+        logits = super().score(piece, memory, first, last)
+        return logits[:, [1, 0, *range(2, MAX_SPEAKERS)]] if getattr(memory, "second", False) else logits
+
+
+def test_the_second_pass_reads_to_the_end_when_it_never_matches_the_first(monkeypatch):
+    monkeypatch.setattr(nemotron_module, "MATCH_WITHIN_SECONDS", 0.05)  # the fake's pieces are a tenth of a second
+    model = _ChangedSecondPass()
+    first_logits, second, scored = _two_passes(model)
+    second._memory.second = True
+
+    logits, read = second_pass(second, first_logits)
+    assert read == pytest.approx(4.0) and len(model.pieces) - scored == 40
+    assert logits.shape == first_logits.shape
+    assert np.array_equal(logits[:, 1], first_logits[:, 0]) and not logits[:, 0].any()
 
 
 @needs_model
