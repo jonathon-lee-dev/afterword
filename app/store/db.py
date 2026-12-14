@@ -67,6 +67,8 @@ _UPGRADES: list[str] = [
     # 2: a person's work email, from a Microsoft 365 calendar invite (graph_calendar.py). It tells two people
     # with the same first name apart, and lets the pipeline compare a voice with the invited people first.
     "ALTER TABLE people ADD COLUMN email TEXT;",
+    # 3: a few seconds of the speech a voiceprint was made from (voice_clips.py), so the People page can play it.
+    "ALTER TABLE voiceprints ADD COLUMN clip BLOB;",
 ]
 LAYOUT = 1 + len(_UPGRADES)
 
@@ -101,6 +103,8 @@ class SavedVoice:
     source: str | None  # "mic" or "system" (learned from a meeting), FROM_SAMPLE or FROM_FILE
     created_at: str
     meeting_started_at: str | None  # None when it was not learned from a meeting, or the meeting was deleted
+    has_clip: bool = False  # whether a stretch of the speech it was made from is kept, to play back
+    meeting_folder: str | None = None  # the meeting it was learned from, while that is still in the list
 
 
 @dataclass(frozen=True)
@@ -288,9 +292,14 @@ class Database:
         return dict(self._db.execute("SELECT person_id, COUNT(*) FROM voiceprints GROUP BY person_id"))
 
     def save_voiceprint(
-        self, person_id: int, embedding: np.ndarray, track_type: str | None, meeting_id: int | None = None
+        self,
+        person_id: int,
+        embedding: np.ndarray,
+        track_type: str | None,
+        meeting_id: int | None = None,
+        clip: bytes | None = None,
     ) -> None:
-        """Save a speaker's voiceprint under a person.
+        """Save a speaker's voiceprint under a person, with a clip of the speech it came from if there is one.
 
         If this same voiceprint was saved under someone else (an automatic name
         that turned out wrong), it moves to the right person.
@@ -298,14 +307,14 @@ class Database:
         blob = np.asarray(embedding, dtype=np.float32).tobytes()
         with self._db:
             moved = self._db.execute(
-                "UPDATE voiceprints SET person_id = ? WHERE embedding = ? AND meeting_id IS ?",
-                (person_id, blob, meeting_id),
+                "UPDATE voiceprints SET person_id = ?, clip = COALESCE(?, clip) WHERE embedding = ? AND meeting_id IS ?",
+                (person_id, clip, blob, meeting_id),
             ).rowcount
             if not moved:
                 self._db.execute(
-                    "INSERT INTO voiceprints (person_id, embedding, track_type, meeting_id, created_at) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (person_id, blob, track_type, meeting_id, _now()),
+                    "INSERT INTO voiceprints (person_id, embedding, track_type, meeting_id, created_at, clip) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (person_id, blob, track_type, meeting_id, _now(), clip),
                 )
             self._db.execute(
                 "DELETE FROM voiceprints WHERE person_id = ? AND id NOT IN "
@@ -321,11 +330,24 @@ class Database:
     def person_voices(self, person_id: int) -> list[SavedVoice]:
         """A person's voiceprints with where each came from, newest first."""
         rows = self._db.execute(
-            "SELECT v.id, v.track_type, v.created_at, m.started_at FROM voiceprints v "
+            "SELECT v.id, v.track_type, v.created_at, m.started_at, v.clip IS NOT NULL, m.folder FROM voiceprints v "
             "LEFT JOIN meetings m ON m.id = v.meeting_id WHERE v.person_id = ? ORDER BY v.id DESC",
             (person_id,),
         )
-        return [SavedVoice(*row) for row in rows]
+        return [SavedVoice(id, source, made, started, bool(clip), folder) for id, source, made, started, clip, folder in rows]
+
+    def voice_clip(self, voiceprint_id: int) -> bytes | None:
+        """The stretch of speech kept with a voiceprint (voice_clips.py), or None."""
+        row = self._db.execute("SELECT clip FROM voiceprints WHERE id = ?", (voiceprint_id,)).fetchone()
+        return bytes(row[0]) if row and row[0] is not None else None
+
+    def set_voice_clip(self, voiceprint_id: int, clip: bytes) -> None:
+        with self._db:
+            self._db.execute("UPDATE voiceprints SET clip = ? WHERE id = ?", (clip, voiceprint_id))
+
+    def voiceprint_embedding(self, voiceprint_id: int) -> np.ndarray | None:
+        row = self._db.execute("SELECT embedding FROM voiceprints WHERE id = ?", (voiceprint_id,)).fetchone()
+        return np.frombuffer(row[0], dtype=np.float32).copy() if row else None
 
     def delete_voiceprint(self, voiceprint_id: int) -> None:
         with self._db:
