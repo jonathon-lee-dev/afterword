@@ -58,6 +58,7 @@ Every test worth comparing against later goes in here, whatever it measured.
 | `interval-lookups` | spoken_segments, speaker_stretches, clean_intervals and flag_turns look only at the intervals near each segment (align.IntervalIndex: intervals sorted by start, with the latest end so far), instead of at every one. The arithmetic is the same, in the same order, so the output is the same. speaker_stretches also runs in the live worker during the meeting. | Tested 15 Dec 2026; merged into main. The four steps on the hour: 0.81 s -> 0.01 s. Wait after Stop with the kept worker: hour 9.6 -> 8.7 s, Teams call 3.3 -> 3.0 s, 2-minute board room within noise; transcripts identical. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: steps_bench.py, then abprof.ps1 and sumprof.py. |
 | `track-copy-from-worker` | The live worker keeps each track as the file holds it (audio.RecordedTrack: the recorder's blocks rounded to the file's 24-bit steps and resampled by the same resampler; digital silence counted, at most 2 hours of sound, about 230 MB an hour). After Stop the pipeline uses it instead of reading the file, when the finished file is 24-bit FLAC holding exactly the frames handed over; otherwise it reads the file as before. | Tested 15 Dec 2026; merged into main. Hour: wait after Stop 10.3 -> 7.3 s (reading 2.2 -> 0.2 s); 2-minute recordings within noise. Transcripts identical, also end to end through the recorder. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: CONVERT24=1 TRY_RECORDED=1 abprof.ps1, sumprof.py; play_rec.py. |
 | `sooner-live-notes` | Live notes that keep closer to the meeting (option B): a one-speaker track looks for a cut every 5 or 10 s instead of every 30 s (pieces.CHECK_SECONDS), and the live worker saves its work and the draft every 5 s instead of 15 s (live.SAVE_EVERY_SECONDS). | Adopted 15 Dec 2026 with cuts every 5 s and saves every 5 s. Accuracy: no loss on the three test recordings (hour 4.23 % word errors with 30 s, 4.18 % with 10 s or 5 s). Delay, real-time playback: on the Teams call the notes ran 13 s behind instead of 31 s (median), first words at 24 s instead of 45 s; in the board room 25 s instead of 29 s, as there the speaker step sets the pace; over 30 minutes of the hour-long board room 34 s instead of 39 s, worst 63 s instead of 162 s. Processor use and memory the same, Stop to done the same or shorter (30 minutes: 8.3 s instead of 13.6 s), transcripts equally accurate. Not yet tried on a real (not synthetic) meeting. |  |
+| `transcript-open-speed` | The transcript page fits its row heights only when something they depend on has changed since the last fit (column widths, hidden columns, badges inline, the font, any cell), and remembers each time, name and badge cell's size, which depends only on its words, font and padding. | Tested 15 Dec 2026; merged into main. Opening an hour's transcript (533 lines): first time about 1.22 -> 0.8 s, again about 0.7 -> 0.45-0.6 s. Every row height and column width the same as before. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: ui_timings.py and layout_dump.py on a copy of the app's data folder. |
 
 ## Whole pipeline
 
@@ -1746,6 +1747,19 @@ scripts/profile_kept.py with the work copies rewritten as 24-bit FLAC (as the ap
 - end to end: 01-teams-call {"copy_used_for": ["mic", "system"], "same_as_fresh_program_reading_files": {"text": true, "times": true, "diarization": true}, "stop_to_done_s": 4.79}; 02-board-room {"copy_used_for": ["mic", "system"], "same_as_fresh_program_reading_files": {"text": true, "times": true, "diarization": true}, "stop_to_done_s": 7.17}
 - Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
 - Note: Short recordings: within noise (their files take 0.1 s to read).
+
+### Opening a long transcript: row heights fitted once, cell sizes remembered
+
+`2026-12-14-opening-a-long-transcript-row-heights-fitted-once-cell-sizes-remembered` · 2026-12-14 · the user's own meetings (a copy of the app's data, no sound) · `transcript-open-speed`
+
+ui_timings.py: open each of the 4 largest transcripts 3 times after the People page, waiting for the paint; main and the change in turns, twice each. layout_dump.py compares every row height and column width at three window widths.
+
+- hour transcript 1222KB 533 lines: main first open s [1.227, 1.219]; change first open s [0.872, 0.763]; main repeat open s [0.72, 0.69, 0.695, 0.744]; change repeat open s [0.609, 0.464, 0.452, 0.452]
+- small transcripts 48 82KB: slightly faster or the same (0.05-0.14 s)
+- full row passes first open: main 3; change 2
+- full row passes repeat open: main 1; change 1
+- layout identical: all 2073 row heights, column widths and hidden columns of 4 transcripts at 3 window widths
+- Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
 
 ## Notes on runs
 
