@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+from app.pipeline.audio import STORED_SUBTYPE  # the live worker's copy of a track relies on it
 from app.store.paths import TRACK_FILES
 
 from . import CaptureError, Source
@@ -71,7 +72,7 @@ class TrackWriter(threading.Thread):
         self._zero = started
         self._clock = clock
         self._queue: queue.Queue = queue.Queue()
-        self._file = sf.SoundFile(str(path), "w", samplerate=sample_rate, channels=1, format="FLAC", subtype="PCM_24")
+        self._file = sf.SoundFile(str(path), "w", samplerate=sample_rate, channels=1, format="FLAC", subtype=STORED_SUBTYPE)
         self._frames = 0
         self._peak = 0.0
         self._last_sound = 0.0  # track time of the last frame that was not silent

@@ -16,12 +16,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QDate, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QFont, QGuiApplication, QPainter, QTextCharFormat
-from PySide6.QtWidgets import QCalendarWidget, QFrame, QHBoxLayout, QPushButton, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCalendarWidget, QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget
 
 from app.store.db import Meeting
 from app.store.paths import MEETING_JSON
 
 from . import theme
+from .widgets import FlowLayout
 
 UNDATED = "Undated"
 # Groups open from the newest until this many meetings are showing; the older ones start folded.
@@ -253,9 +254,66 @@ class MeetingCalendar(QCalendarWidget):
         painter.restore()
 
 
+class DatePicker(QWidget):
+    """The month calendar with its buttons under it: pick a day, this week or the month on show, or
+    show all. `picked` carries the range chosen, or None to show every meeting."""
+
+    picked = Signal(object)
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.calendar = MeetingCalendar()
+        self.calendar.setMinimumSize(230, 210)
+        self.calendar.clicked.connect(self._day)
+        self.calendar.activated.connect(self._day)  # Enter on a day
+        self.calendar.currentPageChanged.connect(self._name_month)
+        self.week = QPushButton("This week")
+        self.week.clicked.connect(self._this_week)
+        self.month = QPushButton()
+        self.month.clicked.connect(self._month_shown)
+        self.clear = QPushButton("Show all")
+        self.clear.clicked.connect(self._show_all)
+        row = QWidget()
+        buttons = FlowLayout(row, spacing=6)  # they wrap onto a second line where the column is narrow
+        for button in (self.week, self.month, self.clear):
+            button.setProperty("small", "true")
+            buttons.addWidget(button)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        layout.addWidget(self.calendar)
+        layout.addWidget(row)
+        self._name_month()
+
+    def _day(self, qdate: QDate) -> None:
+        self.picked.emit((qdate.toPython(), qdate.toPython()))
+
+    def _this_week(self) -> None:
+        self.picked.emit(week_of(today()))
+
+    def _month_shown(self) -> None:
+        self.picked.emit(month_of(self.calendar.yearShown(), self.calendar.monthShown()))
+
+    def _show_all(self) -> None:
+        self.picked.emit(None)
+
+    def _name_month(self, *_) -> None:
+        self.month.setText(f"{date(self.calendar.yearShown(), self.calendar.monthShown(), 1):%B}")
+        self.month.setToolTip("Show this whole month")
+
+    def show_days(self, days: set[date], shown: DateRange | None, turn_page: bool = True) -> None:
+        """Mark the days with meetings and the days shown; with `turn_page`, go to the month they start in."""
+        self.calendar.set_days(days, shown)
+        if turn_page:
+            first = shown[0] if shown else today()
+            self.calendar.setSelectedDate(QDate(first))
+            self.calendar.setCurrentPage(first.year, first.month)
+        self._name_month()
+
+
 class DatePopup(QFrame):
-    """The calendar that opens under the sidebar's calendar button: pick a day, this week or the
-    month on show, or clear the choice. `picked` carries the range chosen, or None to show all."""
+    """The date picker in a window of its own, opened under the calendar button when the window is
+    too narrow for the calendar pane. It closes once something is picked."""
 
     picked = Signal(object)
 
@@ -269,34 +327,12 @@ class DatePopup(QFrame):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(panel)
-
-        self.calendar = MeetingCalendar()
-        self.calendar.setMinimumSize(250, 220)
-        for signal in (self.calendar.clicked, self.calendar.activated):  # a click, or Enter on a day
-            signal.connect(lambda qdate: self._pick((qdate.toPython(), qdate.toPython())))
-        self.calendar.currentPageChanged.connect(lambda *_: self._name_month())
-        self.week = QPushButton("This week")
-        self.week.clicked.connect(lambda: self._pick(week_of(today())))
-        self.month = QPushButton()
-        self.month.clicked.connect(lambda: self._pick(month_of(self.calendar.yearShown(), self.calendar.monthShown())))
-        self.clear = QPushButton("Show all")
-        self.clear.clicked.connect(lambda: self._pick(None))
-        buttons = QHBoxLayout()
-        buttons.setSpacing(6)
-        for button in (self.week, self.month, self.clear):
-            button.setProperty("small", "true")
-            buttons.addWidget(button)
-        buttons.addStretch()
+        self.picker = DatePicker()
+        self.picker.picked.connect(self._pick)
+        self.calendar, self.week, self.month, self.clear = self.picker.calendar, self.picker.week, self.picker.month, self.picker.clear
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(8)
-        layout.addWidget(self.calendar)
-        layout.addLayout(buttons)
-        self._name_month()
-
-    def _name_month(self) -> None:
-        self.month.setText(f"{date(self.calendar.yearShown(), self.calendar.monthShown(), 1):%B}")
-        self.month.setToolTip("Show this whole month")
+        layout.addWidget(self.picker)
 
     def _pick(self, chosen: DateRange | None) -> None:
         self.hide()
@@ -305,11 +341,7 @@ class DatePopup(QFrame):
     def open_under(self, button: QWidget, days: set[date], shown: DateRange | None) -> None:
         """Open below `button`, lined up with its right edge and kept on the screen."""
         self.calendar.restyle()
-        self.calendar.set_days(days, shown)
-        first = shown[0] if shown else today()
-        self.calendar.setSelectedDate(QDate(first))
-        self.calendar.setCurrentPage(first.year, first.month)
-        self._name_month()
+        self.picker.show_days(days, shown)
         self.adjustSize()
         corner = button.mapToGlobal(QPoint(button.width(), button.height() + 4))
         x, y = corner.x() - self.width(), corner.y()
@@ -322,3 +354,61 @@ class DatePopup(QFrame):
         self.move(x, y)
         self.show()
         self.calendar.setFocus()
+
+
+class CalendarPane(QFrame):
+    """The column left of the meetings in a wide window, as Outlook has: the month calendar always in
+    view, then which meetings to show by kind, and a switch for only those still needing something.
+
+    `picked` carries a date range (or None) as DatePicker's does; `filters_changed` says the boxes changed."""
+
+    picked = Signal(object)
+    filters_changed = Signal()
+
+    WIDTH = 264
+
+    def __init__(self, kinds: dict[str, str], parent: QWidget | None = None):
+        """`kinds`: each kind of meeting's key and its name in words ("board-room": "Board room")."""
+        super().__init__(parent)
+        self.setObjectName("calendar_pane")
+        self.setFixedWidth(self.WIDTH)
+        self.picker = DatePicker()
+        self.picker.picked.connect(self.picked)
+        self.kinds: dict[str, QCheckBox] = {}
+        show = QLabel("SHOW")
+        show.setProperty("role", "caption")
+        show.setFont(theme.spaced_capitals(show.font()))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 16, 14, 14)
+        layout.setSpacing(10)
+        layout.addWidget(self.picker)
+        rule = QFrame()
+        rule.setObjectName("rule")
+        rule.setFixedHeight(1)
+        layout.addSpacing(4)
+        layout.addWidget(rule)
+        layout.addSpacing(4)
+        layout.addWidget(show)
+        for key, words in kinds.items():
+            box = QCheckBox(words)
+            box.setChecked(True)
+            box.toggled.connect(self._changed)
+            self.kinds[key] = box
+            layout.addWidget(box)
+        self.attention = QCheckBox("Only those needing attention")
+        self.attention.setToolTip("Meetings not processed yet, waiting, being processed or that failed")
+        self.attention.toggled.connect(self._changed)
+        layout.addWidget(self.attention)
+        layout.addStretch(1)
+
+    def _changed(self, *_) -> None:
+        self.filters_changed.emit()
+
+    def hidden_kinds(self) -> set[str]:
+        return {key for key, box in self.kinds.items() if not box.isChecked()}
+
+    def attention_only(self) -> bool:
+        return self.attention.isChecked()
+
+    def filtering(self) -> bool:
+        return bool(self.hidden_kinds()) or self.attention_only()

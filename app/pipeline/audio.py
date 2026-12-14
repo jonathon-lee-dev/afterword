@@ -171,6 +171,105 @@ def _read_track(path: Path, name: str, threads: int = READ_THREADS) -> Track:
     return Track(name, samples, info.frames / rate, float(peak_dbfs))
 
 
+STORED_SUBTYPE = "PCM_24"  # the recorder's files hold 24-bit samples (capture/recorder.py)
+_FULL_SCALE = 1 << 23
+
+
+def as_stored(samples: np.ndarray) -> np.ndarray:
+    """The samples a 24-bit file holds for these, as reading it gives them back: rounded to the nearest
+    step (halves to even, as libsndfile does) and kept inside full scale. Checked against writing and
+    reading such a file on millions of samples, both edges and the halfway points included."""
+    steps = np.rint(np.clip(np.asarray(samples, dtype=np.float64), -1.0, 1.0) * _FULL_SCALE)
+    # + 0.0 turns -0.0 into 0.0: the file has no negative zero.
+    return (np.clip(steps, -_FULL_SCALE, _FULL_SCALE - 1) / _FULL_SCALE + 0.0).astype(np.float32)
+
+
+# The live worker keeps at most this much of a track's sound (MODEL_SAMPLE_RATE samples a second, four bytes
+# each: about 230 MB an hour). Past it, the pipeline reads the file as it would without the worker.
+RECORDED_MAX_SECONDS = 2 * 60 * 60
+
+
+class RecordedTrack:
+    """A track as load_track would read it from the file the recorder is writing, made from the sound the
+    recorder hands the live worker as it writes it: the same 24-bit samples (as_stored), resampled by the
+    same resampler in the same order. The resampler gives the same samples whatever the size of the blocks
+    it is given, so `track()` is what reading the finished file gives, without the second or two that takes
+    for an hour. Digital silence is counted rather than kept."""
+
+    def __init__(self, rate: int, max_seconds: float = RECORDED_MAX_SECONDS):
+        self.rate = rate
+        self.frames = 0  # at the track's own rate
+        self._resampler = soxr.ResampleStream(rate, MODEL_SAMPLE_RATE, 1, dtype="float32", quality="VHQ")
+        self._parts: list = []  # arrays of samples, or a number of zeros
+        self._kept = 0  # samples kept in arrays
+        self._max_kept = int(max_seconds * MODEL_SAMPLE_RATE)
+        self._peak = 0.0
+        self._heard = False  # sound other than digital silence has been given
+        self.too_long = False
+
+    def add(self, samples: np.ndarray) -> None:
+        if self.too_long:
+            return
+        stored = as_stored(samples)
+        self.frames += len(stored)
+        if len(stored):
+            self._peak = max(self._peak, float(np.abs(stored).max()))
+        if not self._heard and not stored.any():
+            return  # silence before any sound: counted by frames, as load_track counts it
+        if not self._heard:
+            self._heard = True
+            # The silence so far, given to the resampler as the file reader gives it (_read_track).
+            if self.frames > len(stored):
+                self._keep(self._resampler.resample_chunk(np.zeros(self.frames - len(stored), dtype=np.float32), last=False))
+        self._keep(self._resampler.resample_chunk(stored, last=False))
+
+    def _keep(self, out: np.ndarray) -> None:
+        if not len(out):
+            return
+        if out.any():
+            self._parts.append(out)
+            self._kept += len(out)
+            if self._kept > self._max_kept:
+                self.too_long, self._parts = True, []
+        elif self._parts and isinstance(self._parts[-1], int):
+            self._parts[-1] += len(out)
+        else:
+            self._parts.append(len(out))
+
+    def track(self, name: str) -> Track | None:
+        """The finished track, or None if it grew too long to keep. Call once, after the last block."""
+        if self.too_long:
+            return None
+        if not self._heard:
+            samples = np.zeros((2 * self.frames * MODEL_SAMPLE_RATE + self.rate) // (2 * self.rate), dtype=np.float32)
+        else:
+            self._keep(self._resampler.resample_chunk(np.zeros(0, dtype=np.float32), last=True))
+            if self.too_long:
+                return None
+            samples = np.concatenate(
+                [np.zeros(part, dtype=np.float32) if isinstance(part, int) else part for part in self._parts]
+            ) if self._parts else np.zeros(0, dtype=np.float32)
+        self._parts = []
+        peak_dbfs = 20 * np.log10(self._peak) if self._peak > 0 else float("-inf")
+        return Track(name, samples, self.frames / self.rate, float(peak_dbfs))
+
+    def matches(self, path: Path) -> bool:
+        """Whether the file at `path` is finished and holds exactly the sound given here."""
+        if self.too_long or unfinished(path):
+            return False
+        try:
+            info = sf.info(path)
+        except (RuntimeError, OSError):
+            return False
+        return (
+            info.samplerate == self.rate
+            and info.frames == self.frames
+            and info.channels == 1
+            and info.format == "FLAC"
+            and info.subtype == STORED_SUBTYPE
+        )
+
+
 def _blocks(path: Path, frames: int, block_size: int, threads: int):
     """The file's blocks of `block_size` frames, in order, as mono, each with whether it is the last.
 
