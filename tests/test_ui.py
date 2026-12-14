@@ -398,7 +398,7 @@ def test_recording_hands_its_sound_to_the_live_worker_and_lets_it_go_when_the_me
 def test_the_live_worker_is_handed_on_to_finish_the_meeting_it_recorded(window, monkeypatch):
     made, started = [], []
     monkeypatch.setattr(record_module, "live_feed", lambda db, folder, mode, engine: made.append(_Live()) or made[-1])
-    monkeypatch.setattr(window.processing_view, "start", lambda *given: started.append(given))
+    monkeypatch.setattr(window.processing_view, "start", lambda *given, **options: started.append(given))
     window.record_view.start()
     folder = str(window.record_view._folder)
     window.record_view.stop()
@@ -1055,7 +1055,7 @@ def test_a_meeting_still_processing_or_waiting_opens_its_own_page(window, tmp_pa
         folders.append(str(folder))
         ids.append(window.db.add_meeting(folder, "2026-12-01T09:30:00+11:00", "own-laptop", "recorded"))
     started, running = [], []
-    monkeypatch.setattr(window.processing_view, "start", lambda folder, *a: (started.append(folder), running.append(folder)))
+    monkeypatch.setattr(window.processing_view, "start", lambda folder, *a, **k: (started.append(folder), running.append(folder)))
     monkeypatch.setattr(type(window.processing_view), "is_running", property(lambda view: bool(running)))
     monkeypatch.setattr(main_module, "ask_to_process", lambda *a, **k: pytest.fail("a meeting on its way must not ask"))
     window.process(folders[0])
@@ -1268,9 +1268,74 @@ def test_the_record_view_stacks_and_the_toolbars_wrap_in_a_narrow_window(window,
     assert toolbar.heightForWidth(200) > toolbar.heightForWidth(2000)
 
 
+def test_the_record_view_never_cuts_off_the_stage_side_by_side(window):
+    # A fixed width once kept the form and the stage side by side in a view too narrow for both,
+    # so the Record button was cut off behind a sideways scroll bar.
+    view = window.record_view
+    for width in range(500, 1400, 10):
+        view.resize(width, 700)
+        view._arrange()
+        if view._body.direction() == QBoxLayout.Direction.LeftToRight:
+            needed = view._form_side.minimumSizeHint().width() + view._stage.minimumWidth()
+            assert needed <= width, f"side by side at {width} px needs {needed} px"
+    view.resize(1000, 700)
+    view._arrange()
+
+
 def _settle(qapp, times: int = 6) -> None:
     for _ in range(times):  # column widths, then row heights, then the stacked split
         qapp.processEvents()
+
+
+@pytest.fixture
+def large_text(qapp):
+    """Windows' Text size setting at 200%, as the app sees it: every font twice as big.
+    Name it before `window`: fonts are taken when the widgets are made."""
+    if not theme._prepared:  # the typeface is set once per run, and would undo this
+        theme._prepare(qapp)
+        theme._prepared = True
+    normal = qapp.font()
+    large = qapp.font()
+    large.setPointSizeF(normal.pointSizeF() * 2)
+    qapp.setFont(large)
+    yield
+    qapp.setFont(normal)
+
+
+def test_people_never_cuts_off_a_card_with_large_text(large_text, window, qapp, tmp_path):
+    window.open_transcript(str(_meeting_folder(tmp_path, window.db.owner().id)))
+    window.transcript_view.name_speaker("S2", "Priya")
+    window.show()
+    window._people.click()
+    page = window.people_view
+    page.select_person(window.db.person_named("Priya").id)
+    sides = set()
+    for width in range(600, 2000, 40):
+        window.resize(width, 800)
+        _settle(qapp, 3)
+        sides.add((page._stacked, page._two_columns))
+        room, needed = page._scroll.viewport().width(), page._scroll.widget().minimumSizeHint().width()
+        if page._stacked:  # nothing narrower to change to: what does not fit scrolls into view
+            assert page._scroll.horizontalScrollBar().maximum() >= needed - room
+        else:
+            assert needed <= room, f"at {width} px the cards need {needed} px of {room}"
+    assert sides == {(True, False), (False, False), (False, True)}  # it still uses every arrangement
+    window.hide()
+
+
+def test_the_transcript_never_scrolls_its_words_sideways_beside_the_naming_panel(large_text, window, qapp, tmp_path):
+    window.show()
+    window.open_transcript(str(_meeting_folder(tmp_path, window.db.owner().id)))
+    view = window.transcript_view
+    side_by_side = False
+    for width in range(600, 2000, 40):
+        window.resize(width, 800)
+        _settle(qapp, 3)
+        if view._splitter.orientation() == Qt.Orientation.Horizontal:
+            side_by_side = True
+            assert view._table.horizontalScrollBar().maximum() == 0, f"the words scroll sideways at {width} px"
+    assert side_by_side
+    window.hide()
 
 
 def test_a_narrow_table_puts_each_lines_badges_under_its_words(window, qapp, tmp_path):
@@ -1412,7 +1477,7 @@ def test_settings_fit_a_narrow_window_and_the_teams_wording_ticks_its_box(window
 def test_settings_are_on_pages_chosen_from_a_list_or_a_drop_down_when_narrow(window):
     dialog = SettingsDialog(window.db)
     names = [dialog._nav.item(row).text() for row in range(dialog._nav.count())]
-    assert names == ["General", "Recording", "Names and vocabulary", "Microsoft 365", "AI service"]
+    assert names == ["General", "Recording", "Names and vocabulary", "Processing server", "Microsoft 365", "AI service"]
     dialog._nav.setCurrentRow(2)
     assert dialog.page() == 2 and dialog._picker.currentIndex() == 2
     assert dialog._stack.currentWidget().isAncestorOf(dialog._vocabulary)
@@ -1624,3 +1689,152 @@ def test_a_voice_matched_to_someone_not_invited_says_so(window, tmp_path):
     assert how_named({"match": {"score": 0.9, "invited": True}}) == "(named automatically)"
     assert how_named({"match": {"score": 0.9}}) == "(named automatically)"
     assert how_named({"named_from": "teams"}) == "(named from the Teams transcript)"
+
+
+# The processing server (app/remote.py)
+
+
+def _recorded_meeting(window, tmp_path) -> str:
+    folder = tmp_path / "data" / "meetings" / "2026-12-14_09-00-00"
+    folder.mkdir(parents=True)
+    (folder / "meeting.json").write_text(json.dumps({"mode": "own-laptop", "duration": 1.0}), encoding="utf-8")
+    sf.write(str(folder / "mic.flac"), np.zeros(16_000, dtype=np.float32), 16_000, format="FLAC")
+    window.db.add_meeting(folder, "2026-12-14T09:00:00+10:00", "own-laptop", "recorded")
+    return str(folder)
+
+
+def _no_server_there(window, fallback: str) -> None:
+    import socket
+
+    from app import remote
+
+    with socket.socket() as probe:  # a port with nothing listening on it
+        probe.bind(("127.0.0.1", 0))
+        address = f"http://127.0.0.1:{probe.getsockname()[1]}"
+    window.db.set_setting(remote.WHERE_SETTING, remote.SERVER)
+    window.db.set_setting(remote.ADDRESS_SETTING, address)
+    window.db.set_setting(remote.FALLBACK_SETTING, fallback)
+    remote.save_key(window.db, window._data_dir, "aw_key", address)
+
+
+def _wait_for(qapp, condition, seconds: float = 30) -> None:
+    import time
+
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.02)
+    assert condition()
+
+
+def test_a_meeting_waits_for_the_processing_server_when_settings_say_so(window, qapp, tmp_path):
+    from app import remote
+
+    _no_server_there(window, remote.WAIT)
+    folder = _recorded_meeting(window, tmp_path)
+    window.process(folder)
+    _wait_for(qapp, lambda: not window.processing_view.is_running)
+    assert window._meeting_for(folder).status == "server-wait"
+    assert window._list.item(0).text().endswith("waiting for server")
+    assert window._server_timer.isActive()  # it is sent once the server answers again
+
+    sent = []
+    window.process = sent.append
+    window._server_checked(True)
+    assert sent == [folder]
+
+
+def test_this_laptop_takes_over_when_the_processing_server_cannot_be_reached(window, qapp, tmp_path, monkeypatch):
+    from app import remote
+    from app.ui import processing as processing_module
+
+    _no_server_there(window, remote.LAPTOP)
+    monkeypatch.setattr(processing_module, "models_ready", lambda: True)
+    started = []
+    monkeypatch.setattr(ProcessingView, "_start_process", lambda self: started.append(self._folder))
+    folder = _recorded_meeting(window, tmp_path)
+    window.process(folder)
+    _wait_for(qapp, lambda: started)
+    assert started == [folder]
+    assert "Processed on this laptop instead" in window.processing_view.toolTip()
+
+
+def test_no_live_worker_while_recording_for_the_processing_server(window, tmp_path, monkeypatch):
+    from app import remote
+
+    monkeypatch.setattr(record_module, "models_ready", lambda: True)
+    window.db.set_setting(remote.WHERE_SETTING, remote.SERVER)
+    assert _real_live_feed(window.db, tmp_path, "own-laptop") is None
+
+
+def test_the_panel_says_how_many_are_ahead_on_the_server():
+    assert describe('{"stage": "queued", "ahead": 2}') == ("Waiting its turn on the processing server (2 ahead)", None)
+    assert describe('{"stage": "queued", "ahead": 0}') == ("Waiting its turn on the processing server", None)
+    assert describe('{"stage": "upload"}') == ("Sending the recording to the processing server", None)
+
+
+def test_settings_need_an_https_address_and_a_key_for_the_processing_server(window, monkeypatch):
+    from app import remote
+
+    warnings = []
+    monkeypatch.setattr(settings_module.QMessageBox, "warning", staticmethod(lambda parent, title, text: warnings.append(text)))
+    dialog = SettingsDialog(window.db)
+    dialog._show_page(0)
+    dialog._where.setCurrentIndex(dialog._where.findData(remote.SERVER))
+    dialog._server_address.setText("http://afterword.example.org")
+    dialog.accept()
+    assert dialog.result() == 0 and dialog.page() == dialog._server_page and "https://" in warnings[-1]
+    dialog._server_address.setText("https://afterword.example.org:8443")
+    dialog.accept()
+    assert dialog.result() == 0 and "key" in warnings[-1]
+    dialog._server_fingerprint.setText("not a fingerprint")
+    dialog._server_key.setText("aw_the-key")
+    dialog.accept()
+    assert dialog.result() == 0 and "fingerprint" in warnings[-1]
+    dialog._server_fingerprint.setText("")
+    dialog._server_fallback.setCurrentIndex(dialog._server_fallback.findData(remote.WAIT))
+    dialog.accept()
+    assert dialog.result() == 1
+    assert remote.use_server(window.db) and remote.fallback(window.db) == remote.WAIT
+    assert remote.saved_key(window.db, window._data_dir, "https://afterword.example.org:8443") == "aw_the-key"
+
+    dialog = SettingsDialog(window.db)  # back to this laptop: the server's settings are kept for next time
+    dialog._where.setCurrentIndex(dialog._where.findData(remote.LAPTOP))
+    dialog.accept()
+    assert not remote.use_server(window.db) and remote.address(window.db) == "https://afterword.example.org:8443"
+    SettingsDialog._last_page = 0
+
+
+def test_the_processing_server_test_says_what_it_found():
+    from app import remote
+
+    assert settings_module.server_message({"version": "0.2.23", "queued": 1, "running": 1}) == (
+        "Connected to the processing server (Afterword 0.2.23): 2 meetings being processed or waiting."
+    )
+    assert settings_module.server_message(remote.ServerError("No answer.")) == "No answer."
+
+def test_a_server_that_refuses_is_not_waited_for(window, qapp, tmp_path, monkeypatch):
+    from app import remote
+
+    warnings = []
+    monkeypatch.setattr(main_module.QMessageBox, "warning", staticmethod(lambda parent, title, text: warnings.append(text)))
+    window.db.set_setting(remote.WHERE_SETTING, remote.SERVER)
+    window.db.set_setting(remote.ADDRESS_SETTING, "https://afterword.example.org:8443")  # no key saved for it
+    window.db.set_setting(remote.FALLBACK_SETTING, remote.WAIT)
+    folder = _recorded_meeting(window, tmp_path)
+    window.process(folder)
+    _wait_for(qapp, lambda: not window.processing_view.is_running)
+    assert window._meeting_for(folder).status == "failed"  # says why, rather than waiting for ever
+    assert "No key is saved" in warnings[-1] and "recording is kept" in warnings[-1]
+
+
+def test_meetings_waiting_for_the_server_go_once_waiting_cannot_help(window, tmp_path):
+    from app import remote
+
+    folder = _recorded_meeting(window, tmp_path)
+    window.db.set_meeting_status(window._meeting_for(folder).id, "server-wait")
+    window.db.set_setting(remote.WHERE_SETTING, remote.LAPTOP)  # switched back to this laptop
+    sent = []
+    window.process = sent.append
+    window._check_server()
+    assert sent == [folder]

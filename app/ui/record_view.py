@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app import remote
 from app.capture import CaptureError, Device
 from app.capture.live_feed import LIVE_SETTING, LiveFeed, models_ready
 from app.capture.mic import MicSource, input_devices
@@ -92,8 +93,10 @@ _METER_RANGE_DB = 60
 # In an online meeting, this long with no computer sound at all deserves a warning.
 _SILENT_WARNING_SECONDS = 30.0
 # Below these widths the view stacks: the stage above the form, then each label above its field.
+# The view also stacks whenever the form and the stage would not fit side by side, whatever the fonts.
 _STACK_BELOW = 760
 _WRAP_BELOW = 520
+_STAGE_MIN_WIDTH = 340
 _CLOCK_AT_REST = "0:00:00"
 # How often the live notes look for a newer draft, in milliseconds. The worker saves one every 15 s.
 _NOTES_EVERY_MS = 2000
@@ -120,8 +123,9 @@ def speech_engine(db: Database) -> str:
 
 def live_feed(db: Database, folder: Path, mode: str, engine: str = DEFAULT_ENGINE) -> LiveFeed | None:
     """What starts on the processing while the meeting is recorded, so less is left to do afterwards.
-    None when that is switched off (the `live_processing` setting) or the speech model is not installed."""
-    if db.get_setting(LIVE_SETTING, "1") != "1" or not models_ready():
+    None when that is switched off (the `live_processing` setting), the speech model is not installed,
+    or meetings are processed on the processing server, which leaves the laptop free during the call."""
+    if db.get_setting(LIVE_SETTING, "1") != "1" or not models_ready() or remote.use_server(db):
         return None
     return LiveFeed(
         folder,
@@ -350,15 +354,15 @@ class RecordView(QWidget):
         self._body.setSpacing(0)
         inside = QWidget()
         inside.setLayout(self._body)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(inside)
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setWidget(inside)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(header)
-        layout.addWidget(scroll, 1)
+        layout.addWidget(self._scroll, 1)
         self._arrange()
 
         self._timer = QTimer(self)
@@ -381,11 +385,24 @@ class RecordView(QWidget):
         super().resizeEvent(event)
         self._arrange()
 
+    def _side_by_side_width(self) -> int:
+        """The narrowest the view can be with the form beside the stage and nothing cut off.
+
+        Measured, not fixed: the form's labels and buttons grow with the font and the display scaling.
+        """
+        return (
+            self._form_side.minimumSizeHint().width()
+            + _STAGE_MIN_WIDTH
+            + self._scroll.verticalScrollBar().sizeHint().width()
+            + 2 * self._scroll.frameWidth()
+        )
+
     def _arrange(self) -> None:
-        stacked = self.width() < _STACK_BELOW
         wrap = self.width() < _WRAP_BELOW
         self._form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows if wrap else QFormLayout.RowWrapPolicy.DontWrapRows)
         self._mic_row.setDirection(QBoxLayout.Direction.TopToBottom if wrap else QBoxLayout.Direction.LeftToRight)
+        # Measured after the wrap is set; below _WRAP_BELOW the view is stacked whatever the measure says.
+        stacked = self.width() < max(_STACK_BELOW, self._side_by_side_width())
         if stacked == self._stacked:
             return
         self._stacked = stacked
@@ -400,7 +417,7 @@ class RecordView(QWidget):
             self._body.setDirection(QBoxLayout.Direction.LeftToRight)
             self._body.addWidget(self._form_side, 3)
             self._body.addWidget(self._stage, 2)
-        self._stage.setMinimumWidth(0 if stacked else 340)
+        self._stage.setMinimumWidth(0 if stacked else _STAGE_MIN_WIDTH)
         theme.restyle(self._stage, stacked="true" if stacked else "false")  # its dividing line moves from its left to its foot
 
     # Devices and mode
