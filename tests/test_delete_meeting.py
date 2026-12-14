@@ -88,6 +88,15 @@ def _add(window, tmp_path, name, status="done"):
     return meeting_id, str(folder)
 
 
+def _row(window, meeting_id):
+    """The list's row for a meeting: the list also holds the groups' headings."""
+    return next(i for i in range(window._list.count()) if window._list.item(i).data(main_module.Qt.ItemDataRole.UserRole) == meeting_id)
+
+
+def _meeting_rows(window):
+    return [i for i in range(window._list.count()) if window._list.item(i).data(main_module.Qt.ItemDataRole.UserRole) is not None]
+
+
 def _more_centre(window, row):
     item = window._list.item(row)
     area = window._delegate.more_rect(window._list.visualItemRect(item))
@@ -105,8 +114,9 @@ def test_each_meetings_menu_offers_delete(window, tmp_path, trash):
 def test_clicking_the_dots_opens_the_menu_and_not_the_meeting(window, tmp_path, monkeypatch, qapp):
     from PySide6.QtTest import QTest
 
-    _add(window, tmp_path, "2026-12-01_090000")
+    first, _ = _add(window, tmp_path, "2026-12-01_090000")
     _add(window, tmp_path, "2026-12-01_100000")
+    row = _row(window, first)
     opened, clicked = [], []
     monkeypatch.setattr(main_module, "show_menu", lambda menu, position: opened.append([a.text() for a in menu.actions()]))
     # These meetings have no transcript, so opening one asks whether to process it: say no.
@@ -116,28 +126,32 @@ def test_clicking_the_dots_opens_the_menu_and_not_the_meeting(window, tmp_path, 
     window.show()
     qapp.processEvents()
 
-    QTest.mouseClick(window._list.viewport(), main_module.Qt.MouseButton.LeftButton, pos=_more_centre(window, 1))
+    QTest.mouseClick(window._list.viewport(), main_module.Qt.MouseButton.LeftButton, pos=_more_centre(window, row))
     assert opened == [["Delete meeting…"]]
     assert clicked == [] and window._list.currentRow() == -1  # the meeting was not selected or opened
     assert window._delegate.menu_row == -1  # the button is not left lit once the menu closes
 
     # Anywhere else on the row still opens the meeting as before.
-    row = window._list.visualItemRect(window._list.item(1))
-    QTest.mouseClick(window._list.viewport(), main_module.Qt.MouseButton.LeftButton, pos=row.center() - main_module.QPoint(60, 0))
+    area = window._list.visualItemRect(window._list.item(row))
+    QTest.mouseClick(window._list.viewport(), main_module.Qt.MouseButton.LeftButton, pos=area.center() - main_module.QPoint(60, 0))
     assert len(clicked) == 1
+
+    # A group's heading has no "⋯" button.
+    assert window._more_at(window._list.visualItemRect(window._list.item(0)).center()) == -1
     window.hide()
 
 
 def test_the_dots_light_up_under_the_pointer(window, tmp_path, qapp):
     from PySide6.QtTest import QTest
 
-    _add(window, tmp_path, "2026-12-01_100000")
+    meeting_id, _ = _add(window, tmp_path, "2026-12-01_100000")
+    row = _row(window, meeting_id)
     window.resize(1000, 700)
     window.show()
     qapp.processEvents()
-    QTest.mouseMove(window._list.viewport(), _more_centre(window, 0))
+    QTest.mouseMove(window._list.viewport(), _more_centre(window, row))
     qapp.processEvents()
-    assert window._delegate.hover_more == 0
+    assert window._delegate.hover_more == row
     QTest.mouseMove(window._list.viewport(), main_module.QPoint(5, 5))
     qapp.processEvents()
     assert window._delegate.hover_more == -1
@@ -152,7 +166,7 @@ def test_deleting_moves_the_folder_to_the_recycle_bin_and_takes_it_off_the_list(
 
     assert trash == [folder]
     assert [m.id for m in window.db.meetings()] == [keep]
-    assert window._list.count() == 1
+    assert len(_meeting_rows(window)) == 1
     assert answers["asked"] == [("Tue 01 Dec 2026, 10:00", [])]
 
 

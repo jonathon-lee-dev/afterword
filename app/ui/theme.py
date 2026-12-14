@@ -158,6 +158,17 @@ QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid $muted; bord
 QCheckBox::indicator:checked { background: $accent; border-color: $accent; image: url($tick); }
 
 QFrame#sidebar QListWidget { background: transparent; border: 0; outline: 0; }
+QFrame#date_popup { background: $panel; border: 1px solid $line; border-radius: 10px; }
+QCalendarWidget#meeting_calendar QWidget#qt_calendar_navigationbar { background: $panel; }
+QCalendarWidget#meeting_calendar QToolButton {
+    background: transparent; color: $ink; border: 0; border-radius: 6px; padding: 4px 6px; font-weight: 600;
+}
+QCalendarWidget#meeting_calendar QToolButton:hover { background: $raised; }
+QCalendarWidget#meeting_calendar QToolButton::menu-indicator { image: none; width: 0; }
+QCalendarWidget#meeting_calendar QAbstractItemView {
+    background: $panel; border: 0; outline: 0; selection-background-color: transparent; selection-color: $ink;
+}
+QCalendarWidget#meeting_calendar QSpinBox { background: $field; color: $ink; border: 1px solid $line; border-radius: 6px; padding: 2px 4px; }
 QTableWidget { background: $bg; border: 0; outline: 0; }
 QHeaderView { background: $bg; }
 QHeaderView::section {
@@ -368,6 +379,11 @@ def _draw(name: str, colour_name: str, size: int, scale: int = 3) -> QPixmap:
         painter.drawEllipse(QPointF(6, 11), 1.8, 1.8)
     elif name == "back":
         lines(10, 3, 5, 8, 5, 8, 10, 13)
+    elif name == "next":
+        lines(6, 3, 11, 8, 11, 8, 6, 13)
+    elif name == "search":
+        painter.drawEllipse(QPointF(7, 7), 4.2, 4.2)
+        lines(10.2, 10.2, 13.5, 13.5)
     elif name == "play":
         painter.setBrush(colour(colour_name))
         triangle = QPainterPath(QPointF(5, 3.5))
