@@ -14,6 +14,7 @@ import numpy as np
 from app.store.paths import DIARIZATION_DIR
 
 from . import onnx_models
+from .align import IntervalIndex
 from .transcribe import ModelMissingError
 from .types import SpeakerSegment
 
@@ -134,12 +135,13 @@ class Embedder:
 def clean_intervals(segments: list[SpeakerSegment], speaker: str) -> list[tuple[float, float]]:
     """The times when `speaker` talks and nobody else does, longest first."""
     others = sorted((s.start, s.end) for s in segments if s.speaker != speaker)
+    index = IntervalIndex(others)  # only the others near a segment can cut it
     result = []
     for segment in segments:
         if segment.speaker != speaker:
             continue
         position = segment.start
-        for start, end in others:
+        for start, end in others[slice(*index.between(segment.start, segment.end))]:
             if end <= position or start >= segment.end:
                 continue
             if start > position:
