@@ -1,8 +1,9 @@
-"""Settings: the owner's name, Teams meeting detection, the Microsoft 365 calendar, automatic recording,
-processing during the meeting, the AI service for summaries and corrections, starting at login, the vocabulary list, the naming
-thresholds, and checking for a newer version. The saved voices are on the People page."""
+"""Settings, on five pages chosen from a list down the left: General (the owner's name, starting at login,
+checking for a newer version), Recording (Teams meeting detection, processing during the meeting), Names and
+vocabulary (the vocabulary list, the naming thresholds), Microsoft 365 (the calendar, Teams transcripts) and the
+AI service for summaries and corrections. The saved voices are on the People page."""
 
-from PySide6.QtCore import Qt, QThread, QUrl, Signal
+from PySide6.QtCore import QSize, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -15,9 +16,12 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -88,6 +92,15 @@ class _SignInWorker(QThread):
             self.done.emit(graph_calendar.CalendarError(f"Signing in did not work ({type(error).__name__}: {error})."))
 
 
+class _ClickableLabel(QLabel):
+    """A label that says when it is clicked, so that clicking a tick box's words ticks the box."""
+
+    clicked = Signal()
+
+    def mousePressEvent(self, event) -> None:
+        self.clicked.emit()
+
+
 def open_calendar(client_id: str, tenant: str, transcripts: bool = False):
     """The calendar for these settings (tests replace this). `transcripts`: also ask to read Teams transcripts."""
     return graph_calendar.Calendar(client_id, app_data_dir() / graph_calendar.TOKEN_FILE, tenant, transcripts=transcripts)
@@ -105,6 +118,9 @@ def update_message(result) -> str:
 
 
 class SettingsDialog(QDialog):
+    NARROW = 560  # narrower than this, the list of pages becomes a drop-down above the page
+    _last_page = 0  # the page shown last, opened again the next time in this run
+
     def __init__(self, db: Database, parent: QWidget | None = None):
         super().__init__(parent)
         self._db = db
@@ -218,6 +234,7 @@ class SettingsDialog(QDialog):
 
         # The AI service, for summaries and suggested word corrections (app/ai.py): off until switched on
         self._ai_worker: _AIWorker | None = None
+        self._checked_model = ""  # the model the key was last tested with
         self._ai_on = QCheckBox()
         self._ai_on.setChecked(summary.is_on(db))
         self._service = theme.DropDown()
@@ -316,9 +333,9 @@ class SettingsDialog(QDialog):
         for wrong, right in db.vocabulary():
             self._add_vocabulary_row(wrong, right)
         add = QPushButton("Add")
-        add.clicked.connect(lambda: self._add_vocabulary_row("", ""))
+        add.clicked.connect(self._add_blank_vocabulary_row)  # methods, not lambdas holding the dialog (see _check_row)
         remove = QPushButton("Remove selected")
-        remove.clicked.connect(lambda: self._vocabulary.removeRow(self._vocabulary.currentRow()))
+        remove.clicked.connect(self._remove_vocabulary_row)
         vocabulary_buttons = FlowLayout()
         vocabulary_buttons.addWidget(add)
         vocabulary_buttons.addWidget(remove)
@@ -351,7 +368,7 @@ class SettingsDialog(QDialog):
         self._check_updates.clicked.connect(self._start_update_check)
         self._open_download = QPushButton("Open download page")
         self._open_download.setProperty("kind", "primary")
-        self._open_download.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self._update_page)))
+        self._open_download.clicked.connect(self._open_download_page)
         self._open_download.hide()
         self._update_result = QLabel()
         self._update_result.setWordWrap(True)
@@ -385,15 +402,76 @@ class SettingsDialog(QDialog):
         foot_layout.setContentsMargins(20, 12, 20, 12)
         foot_layout.addWidget(buttons)
 
-        # The settings scroll when the screen is too short to show them all; Save and Cancel stay in view.
+        # The pages: a name, its icon, a line on what it holds, and its sections.
+        pages = (
+            ("General", "user", "Your name, starting up, and updates.", (owner_section, login_section, updates_section)),
+            ("Recording", "mic", "Teams meetings, and how meetings are processed.", (detect_section, live_section)),
+            ("Names and vocabulary", "said", "Words the app gets wrong, and when voices are named.", (vocabulary_section, naming_section)),
+            ("Microsoft 365", "calendar", "Optional. The people invited to a meeting, and Teams transcripts.", (calendar_section,)),
+            ("AI service", "sparkle", "Optional. Summaries and suggested corrections.", (summary_section,)),
+        )
+        self._ai_page = len(pages) - 1
+        self._nav = QListWidget()
+        self._nav.setObjectName("settings_nav")
+        self._nav.setAccessibleName("Settings pages")
+        self._nav.setFixedWidth(214)
+        self._nav.setIconSize(QSize(16, 16))
+        self._nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # In a narrow window the list gives way to a drop-down of the same pages, above the page.
+        self._picker = theme.DropDown()
+        self._picker.setAccessibleName("Settings page")
+        picker_bar = QWidget()
+        picker_layout = QHBoxLayout(picker_bar)
+        picker_layout.setContentsMargins(20, 12, 20, 0)
+        picker_layout.addWidget(self._picker)
+        self._picker_bar = picker_bar
+        self._stack = QStackedWidget()
+        for name, icon_name, about, page_sections in pages:
+            item = QListWidgetItem(theme.icon(icon_name, "ink_2", selected="accent_ink"), name)
+            item.setToolTip(about)
+            self._nav.addItem(item)
+            self._picker.addItem(name)
+            self._stack.addWidget(self._page(name, about, page_sections))
+        self._nav.currentRowChanged.connect(self._show_page)
+        self._picker.currentIndexChanged.connect(self._show_page)
+
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
+        right.addWidget(picker_bar)
+        right.addWidget(self._stack, 1)
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        body.addWidget(self._nav)
+        body.addLayout(right, 1)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(top)
+        layout.addLayout(body, 1)
+        layout.addWidget(foot)
+
+        self.setMinimumSize(340, 360)
+        fit_to_screen(self, 800, 680)
+        self._show_page(min(SettingsDialog._last_page, len(pages) - 1))
+        self._fit_width()
+
+    @staticmethod
+    def _page(name: str, about: str, sections) -> QScrollArea:
+        """One page: its name and a line on what it holds, over its sections. It scrolls when the window is
+        too short to show it all; Save and Cancel stay in view."""
+        heading = QLabel(name)
+        heading.setProperty("role", "title")
         inside = QWidget()
         content = QVBoxLayout(inside)
         content.setContentsMargins(20, 16, 20, 16)
         content.setSpacing(18)
-        sections = (
-            owner_section, detect_section, calendar_section, live_section,
-            summary_section, login_section, vocabulary_section, naming_section, updates_section,
-        )
+        head = QVBoxLayout()
+        head.setSpacing(2)
+        head.addWidget(heading)
+        head.addWidget(note(about))
+        content.addLayout(head)
         for section in sections:
             content.addWidget(section)
         content.addStretch(1)
@@ -401,15 +479,35 @@ class SettingsDialog(QDialog):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(inside)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        layout.addWidget(top)
-        layout.addWidget(scroll, 1)
-        layout.addWidget(foot)
+        return scroll
 
-        self.setMinimumSize(340, 360)
-        fit_to_screen(self, 620, 760)
+    def page(self) -> int:
+        """The page shown, counted from 0."""
+        return self._stack.currentIndex()
+
+    def _show_page(self, index: int) -> None:
+        if not 0 <= index < self._stack.count():
+            return
+        self._stack.setCurrentIndex(index)
+        for chooser, choose in ((self._nav, self._nav.setCurrentRow), (self._picker, self._picker.setCurrentIndex)):
+            chooser.blockSignals(True)
+            choose(index)
+            chooser.blockSignals(False)
+        for row in range(self._nav.count()):  # the chosen page's name in bold
+            item = self._nav.item(row)
+            font = item.font()
+            font.setBold(row == index)
+            item.setFont(font)
+        SettingsDialog._last_page = index
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit_width()
+
+    def _fit_width(self) -> None:
+        narrow = self.width() < self.NARROW
+        self._nav.setVisible(not narrow)
+        self._picker_bar.setVisible(narrow)
 
     _note = staticmethod(note)  # a line of small, quiet explanation
 
@@ -417,20 +515,17 @@ class SettingsDialog(QDialog):
         """A tick box and its words. The words are a label of their own so that they wrap in a
         narrow window; clicking them ticks the box."""
         box.setAccessibleName(text)
-        label = QLabel(text)
+        label = _ClickableLabel(text)
         label.setWordWrap(True)
-        # Through the dialog, not the box alone: a handler holding only the box left unparented
-        # dialogs to be destroyed after the application, which crashed Python as the tests ended.
-        label.mousePressEvent = lambda event: self._toggle(box)
+        # A signal to the box's own slot, not a Python function holding the box or the dialog: such a
+        # function made a loop of references that kept the dialog alive until Python shut down, after
+        # the application, which crashed Python as the tests ended.
+        label.clicked.connect(box.toggle)
         row = QHBoxLayout()
         row.setSpacing(10)
         row.addWidget(box, 0, Qt.AlignmentFlag.AlignTop)
         row.addWidget(label, 1)
         return row
-
-    @staticmethod
-    def _toggle(box: QCheckBox) -> None:
-        box.toggle()
 
     _section = staticmethod(section)  # a small heading in capitals over a card
 
@@ -442,6 +537,15 @@ class SettingsDialog(QDialog):
         spin.setDecimals(2)
         spin.setValue(value)
         return spin
+
+    def _add_blank_vocabulary_row(self) -> None:
+        self._add_vocabulary_row("", "")
+
+    def _remove_vocabulary_row(self) -> None:
+        self._vocabulary.removeRow(self._vocabulary.currentRow())
+
+    def _open_download_page(self) -> None:
+        QDesktopServices.openUrl(QUrl(self._update_page))
 
     def _add_vocabulary_row(self, wrong: str, right: str) -> None:
         row = self._vocabulary.rowCount()
@@ -600,11 +704,14 @@ class SettingsDialog(QDialog):
         if problem:
             self._key_status.setText(problem)
             return
-        self._ask(lambda: ai.check(chosen), lambda result: self._key_check_done(result, chosen.model), f"Asking {chosen.company}…")
+        self._checked_model = chosen.model
+        self._ask(lambda: ai.check(chosen), self._key_check_done, f"Asking {chosen.company}…")
 
-    def _key_check_done(self, result, model: str) -> None:
+    def _key_check_done(self, result) -> None:
         self._asked()
-        self._key_status.setText(str(result) if isinstance(result, ai.AIError) else f"The key works, and can use {ai.model_name(model)}.")
+        self._key_status.setText(
+            str(result) if isinstance(result, ai.AIError) else f"The key works, and can use {ai.model_name(self._checked_model)}."
+        )
 
     def _start_model_list(self) -> None:
         chosen = self._current_choice()
@@ -639,6 +746,7 @@ class SettingsDialog(QDialog):
         problem = self._missing(self._current_choice())
         if problem is None:
             return True
+        self._show_page(self._ai_page)  # the setting that needs attention is in view behind the message
         QMessageBox.warning(self, "AI service", f"To switch on the AI service: {problem}\n\n{ai.SERVICES[self._shown_service].key_hint}.")
         self._key.setFocus()
         return False

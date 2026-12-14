@@ -1252,7 +1252,8 @@ def test_people_opens_the_people_page_with_a_voice_named_in_a_transcript(window,
     window.record_view.stop()
 
     # Settings no longer lists the voices, and renaming the owner there shows on the page.
-    assert not any(label.text() == "SAVED VOICES" for label in SettingsDialog(window.db).findChildren(QLabel))
+    settings = SettingsDialog(window.db)  # kept, so its labels last while they are read
+    assert not any(label.text() == "SAVED VOICES" for label in settings.findChildren(QLabel))
 
     def rename_owner(dialog):  # stands in for the user typing a new name and clicking Save
         dialog._owner.setText("Alexandra")
@@ -1271,6 +1272,37 @@ def test_settings_fit_a_narrow_window_and_the_teams_wording_ticks_its_box(window
     assert wording.wordWrap() and dialog._detect.isChecked()
     wording.mousePressEvent(None)  # clicking the words is clicking the box
     assert not dialog._detect.isChecked()
+
+
+def test_settings_are_on_pages_chosen_from_a_list_or_a_drop_down_when_narrow(window):
+    dialog = SettingsDialog(window.db)
+    names = [dialog._nav.item(row).text() for row in range(dialog._nav.count())]
+    assert names == ["General", "Recording", "Names and vocabulary", "Microsoft 365", "AI service"]
+    dialog._nav.setCurrentRow(2)
+    assert dialog.page() == 2 and dialog._picker.currentIndex() == 2
+    assert dialog._stack.currentWidget().isAncestorOf(dialog._vocabulary)
+
+    dialog.show()  # a window is told of its new size only once it is shown
+    dialog.resize(400, 600)  # narrow: the drop-down stands in for the list, and the two agree
+    assert dialog._nav.isHidden() and not dialog._picker_bar.isHidden()
+    dialog._picker.setCurrentIndex(3)
+    assert dialog.page() == 3 and dialog._nav.currentRow() == 3
+    dialog.resize(760, 600)
+    assert not dialog._nav.isHidden() and dialog._picker_bar.isHidden()
+    dialog.close()
+
+    assert SettingsDialog(window.db).page() == 3  # opens again on the page last shown
+    SettingsDialog._last_page = 0
+
+
+def test_settings_show_the_ai_page_when_it_stops_them_saving(window, monkeypatch):
+    monkeypatch.setattr(settings_module.QMessageBox, "warning", staticmethod(lambda *args: None))
+    dialog = SettingsDialog(window.db)
+    dialog._show_page(0)
+    dialog._ai_on.setChecked(True)  # on, with no key
+    dialog.accept()
+    assert dialog.page() == dialog._ai_page and dialog.result() == 0
+    SettingsDialog._last_page = 0
 
 
 def test_settings_turn_starting_at_login_on_and_off(window, monkeypatch):
@@ -1345,7 +1377,8 @@ def test_the_teams_transcript_choice_is_off_until_ticked_and_is_asked_for_at_sig
     QApplication.processEvents()
     assert asked == [False, True]
     assert window.db.get_setting("graph_transcripts") == "1"
-    assert SettingsDialog(window.db)._transcripts.isChecked()
+    again = SettingsDialog(window.db)
+    assert again._transcripts.isChecked()
 
 
 def _teams_meeting(window, tmp_path, invite=True):
