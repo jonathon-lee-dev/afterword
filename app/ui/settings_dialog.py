@@ -3,7 +3,7 @@ processing during the meeting, the AI service for summaries and corrections, sta
 thresholds, and checking for a newer version. The saved voices are on the People page."""
 
 from PySide6.QtCore import Qt, QThread, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -37,7 +37,7 @@ from app.store.paths import app_data_dir
 
 from . import theme
 from .summary_dialog import PromptEditor
-from .widgets import FlowLayout, note, section
+from .widgets import FlowLayout, fit_to_screen, note, section
 
 
 class _UpdateCheckWorker(QThread):
@@ -110,7 +110,6 @@ class SettingsDialog(QDialog):
         self._db = db
         self.setWindowTitle("Settings")
         self.setObjectName("settings")
-        self.resize(620, 700)
 
         # Laid out like the main window's side panels: a small heading over a card for each group of settings.
         owner = db.owner()
@@ -410,10 +409,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(foot)
 
         self.setMinimumSize(340, 360)
-        screen = QGuiApplication.primaryScreen()
-        if screen:
-            room = screen.availableGeometry().size()
-            self.resize(min(620, room.width() - 40), min(760, room.height() - 80))
+        fit_to_screen(self, 620, 760)
 
     _note = staticmethod(note)  # a line of small, quiet explanation
 

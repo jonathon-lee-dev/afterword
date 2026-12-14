@@ -4,7 +4,7 @@ and a headed card."""
 from collections import deque
 
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import QFont, QFontMetrics, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QLabel, QLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from . import theme
@@ -32,6 +32,18 @@ def section(heading: str, *contents) -> QWidget:
     layout.addWidget(caption)
     layout.addWidget(card)
     return whole
+
+
+def fit_to_screen(window: QWidget, width: int, height: int) -> None:
+    """Size a window at its usual size, or smaller on a screen that cannot hold that (a small laptop with large
+    text, a tablet), so it never opens hanging off the edge. Its smallest size shrinks to fit the screen too."""
+    parent = window.parentWidget()  # a dialog opens on its window's screen, which may not be the main one
+    screen = (parent.window().screen() if parent is not None else window.screen()) or QGuiApplication.primaryScreen()
+    if screen is not None:
+        room = screen.availableGeometry().size()
+        width, height = min(width, room.width() - 40), min(height, room.height() - 80)
+        window.setMinimumSize(min(window.minimumWidth(), width), min(window.minimumHeight(), height))
+    window.resize(width, height)
 
 
 def note(text: str) -> QLabel:

@@ -33,6 +33,9 @@ PROCESSING_PER_RECORDED_SECOND = 0.5
 # How often a live worker's log is read for its next step, in milliseconds.
 WORKER_POLL_MS = 200
 
+# The standing reassurance, shown when the pointer rests on the panel, so the panel stays short.
+_REASSURANCE = "Everything runs on this laptop. You can keep working; the transcript opens when it is ready."
+
 STAGE_TEXT = {
     "load": "Reading the recording",
     "diarize": "Working out who spoke when (the longest step)",
@@ -137,8 +140,8 @@ class ProcessingView(QFrame):
         self._stage = QLabel()
         self._elapsed = QLabel()
         self._elapsed.setProperty("role", "small")
-        # The standing reassurance shows when the pointer rests on the panel, so the panel stays short.
-        self.setToolTip("Everything runs on this laptop. You can keep working; the transcript opens when it is ready.")
+        self.setToolTip(_REASSURANCE)
+        self._compact = False  # in a short window: the time taken and the queue go to the tooltip, to leave room for the meetings
         self._waiting = QLabel()
         self._waiting.setProperty("role", "small")
         self._rule = QFrame()
@@ -182,9 +185,21 @@ class ProcessingView(QFrame):
 
     def set_waiting(self, titles: list[str]) -> None:
         """Name the meetings queued behind the one being processed."""
-        self._waiting.setText("Waiting: " + "; ".join(titles))
-        self._waiting.setVisible(bool(titles))
-        self._rule.setVisible(bool(titles))
+        self._waiting.setText("Waiting: " + "; ".join(titles) if titles else "")
+        self._show_extras()
+
+    def set_compact(self, compact: bool) -> None:
+        """In a short window, keep to the meeting, its stage and the bar; the rest shows when the pointer rests on the panel."""
+        self._compact = compact
+        self._show_extras()
+
+    def _show_extras(self) -> None:
+        waiting = bool(self._waiting.text())
+        self._elapsed.setVisible(not self._compact)
+        self._waiting.setVisible(waiting and not self._compact)
+        self._rule.setVisible(waiting and not self._compact)
+        extras = [self._elapsed.text(), self._waiting.text()] if self._compact else []
+        self.setToolTip("\n\n".join([text for text in extras if text] + [_REASSURANCE]))
 
     def start(self, folder: str, db_path: Path, title: str = "", worker=None) -> None:
         """Process the meeting in `folder`. `worker` is its live worker (a LiveFeed), if it has just
@@ -267,6 +282,8 @@ class ProcessingView(QFrame):
         if self._recording_seconds:
             text += f" Expect {estimate_text(self._recording_seconds)} in total."
         self._elapsed.setText(text)
+        if self._compact:
+            self._show_extras()  # the time taken is in the tooltip
 
     def _read(self) -> None:
         self._take(bytes(self._process.readAllStandardOutput()))

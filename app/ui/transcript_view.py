@@ -92,7 +92,12 @@ BADGES_ROLE = Qt.ItemDataRole.UserRole + 3  # what to check in a line, as (words
 # Below this width the naming panel moves under the transcript, and the words keep at least this much room.
 _STACK_BELOW = 820
 _TEXT_MIN_WIDTH = 240
+_TEXT_MIN_INLINE = 160  # with the check column gone, a narrower column of words still reads, as on a phone
 _NAMING_WIDTH = 280
+_CHECK_RETURN = 24  # how much more than enough room the check column needs before it comes back
+# A narrow window stacks the naming panel under the transcript. The table keeps room for its heading and a few lines,
+# and the naming panel for its caption and the top of a card, before the page scrolls instead.
+_TABLE_MIN_HEIGHT, _NAMING_MIN_HEIGHT, _NAMING_MAX_HEIGHT = 200, 140, 360
 # A naming clip's trace matches the record view's: one bar a tenth of a second, 60 decibels tall, the track's colour.
 _TRACE_STEP = 0.1
 _TRACE_RANGE_DB = 60
@@ -205,10 +210,11 @@ class _CellDelegate(QStyledItemDelegate):
         painter.drawLine(rect.bottomLeft(), rect.bottomRight())
         painter.restore()
 
-    @staticmethod
-    def _sides(index) -> tuple[int, int]:
+    def _sides(self, index) -> tuple[int, int]:
         """The space left and right of a cell's words: the table's outer cells keep to the view's edge."""
         last = index.model().columnCount() - 1
+        while last > 0 and self.parent().isColumnHidden(last):  # the check column, hidden in a narrow table
+            last -= 1
         return (_EDGE if index.column() == 0 else _PAD_X), (_EDGE if index.column() == last else _PAD_X)
 
     def _first_line(self, options) -> tuple[float, float]:
@@ -361,7 +367,32 @@ class _BadgeDelegate(_CellDelegate):
 
 
 class _HtmlDelegate(_CellDelegate):
-    """Draws the text column as wrapped rich text."""
+    """Draws the text column as wrapped rich text.
+
+    In a table too narrow for the check column, the view hides that column and the line's badges
+    follow its words here instead, wrapping like the words do, above the line's own buttons.
+    """
+
+    badges_inline = False  # set by the view while the check column is hidden
+    BADGE_GAP = 6  # between the words and the badges under them
+
+    def _badges(self, options: QStyleOptionViewItem, index, width: int) -> tuple[list[tuple[int, int, str, str]], int]:
+        """Where each badge goes under the words, as (x, y, words, colour name) from the words' top left,
+        and how tall they are together. Nothing while the check column shows them."""
+        badges = (index.siblingAtColumn(CHECK).data(BADGES_ROLE) or []) if self.badges_inline else []
+        if not badges:
+            return [], 0
+        font = _BadgeDelegate._font(options)
+        height = round(QFontMetricsF(self.parent().font()).height()) + 2 * _BADGE_RISE
+        room = max(width - 2 * _PAD_X, 50)
+        places, x, y = [], 0, 0
+        for text, colour_name in badges:
+            wide = badge_width(text, font, _FLAG_LOOKS.get(colour_name, (None, None))[1])
+            if x and x + wide > room:
+                x, y = 0, y + height + _BADGE_GAP
+            places.append((x, y, text, colour_name))
+            x += wide + _BADGE_GAP
+        return places, y + height
 
     def _document(self, options: QStyleOptionViewItem, index, width: int) -> QTextDocument:
         document = QTextDocument()
@@ -381,11 +412,24 @@ class _HtmlDelegate(_CellDelegate):
         document.documentLayout().draw(painter, context)
         painter.setClipping(False)
         painter.translate(-options.rect.left() - _PAD_X, -options.rect.top() - _PAD_Y)
+        places, _ = self._badges(options, index, options.rect.width())
+        if places:
+            font = _BadgeDelegate._font(options)
+            height = round(QFontMetricsF(self.parent().font()).height()) + 2 * _BADGE_RISE
+            left = options.rect.left() + _PAD_X
+            top = options.rect.top() + _PAD_Y + int(document.size().height()) + self.BADGE_GAP
+            for x, y, text, colour_name in places:
+                wash, icon = _FLAG_LOOKS.get(colour_name, (None, None))
+                draw_badge(painter, left + x, top + y, text, font, colour_name, icon, height=height, wash=wash)
 
     def sizeHint(self, option, index) -> QSize:
         width = self.parent().columnWidth(index.column())
-        document = self._document(self._option(option, index), index, width)
+        options = self._option(option, index)
+        document = self._document(options, index, width)
         height = int(document.size().height()) + 2 * _PAD_Y
+        _, badges = self._badges(options, index, width)
+        if badges:
+            height += badges + self.BADGE_GAP
         answers = self.parent().indexWidget(index)
         if isinstance(answers, _LineAnswers):
             height += answers.height_at(width)  # room under the words for the line's own buttons
@@ -562,7 +606,8 @@ class TranscriptView(QWidget):
         self._time_delegate = _TimeDelegate(self._table)
         self._table.setItemDelegateForColumn(TIME, self._time_delegate)
         self._table.setMouseTracking(True)  # so the line under the mouse shows its play mark
-        self._table.setItemDelegateForColumn(TEXT, _HtmlDelegate(self._table))
+        self._text_delegate = _HtmlDelegate(self._table)
+        self._table.setItemDelegateForColumn(TEXT, self._text_delegate)
         self._table.setItemDelegateForColumn(SPEAKER, _NameDelegate(self._table))
         self._table.setItemDelegateForColumn(CHECK, _BadgeDelegate(self._table))
         self._table.cellDoubleClicked.connect(self._double_clicked)
@@ -690,9 +735,18 @@ class TranscriptView(QWidget):
         self._splitter.setStretchFactor(0, 1)  # the transcript takes the spare width; the naming panel keeps its own
         self._splitter.setStretchFactor(1, 0)
         self._splitter.setSizes([10_000, _NAMING_WIDTH])
+        self._splitter.installEventFilter(self)
+        self._bars = bars
+        # The page scrolls only when the window is too short to hold the stacked transcript and naming panel at their smallest.
+        self._page = QScrollArea()
+        self._page.setObjectName("page")
+        self._page.setWidgetResizable(True)
+        self._page.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._page.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._page.setWidget(self._splitter)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self._splitter)
+        layout.addWidget(self._page)
         self.restyle()
 
     def restyle(self) -> None:
@@ -711,12 +765,36 @@ class TranscriptView(QWidget):
         orientation = Qt.Orientation.Vertical if stacked else Qt.Orientation.Horizontal
         if self._splitter.orientation() != orientation:
             self._splitter.setOrientation(orientation)
-            if stacked:
-                self._splitter.setSizes([self.height() * 7 // 10, self.height() * 3 // 10])
-            else:
+            if not stacked:
+                self._splitter.setMinimumHeight(0)
                 self._splitter.setSizes([self.width() - _NAMING_WIDTH, _NAMING_WIDTH])
+        self._fit_stack()
+
+    def _fit_stack(self) -> None:
+        """Share the height of a narrow window: the transcript keeps its bars whole, however they wrap, and room
+        for a few lines; the naming panel under it takes the rest, within limits. When even that is more than
+        the window holds, the page scrolls rather than squeezing either."""
+        splitter = self._splitter
+        if splitter.orientation() != Qt.Orientation.Vertical:
+            return
+        width = splitter.width()
+        transcript = _TABLE_MIN_HEIGHT + sum(bar.heightForWidth(width) for bar in self._bars)
+        if not self._summary.isHidden():
+            transcript += self._summary.heightForWidth(width)
+        handle = splitter.handleWidth()
+        need = transcript + handle + _NAMING_MIN_HEIGHT
+        if splitter.minimumHeight() != need:
+            splitter.setMinimumHeight(need)
+        height = max(splitter.height(), need)
+        naming = min(max(height * 3 // 10, _NAMING_MIN_HEIGHT), _NAMING_MAX_HEIGHT, height - handle - transcript)
+        if splitter.sizes() != [height - handle - naming, naming]:
+            splitter.setSizes([height - handle - naming, naming])
 
     def eventFilter(self, watched, event) -> bool:
+        if watched is getattr(self, "_splitter", None):  # its filter is set once it is made, but the table's comes first
+            if event.type() == QEvent.Type.Resize:
+                self._fit_stack()  # its width, and so how its bars wrap, is only known once the page has laid it out
+            return super().eventFilter(watched, event)
         # The table's own width is what matters, and it changes after this view's: with the splitter, or a scroll bar.
         if watched is self._table.viewport():
             if event.type() == QEvent.Type.Resize:
@@ -728,21 +806,35 @@ class TranscriptView(QWidget):
                     self._table.viewport().update()
         return super().eventFilter(watched, event)
 
+    def _check_width(self) -> int:
+        """How wide the check column is when it shows, hidden or not."""
+        return max(self._table.horizontalHeader().sectionSizeHint(CHECK), self._table.sizeHintForColumn(CHECK))
+
     def _fit_columns(self) -> None:
-        """Give the words the room that is left, but never so little that they cannot be read: then the table scrolls sideways."""
+        """Give the words the room that is left. Where that is too little to read them, the check column goes and
+        its badges follow each line's words instead; where it is still too little, the table scrolls sideways."""
         if self._fitting:
             QTimer.singleShot(0, self._fit_columns)  # the fit itself changed the table's width: fit once more, afterwards
             return
         self._fitting = True
         try:
             header = self._table.horizontalHeader()
-            others = sum(header.sectionSize(column) for column in (TIME, SPEAKER, CHECK))
-            room = self._table.viewport().width() - others
-            if room >= _TEXT_MIN_WIDTH:
+            width = self._table.viewport().width() - sum(header.sectionSize(column) for column in (TIME, SPEAKER))
+            # A little to spare before the column comes back, so a scroll bar coming and going cannot flip it to and fro.
+            inline = self._table.isColumnHidden(CHECK)
+            spare = _CHECK_RETURN if inline else 0
+            inline = width - self._check_width() < _TEXT_MIN_WIDTH + spare
+            if inline != self._table.isColumnHidden(CHECK):
+                self._text_delegate.badges_inline = inline
+                self._table.setColumnHidden(CHECK, inline)
+                self._table.viewport().update()
+            room = width - (0 if inline else header.sectionSize(CHECK) or self._check_width())
+            least = _TEXT_MIN_INLINE if inline else _TEXT_MIN_WIDTH
+            if room >= least:
                 header.setSectionResizeMode(TEXT, QHeaderView.ResizeMode.Stretch)
             else:
                 header.setSectionResizeMode(TEXT, QHeaderView.ResizeMode.Fixed)
-                self._table.setColumnWidth(TEXT, _TEXT_MIN_WIDTH)
+                self._table.setColumnWidth(TEXT, least)
             self._table.resizeRowsToContents()
             self._row_fit.start()
         finally:
@@ -849,6 +941,7 @@ class TranscriptView(QWidget):
         )
         self._draw_naming(names, colours)
         self._update_buttons()
+        self._fit_stack()  # the bars may wrap differently with their buttons shown or hidden
 
     def _line_answers(self, row: int, doubted: bool, suggested: bool, word_suggestions: list[dict]) -> QWidget:
         """The answers to sit under a line's words: for a doubted speaker, Accept suggestion (when there is one)

@@ -20,6 +20,7 @@ from PySide6.QtGui import (
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QButtonGroup,
     QCheckBox,
     QFrame,
@@ -122,6 +123,7 @@ TRAY_HINT_SETTING = "tray_hint_shown"
 
 # Below this width the window shows one thing at a time: the sidebar, or the view picked from it.
 NARROW_BELOW = 720
+SHORT_BELOW = 640  # a window shorter than this keeps the sidebar's processing panel brief
 SIDEBAR_WIDTH, SIDEBAR_MAX = 272, 380
 _NO_LIMIT = 16_777_215  # Qt's "no maximum size"
 
@@ -403,8 +405,12 @@ class MainWindow(QMainWindow):
         side_layout.addWidget(caption)
         side_layout.addWidget(self._list, 1)
         side_layout.addWidget(self.processing_view)
-        side_layout.addWidget(self._people)
-        side_layout.addWidget(self._settings)
+        # One above the other; side by side in a short window, where the meetings need the room.
+        self._side_buttons = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self._side_buttons.setSpacing(side_layout.spacing())
+        self._side_buttons.addWidget(self._people)
+        self._side_buttons.addWidget(self._settings)
+        side_layout.addLayout(self._side_buttons)
 
         self.record_view = RecordView(self.db)
         self.record_view.recording_started.connect(self._recording_started)
@@ -492,6 +498,11 @@ class MainWindow(QMainWindow):
         self._side.setMaximumWidth(_NO_LIMIT if narrow else SIDEBAR_MAX)
         self._side.setVisible(not narrow or self._show_side)
         self._content.setVisible(not narrow or not self._show_side)
+        short = self.height() < SHORT_BELOW
+        self.processing_view.set_compact(short)
+        direction = QBoxLayout.Direction.LeftToRight if short else QBoxLayout.Direction.TopToBottom
+        if self._side_buttons.direction() != direction:
+            self._side_buttons.setDirection(direction)
 
     def show_sidebar(self) -> None:
         """In a narrow window, bring the sidebar back in front of the view."""
