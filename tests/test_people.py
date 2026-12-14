@@ -513,6 +513,21 @@ def test_an_older_meeting_voiceprint_gets_its_clip_from_the_meeting(page, db, mo
     assert page._profile.kept.text() == "2 of the 10 it keeps · last named in a meeting 08 Dec 2026"
 
 
+def test_the_faces_are_laid_out_in_a_row_after_a_refresh_while_the_page_was_hidden(page, db):
+    for name in ("Priya", "Tom", "David"):
+        db.get_or_add_person(name)
+    page.resize(1100, 900)
+    page.show()
+    page.refresh()
+    page.hide()
+    page.refresh()  # as when a meeting finishes while another page is open
+    page.show()
+    QApplication.processEvents()
+    spots = {(face.x(), face.y()) for face in page._faces}
+    assert len(spots) == len(page._faces) == 4  # each face in its own place, not piled in the corner
+    page.hide()
+
+
 def test_the_list_can_be_searched_by_name_or_email(page, db, monkeypatch):
     _add(page, monkeypatch, "Priya")
     tom = _add(page, monkeypatch, "Tom")
