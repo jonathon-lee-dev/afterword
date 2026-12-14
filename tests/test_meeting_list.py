@@ -1,0 +1,255 @@
+import json
+import os
+from datetime import date
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest  # noqa: E402
+from PySide6.QtCore import QDate, Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication, QInputDialog  # noqa: E402
+
+from app.capture import Device  # noqa: E402
+from app.store.db import Meeting  # noqa: E402
+from app.ui import main_window as main_module  # noqa: E402
+from app.ui import meeting_list  # noqa: E402
+from app.ui import record_view as record_module  # noqa: E402
+from app.ui.main_window import _DETAILS, _HEADING, MainWindow  # noqa: E402
+
+TODAY = date(2026, 12, 14)  # a Monday
+
+
+class _FakeSource:
+    def __init__(self, device_name=None):
+        self.device_name, self.sample_rate = device_name or "Default device", 48_000
+
+    def start(self, on_audio):
+        pass
+
+    def stop(self):
+        pass
+
+
+class _FakeSystem:
+    SystemSource = _FakeSource
+
+    @staticmethod
+    def output_devices():
+        return [Device("Speakers", True)]
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def window(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("AFTERWORD_DATA", str(tmp_path / "data"))
+    monkeypatch.setattr(record_module, "input_devices", lambda: [Device("Laptop mic", True)])
+    monkeypatch.setattr(record_module, "system_capture", _FakeSystem)
+    monkeypatch.setattr(record_module, "MicSource", _FakeSource)
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("1", True)))
+    monkeypatch.setattr(meeting_list, "today", lambda: TODAY)
+    main = MainWindow()
+    main.db.set_owner("Alex")
+    yield main
+    main.db.close()
+
+
+def _meeting(started="2026-12-11T14:33:00+11:00", mode="board-room", status="done", folder="C:/nowhere"):
+    return Meeting(1, folder, started, mode, status)
+
+
+def _add(window, tmp_path, started, status="done", **meeting):
+    folder = tmp_path / "data" / "meetings" / started.replace(":", "")[:17]
+    folder.mkdir(parents=True)
+    (folder / "meeting.json").write_text(json.dumps({"mode": "board-room", **meeting}), encoding="utf-8")
+    return window.db.add_meeting(folder, started, "board-room", status)
+
+
+def _rows(window):
+    """The list as words: a heading as "# NAME (count)" with "+" when folded, a meeting as its two lines."""
+    rows = []
+    for i in range(window._list.count()):
+        item = window._list.item(i)
+        heading = item.data(_HEADING)
+        if heading is not None:
+            name, count, is_open, _ = heading
+            rows.append(f"# {name} ({count}){'' if is_open else ' +'}")
+        else:
+            rows.append(" | ".join(item.data(_DETAILS)[:2]))
+    return rows
+
+
+# What a row says
+
+
+def test_meeting_json_gives_the_subject_length_and_attendees_and_is_read_again_when_it_changes(tmp_path):
+    path = tmp_path / "meeting.json"
+    path.write_text(json.dumps({"duration": 3120.4, "attendee_names": ["Priya", " ", 3], "calendar": {"subject": "Finance\n  committee"}}), encoding="utf-8")
+    assert meeting_list.meeting_info(str(tmp_path)) == meeting_list.MeetingInfo("Finance committee", 3120.4, ("Priya",))
+    path.write_text(json.dumps({"duration": 60}), encoding="utf-8")
+    os.utime(path, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns + 1_000_000))
+    assert meeting_list.meeting_info(str(tmp_path)) == meeting_list.MeetingInfo("", 60.0, ())
+
+
+@pytest.mark.parametrize("content", [None, "not json", "[1, 2]", '{"calendar": "x", "duration": "long"}'])
+def test_a_missing_or_odd_meeting_json_shows_nothing_extra(tmp_path, content):
+    if content is not None:
+        (tmp_path / "meeting.json").write_text(content, encoding="utf-8")
+    assert meeting_list.meeting_info(str(tmp_path)) == meeting_list.MeetingInfo()
+
+
+def test_lengths_are_short():
+    assert [meeting_list.short_length(s) for s in (None, 0, 20, 90, 3120, 3600, 4200)] == [
+        "", "", "under 1 min", "2 min", "52 min", "1 h", "1 h 10 min",
+    ]
+
+
+def test_a_row_leads_with_the_subject_when_there_is_one_and_with_the_time_when_not():
+    meeting = _meeting()
+    subject = meeting_list.MeetingInfo("Finance committee", 3120)
+    assert meeting_list.row_text(meeting, subject, "Board room", "x") == ("Finance committee", "Fri 11 Dec, 14:33 · 52 min")
+    assert meeting_list.row_text(meeting, meeting_list.MeetingInfo(), "Board room", "x") == ("Fri 11 Dec, 14:33", "Board room")
+    assert meeting_list.row_text(_meeting(started=None), meeting_list.MeetingInfo(), "", "2026-12-11_143300") == ("2026-12-11_143300", "")
+
+
+# Groups
+
+
+@pytest.mark.parametrize("started, heading", [
+    ("2026-12-14T09:30:00+11:00", "This week"),
+    ("2026-12-20T09:30:00+11:00", "This week"),  # Sunday, and later days should the clock be wrong
+    ("2026-12-13T23:00:00+11:00", "Last week"),
+    ("2026-12-07T08:00:00+11:00", "Last week"),
+    ("2026-12-06T08:00:00+11:00", "Earlier in December"),
+    ("2026-11-30T08:00:00+11:00", "November 2026"),
+    ("2025-12-14T08:00:00+11:00", "December 2025"),
+    (None, meeting_list.UNDATED),
+])
+def test_meetings_are_grouped_like_mail_in_outlook(started, heading):
+    assert meeting_list.group_of(_meeting(started=started), TODAY) == heading
+
+
+def test_early_in_a_month_last_week_reaches_back_into_the_month_before():
+    assert meeting_list.group_of(_meeting(started="2026-11-26T10:00:00+11:00"), date(2026, 12, 2)) == "Last week"
+    assert meeting_list.group_of(_meeting(started="2026-11-20T10:00:00+11:00"), date(2026, 12, 2)) == "November 2026"
+
+
+# Search and dates
+
+
+def test_a_search_needs_every_word_and_looks_at_subject_attendees_kind_and_date():
+    info = meeting_list.MeetingInfo("Finance committee", 600, ("Priya Shah",))
+    text = meeting_list.search_text(_meeting(started="2026-12-01T10:00:00+11:00"), info, "Board room", "processed")
+    for query in ("finance", "PRIYA", "board", "1 dec", "01 dec", "december", "tuesday", "finance priya"):
+        assert meeting_list.matches(query, text), query
+    assert not meeting_list.matches("finance tom", text)
+
+
+def test_date_ranges_and_their_words():
+    assert meeting_list.week_of(date(2026, 12, 11)) == (date(2026, 12, 7), date(2026, 12, 13))
+    assert meeting_list.month_of(2026, 12) == (date(2026, 12, 1), date(2026, 12, 31))
+    assert meeting_list.month_of(2027, 2) == (date(2027, 2, 1), date(2027, 2, 28))
+    assert meeting_list.range_words((date(2026, 12, 11),) * 2) == "Fri 11 Dec 2026"
+    assert meeting_list.range_words(meeting_list.week_of(date(2026, 12, 11))) == "Week of 7 Dec 2026"
+    assert meeting_list.range_words(meeting_list.month_of(2026, 12)) == "December 2026"
+    assert meeting_list.in_range(_meeting(), (date(2026, 12, 11),) * 2)
+    assert not meeting_list.in_range(_meeting(started=None), (date(2026, 12, 11),) * 2)
+
+
+# The sidebar
+
+
+def test_the_list_is_grouped_and_older_groups_start_folded(window, tmp_path):
+    _add(window, tmp_path, "2026-12-14T09:30:00+11:00", status="processing", calendar={"subject": "Weekly team meeting"}, duration=2460)
+    for at in ("11T14:00", "11T11:25", "09T15:09"):
+        _add(window, tmp_path, f"2026-12-{at}:00+11:00")
+    for hour in range(10, 17):
+        _add(window, tmp_path, f"2026-12-01T{hour}:00:00+11:00")
+    _add(window, tmp_path, "2026-11-20T10:00:00+11:00")
+    window.refresh_meetings()
+
+    rows = _rows(window)
+    assert [row for row in rows if row.startswith("#")] == [
+        "# This week (1)", "# Last week (3)", "# Earlier in December (7)", "# November 2026 (1) +",
+    ]
+    assert rows[1] == "Weekly team meeting | Mon 14 Dec, 09:30 · 41 min"
+    assert rows[3] == "Fri 11 Dec, 14:00 | Board room"
+
+    # Clicking a heading folds the group, and again opens it.
+    november = window._list.item(len(rows) - 1)
+    window._meeting_clicked(november)
+    assert _rows(window)[-2:] == ["# November 2026 (1)", "Fri 20 Nov, 10:00 | Board room"]
+    window._meeting_clicked(window._list.item(0))
+    assert _rows(window)[:2] == ["# This week (1) +", "# Last week (3)"]
+
+
+def test_searching_and_picking_dates_cut_the_list_down(window, tmp_path):
+    _add(window, tmp_path, "2026-12-11T14:33:00+11:00", calendar={"subject": "Finance committee"}, attendee_names=["Priya"])
+    _add(window, tmp_path, "2026-12-11T11:25:00+11:00")
+    _add(window, tmp_path, "2026-11-20T10:00:00+11:00")
+    window.refresh_meetings()
+    assert _rows(window)[-2:] == ["# November 2026 (1)", "Fri 20 Nov, 10:00 | Board room"]  # few meetings: all open
+
+    window._search.setText("priya")
+    assert _rows(window) == ["# Last week (1)", "Finance committee | Fri 11 Dec, 14:33"]
+    assert window._list.item(0).data(_HEADING)[3] is False  # nothing to fold while searching
+    window._search.setText("nobody")
+    assert _rows(window) == [] and not window._no_match.isHidden()
+    window._search.clear()
+
+    window.show_dates((date(2026, 11, 20), date(2026, 11, 20)))
+    assert _rows(window) == ["# November 2026 (1)", "Fri 20 Nov, 10:00 | Board room"]
+    assert not window._shown_dates.isHidden() and window._shown_dates.text().startswith("Fri 20 Nov 2026")
+    window._shown_dates.click()
+    assert window._dates_shown is None and window._shown_dates.isHidden() and len(_rows(window)) == 5
+
+
+def test_the_calendar_marks_meeting_days_and_a_click_on_one_shows_that_day(window, tmp_path, qapp):
+    _add(window, tmp_path, "2026-12-11T14:33:00+11:00")
+    _add(window, tmp_path, "2026-12-09T15:09:00+11:00")
+    window.refresh_meetings()
+    window.resize(1000, 700)
+    window.show()
+    window._open_dates()
+    popup = window._date_popup
+    assert popup.isVisible() and popup.calendar.days == {date(2026, 12, 11), date(2026, 12, 9)}
+    assert popup.month.text() == "December"
+    popup.calendar.grab()  # draws every day without trouble
+
+    popup.calendar.clicked.emit(QDate(2026, 12, 9))
+    assert not popup.isVisible() and window._dates_shown == (date(2026, 12, 9), date(2026, 12, 9))
+    assert _rows(window) == ["# Last week (1)", "Wed 09 Dec, 15:09 | Board room"]
+
+    window._open_dates()
+    popup.month.click()
+    assert window._dates_shown == (date(2026, 12, 1), date(2026, 12, 31)) and len(_rows(window)) == 3
+    window._open_dates()
+    popup.clear.click()
+    assert window._dates_shown is None
+    window.hide()
+
+
+def test_a_processed_meeting_has_no_badge_and_the_list_draws_in_both_looks(window, tmp_path, qapp):
+    assert "done" in main_module.QUIET_STATUSES and "processing" not in main_module.QUIET_STATUSES
+    _add(window, tmp_path, "2026-12-14T09:30:00+11:00", status="recorded", calendar={"subject": "A very long subject " * 5})
+    _add(window, tmp_path, "2026-12-11T14:33:00+11:00")
+    window.refresh_meetings()
+    window.resize(900, 600)
+    window.show()
+    for look in ("light", "dark"):
+        window.set_theme(look)
+        window._list.viewport().grab()
+    window.hide()
+
+
+def test_a_heading_cannot_be_deleted_or_given_a_menu(window, tmp_path, monkeypatch):
+    _add(window, tmp_path, "2026-12-11T14:33:00+11:00")
+    window.refresh_meetings()
+    monkeypatch.setattr(main_module, "show_menu", lambda *a: pytest.fail("a heading has no menu"))
+    monkeypatch.setattr(window, "delete_meeting", lambda *a: pytest.fail("a heading is not a meeting"))
+    window._list.setCurrentRow(0)
+    window._delete_current()
+    window._open_meeting_menu(0)
+    assert window._list.item(0).flags() & Qt.ItemFlag.ItemIsSelectable == Qt.ItemFlag.NoItemFlags

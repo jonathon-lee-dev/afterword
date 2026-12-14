@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
@@ -49,8 +50,8 @@ from app.store.db import Database, Meeting
 from app.store.paths import DB_FILE, MEETING_JSON, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir
 from app.store.transcript import MeetingTranscript
 
-from . import plain_tip, teams_naming, theme
-from .badges import draw_badge
+from . import meeting_list, plain_tip, teams_naming, theme
+from .badges import badge_width, draw_badge
 from .process_dialog import ask_to_process
 from .processing import ProcessingView
 from .record_view import COUNT_PROMPTS, MODE_LABELS, RecordView, parse_speaker_count
@@ -135,7 +136,12 @@ SHORT_BELOW = 640  # a window shorter than this keeps the sidebar's processing p
 SIDEBAR_WIDTH, SIDEBAR_MAX = 272, 380
 _NO_LIMIT = 16_777_215  # Qt's "no maximum size"
 
-_DETAILS = Qt.ItemDataRole.UserRole + 1  # (when, kind, status, status text) for the list's drawing
+_DETAILS = Qt.ItemDataRole.UserRole + 1  # (first line, second line, status, status text) for the list's drawing
+_HEADING = Qt.ItemDataRole.UserRole + 2  # on a group's heading: (heading, meetings in it, open, can be folded)
+
+# A processed meeting needs no badge in the list: it is how most meetings are, so a badge on each
+# would only repeat itself down the list. The others say what is still to come or what went wrong.
+QUIET_STATUSES = {"done"}
 
 
 def meeting_when(meeting: Meeting) -> str:
@@ -241,10 +247,13 @@ def menu_style() -> str:
 
 
 class _MeetingDelegate(QStyledItemDelegate):
-    """Draws a meeting in the list: when it was, what kind, a badge saying where it is, and a "⋯"
+    """Draws the list. A group's heading: its name in small capitals, how many meetings it holds, and
+    an arrow showing whether it is open or folded. A meeting: its subject (or when it was) in bold,
+    under it when it was, what kind and how long, a badge while it is not yet processed, and a "⋯"
     button at the right that opens the meeting's menu."""
 
     PAD, GAP = 8, 4
+    HEADING_HEIGHT = 30
     MORE_WIDTH, MORE_HEIGHT = 26, 22  # the "⋯" button
 
     def __init__(self, parent=None):
@@ -274,11 +283,54 @@ class _MeetingDelegate(QStyledItemDelegate):
             painter.drawEllipse(QPointF(centre.x() + step, centre.y()), 1.7, 1.7)
 
     def sizeHint(self, option, index) -> QSize:
+        if index.data(_HEADING) is not None:
+            return QSize(120, self.HEADING_HEIGHT)
         line = option.fontMetrics.height()
         return QSize(120, line * 2 + 6 + 2 * self.PAD + self.GAP)
 
+    def _paint_heading(self, painter: QPainter, option, heading: tuple) -> None:
+        name, count, is_open, foldable = heading
+        box = QRectF(option.rect).adjusted(0.5, 2.5, -0.5, -2.5)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if foldable and option.state & QStyle.StateFlag.State_MouseOver:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(theme.colour("raised"))
+            painter.drawRoundedRect(box, 6, 6)
+        ink = theme.colour("muted")
+        left = box.left() + 10
+        if foldable:  # an arrow: down while open, right while folded
+            pen = QPen(ink, 1.6)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            x, y = left + 4, box.center().y()
+            if is_open:
+                points = [QPointF(x - 3.5, y - 1.8), QPointF(x, y + 1.8), QPointF(x + 3.5, y - 1.8)]
+            else:
+                points = [QPointF(x - 1.8, y - 3.5), QPointF(x + 1.8, y), QPointF(x - 1.8, y + 3.5)]
+            painter.drawPolyline(points)
+            left += 16
+        font = theme.spaced_capitals(option.font)
+        font.setPointSizeF(max(option.font.pointSizeF() - 1.5, 7))
+        font.setWeight(QFont.Weight.DemiBold)
+        metrics = QFontMetrics(font)
+        painter.setFont(font)
+        painter.setPen(ink)
+        number = str(count)
+        right = box.right() - 10 - metrics.horizontalAdvance(number)
+        painter.drawText(QRectF(right, box.top(), box.right() - right, box.height()), Qt.AlignmentFlag.AlignVCenter, number)
+        room = int(right - 8 - left)
+        painter.drawText(QRectF(left, box.top(), room, box.height()), Qt.AlignmentFlag.AlignVCenter,
+                         metrics.elidedText(name.upper(), Qt.TextElideMode.ElideRight, room))
+        painter.restore()
+
     def paint(self, painter: QPainter, option, index) -> None:
-        when, kind, status, status_text = index.data(_DETAILS)
+        heading = index.data(_HEADING)
+        if heading is not None:
+            self._paint_heading(painter, option, heading)
+            return
+        title, detail, status, status_text = index.data(_DETAILS)
         box = QRectF(option.rect).adjusted(0.5, 0.5, -0.5, -self.GAP - 0.5)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -291,7 +343,7 @@ class _MeetingDelegate(QStyledItemDelegate):
             painter.setBrush(theme.colour("raised"))
             painter.drawRoundedRect(box, 8, 8)
 
-        left, width = box.left() + 10, box.width() - 20
+        left = box.left() + 10
         more = self.more_rect(option.rect)
         self._paint_more(painter, more, index.row() in (self.hover_more, self.menu_row))
         strong = QFont(option.font)
@@ -300,9 +352,9 @@ class _MeetingDelegate(QStyledItemDelegate):
         painter.setFont(strong)
         painter.setPen(theme.colour("ink"))
         top = box.top() + self.PAD
-        room = int(more.left() - 4 - left)  # the date stops short of the "⋯" button
+        room = int(more.left() - 4 - left)  # both lines stop short of the "⋯" button
         painter.drawText(QRectF(left, top, room, metrics.height()), Qt.AlignmentFlag.AlignVCenter,
-                         metrics.elidedText(when, Qt.TextElideMode.ElideRight, room))
+                         metrics.elidedText(title, Qt.TextElideMode.ElideRight, room))
 
         small = QFont(option.font)
         small.setPointSizeF(max(option.font.pointSizeF() - 0.5, 7))
@@ -310,14 +362,19 @@ class _MeetingDelegate(QStyledItemDelegate):
         top += option.fontMetrics.height() + 6
         painter.setFont(small)
         painter.setPen(theme.colour("muted"))
-        painter.drawText(QRectF(left, top, width, metrics.height()), Qt.AlignmentFlag.AlignVCenter, kind)
-        if status_text:
-            label = QFont(small)
-            label.setWeight(QFont.Weight.Medium)  # as the transcript's badges: a filled badge needs no extra weight
+        words = status_text[:1].upper() + status_text[1:] if status_text and status not in QUIET_STATUSES else ""
+        label = QFont(small)
+        label.setWeight(QFont.Weight.Medium)  # as the transcript's badges: a filled badge needs no extra weight
+        icon = STATUS_ICONS.get(status, "ring")
+        # The badge matters more than the line beside it, so the line gives way to it.
+        text_room = max(room - badge_width(words, label, icon) - 8, 0) if words else room
+        shown = metrics.elidedText(detail, Qt.TextElideMode.ElideRight, text_room) if detail else ""
+        painter.drawText(QRectF(left, top, text_room, metrics.height()), Qt.AlignmentFlag.AlignVCenter, shown)
+        if words:
             draw_badge(
-                painter, left + metrics.horizontalAdvance(kind) + 8, top - 2, status_text[:1].upper() + status_text[1:],
-                label, STATUS_INKS.get(status, "ink_2"), STATUS_ICONS.get(status, "ring"),
-                phase=self.phase, max_right=box.right() - 6, wash=STATUS_WASHES.get(status),
+                painter, left + (metrics.horizontalAdvance(shown) + 8 if shown else 0), top - 2, words,
+                label, STATUS_INKS.get(status, "ink_2"), icon,
+                phase=self.phase, max_right=left + room, wash=STATUS_WASHES.get(status),
             )
         painter.restore()
 
@@ -404,6 +461,36 @@ class MainWindow(QMainWindow):
         caption = QLabel("MEETINGS")
         caption.setProperty("role", "caption")
         caption.setFont(theme.spaced_capitals(caption.font()))
+        # Find a meeting: by words (subject, attendees, kind, date), or by the days picked on a calendar.
+        self._search = QLineEdit()
+        self._search.setPlaceholderText("Search meetings")
+        self._search.setAccessibleName("Search meetings")
+        self._search.setToolTip("Search the subjects, attendees, kinds of meeting and dates")
+        self._search.setClearButtonEnabled(True)
+        self._search_icon = self._search.addAction(QIcon(), QLineEdit.ActionPosition.LeadingPosition)
+        self._search.textChanged.connect(self._search_changed)
+        self._dates = QPushButton()
+        self._dates.setAccessibleName("Pick dates")
+        self._dates.setToolTip("Show the meetings of a day, a week or a month")
+        self._dates.clicked.connect(self._open_dates)
+        self._dates_shown: meeting_list.DateRange | None = None  # the days the list is cut down to
+        self._meeting_days: set = set()  # the days with a meeting, for the calendar's dots
+        self._date_popup: meeting_list.DatePopup | None = None  # made the first time it opens
+        self._shown_dates = QPushButton()  # names the days shown; clicking it shows them all again
+        self._shown_dates.setProperty("kind", "accent")
+        self._shown_dates.setProperty("small", "true")
+        self._shown_dates.setToolTip("Show every meeting again")
+        self._shown_dates.clicked.connect(self._show_all_dates)
+        self._shown_dates.hide()
+        self._open_groups: dict[str, bool] = {}  # groups opened or folded by hand, by heading
+        find = QHBoxLayout()
+        find.setSpacing(6)
+        find.addWidget(self._search, 1)
+        find.addWidget(self._dates)
+        self._no_match = QLabel("No meetings match.")
+        self._no_match.setProperty("role", "muted")
+        self._no_match.setWordWrap(True)
+        self._no_match.hide()
         self._list = QListWidget()
         self._delegate = _MeetingDelegate(self._list)
         self._list.setItemDelegate(self._delegate)
@@ -441,6 +528,9 @@ class MainWindow(QMainWindow):
         side_layout.addLayout(switch)
         side_layout.addLayout(head)
         side_layout.addWidget(caption)
+        side_layout.addLayout(find)
+        side_layout.addWidget(self._shown_dates, 0, Qt.AlignmentFlag.AlignLeft)
+        side_layout.addWidget(self._no_match)
         side_layout.addWidget(self._list, 1)
         side_layout.addWidget(self.processing_view)
         # One above the other; side by side in a short window, where the meetings need the room.
@@ -521,6 +611,8 @@ class MainWindow(QMainWindow):
         self._theme_buttons[theme.LIGHT].setIcon(theme.icon("sun", "ink_2", checked="accent_ink"))
         self._theme_buttons[theme.DARK].setIcon(theme.icon("moon", "ink_2", checked="accent_ink"))
         self._new.setIcon(theme.icon("plus", "on_accent"))
+        self._search_icon.setIcon(theme.icon("search", "muted"))
+        self._dates.setIcon(theme.icon("calendar", "accent_ink" if self._dates_shown else "ink_2"))
         self._people.setIcon(theme.icon("user"))
         self._settings.setIcon(theme.icon("settings"))
         self._back.setIcon(theme.icon("back"))
@@ -556,9 +648,16 @@ class MainWindow(QMainWindow):
     # Meetings list
 
     def refresh_meetings(self) -> None:
+        """List the meetings in their groups, newest first, cut down to the search and the dates picked."""
         self._list.clear()
         moving = waiting_for_server = False
-        for meeting in self.db.meetings():
+        now = meeting_list.today()
+        query = self._search.text().strip()
+        filtering = bool(query) or self._dates_shown is not None
+        meetings = self.db.meetings()
+        self._meeting_days = {when.date() for when in map(meeting_list.started, meetings) if when}
+        groups: dict[str, list] = {}  # by heading, in the order they first come: newest first
+        for meeting in meetings:
             status = meeting_status(
                 meeting,
                 queued=meeting.folder in self._queue,
@@ -566,17 +665,54 @@ class MainWindow(QMainWindow):
                 processing=meeting.folder == self._processing_folder,
             )
             moving = moving or status in ANIMATED
-            waiting_for_server = waiting_for_server or status == "server-wait"
-            item = QListWidgetItem(meeting_label(meeting, status))
-            item.setData(Qt.ItemDataRole.UserRole, meeting.id)
-            item.setData(_DETAILS, (meeting_when(meeting), meeting_kind(meeting), status, STATUS_TEXT.get(status, status)))
-            hint = STATUS_HINTS.get(status, "")
-            if status == "server-wait" and self._server_message:
-                hint = plain_tip(f"{hint}\n\n{self._server_message}")  # words from outside: never read as rich text
-            item.setToolTip(hint)
-            self._list.addItem(item)
-            if meeting.id == self._selected_id:
-                self._list.setCurrentItem(item)
+            waiting_for_server = waiting_for_server or status == "server-wait"  # hidden by a search or not
+            info = meeting_list.meeting_info(meeting.folder)
+            kind, words = meeting_kind(meeting), STATUS_TEXT.get(status, status)
+            if filtering and not (
+                meeting_list.in_range(meeting, self._dates_shown)
+                and meeting_list.matches(query, meeting_list.search_text(meeting, info, kind, words))
+            ):
+                continue
+            groups.setdefault(meeting_list.group_of(meeting, now), []).append((meeting, status, info, kind, words))
+
+        showing = 0
+        for heading, rows in groups.items():
+            # While searching, every group is open. Otherwise the newest are, up to OPEN_UP_TO
+            # meetings, and the group holding the open meeting, unless opened or folded by hand.
+            holds_selected = any(meeting.id == self._selected_id for meeting, *_ in rows)
+            is_open = filtering or self._open_groups.get(heading, showing < meeting_list.OPEN_UP_TO or holds_selected)
+            count = f"{len(rows)} meeting{'' if len(rows) == 1 else 's'}"
+            header = QListWidgetItem(f"{heading}, {count}{'' if is_open else ', folded'}")
+            header.setFlags(Qt.ItemFlag.ItemIsEnabled)  # not a meeting: it cannot be selected
+            header.setData(_HEADING, (heading, len(rows), is_open, not filtering))
+            if not filtering:
+                header.setToolTip(f"Click to {'fold' if is_open else 'show'} {count}")
+            self._list.addItem(header)
+            if not is_open:
+                continue
+            showing += len(rows)
+            for meeting, status, info, kind, words in rows:
+                item = QListWidgetItem(meeting_label(meeting, status))
+                title, detail = meeting_list.row_text(meeting, info, kind, Path(meeting.folder).name)
+                item.setData(Qt.ItemDataRole.UserRole, meeting.id)
+                item.setData(_DETAILS, (title, detail, status, words))
+                hint = STATUS_HINTS.get(status, "")
+                if status == "server-wait" and self._server_message:
+                    hint = f"{hint}\n\n{self._server_message}"
+                if info.subject:
+                    hint = f"{title}\n{meeting_when(meeting)} · {kind}\n{hint}"
+                # The subject and the server's words come from outside: never read as rich text.
+                item.setToolTip(plain_tip(hint))
+                self._list.addItem(item)
+                if meeting.id == self._selected_id:
+                    self._list.setCurrentItem(item)
+
+        self._no_match.setVisible(filtering and not groups)
+        self._shown_dates.setVisible(self._dates_shown is not None)
+        if self._dates_shown is not None:
+            words = meeting_list.range_words(self._dates_shown)
+            self._shown_dates.setText(f"{words}   ×")
+            self._shown_dates.setAccessibleName(f"Showing {words}. Show every meeting")
         if moving and not self._animation.isActive():
             self._animation.start()
         elif not moving:
@@ -588,6 +724,31 @@ class MainWindow(QMainWindow):
             self._server_timer.stop()
         self._update_tray()
 
+    def show_dates(self, chosen: "meeting_list.DateRange | None") -> None:
+        """Show only the meetings on these days (first and last, both included), or all with None."""
+        self._dates_shown = chosen
+        theme.restyle(self._dates, kind="accent" if chosen else "")
+        self._refresh_icons()
+        self.refresh_meetings()
+
+    def _show_all_dates(self) -> None:
+        self.show_dates(None)
+
+    def _search_changed(self, _text: str) -> None:
+        self.refresh_meetings()
+
+    def _open_dates(self) -> None:
+        if self._date_popup is None:
+            self._date_popup = meeting_list.DatePopup(self)
+            self._date_popup.picked.connect(self.show_dates)
+        self._date_popup.open_under(self._dates, self._meeting_days, self._dates_shown)
+
+    def _toggle_group(self, heading: tuple) -> None:
+        name, _, is_open, foldable = heading
+        if foldable:
+            self._open_groups[name] = not is_open
+            self.refresh_meetings()
+
     def _animate_badges(self) -> None:
         self._frame = (self._frame + 1) % ANIMATION_STEPS
         self._delegate.phase = self._frame / ANIMATION_STEPS
@@ -598,7 +759,7 @@ class MainWindow(QMainWindow):
     def _more_at(self, point: QPoint) -> int:
         """The row whose "⋯" button is at this point in the list, or -1."""
         index = self._list.indexAt(point)
-        if not index.isValid():
+        if not index.isValid() or index.data(_HEADING) is not None:
             return -1
         area = self._delegate.more_rect(self._list.visualRect(index))
         return index.row() if area.contains(QPointF(point)) else -1
@@ -637,7 +798,7 @@ class MainWindow(QMainWindow):
 
     def _open_meeting_menu(self, row: int) -> None:
         item = self._list.item(row)
-        if item is None:
+        if item is None or item.data(Qt.ItemDataRole.UserRole) is None:
             return
         menu = self.meeting_menu(item.data(Qt.ItemDataRole.UserRole))
         area = self._delegate.more_rect(self._list.visualItemRect(item))
@@ -651,7 +812,7 @@ class MainWindow(QMainWindow):
 
     def _delete_current(self) -> None:
         item = self._list.currentItem()
-        if item is not None:
+        if item is not None and item.data(Qt.ItemDataRole.UserRole) is not None:
             self.delete_meeting(item.data(Qt.ItemDataRole.UserRole))
 
     def delete_meeting(self, meeting_id: int) -> bool:
@@ -707,6 +868,9 @@ class MainWindow(QMainWindow):
         return next((m for m in self.db.meetings() if m.folder == folder), None)
 
     def _meeting_clicked(self, item: QListWidgetItem) -> None:
+        if item.data(_HEADING) is not None:
+            self._toggle_group(item.data(_HEADING))
+            return
         meeting = self._meeting(item.data(Qt.ItemDataRole.UserRole))
         if meeting is None:
             return

@@ -1735,7 +1735,8 @@ def test_a_meeting_waits_for_the_processing_server_when_settings_say_so(window, 
     window.process(folder)
     _wait_for(qapp, lambda: not window.processing_view.is_running)
     assert window._meeting_for(folder).status == "server-wait"
-    assert window._list.item(0).text().endswith("waiting for server")
+    row = next(window._list.item(i) for i in range(window._list.count()) if window._list.item(i).data(Qt.ItemDataRole.UserRole) is not None)
+    assert row.text().endswith("waiting for server")  # the first row is its group's heading
     assert window._server_timer.isActive()  # it is sent once the server answers again
 
     sent = []
