@@ -7,6 +7,7 @@ from app.pipeline import nemotron as nemotron_module
 from app.pipeline import pieces
 from app.pipeline.nemotron import (
     MAX_SPEAKERS,
+    SecondPass,
     SpeakerPass,
     available,
     met_everyone_at,
@@ -226,3 +227,164 @@ def test_a_first_pass_saved_part_way_carries_on_to_the_same_scores(tmp_path):
     # A saved pass is refused for a track too short to be the one it came from.
     assert pieces.load_speaker_pass(tmp_path, "mic", nemotron, 5 * RATE) is None
     assert pieces.load_speaker_pass(tmp_path, "system", nemotron, len(audio)) is None
+
+
+def _during_the_meeting(model, audio, start_at_frames, stop_at=None, block=500):
+    """A first pass fed as the sound arrives, and a second pass started from its memory once it has
+    scored `start_at_frames`, stepped only over pieces the first has scored. Stops feeding at `stop_at`."""
+    first = SpeakerPass(model)
+    second = None
+    fed = 0
+    end = len(audio) if stop_at is None else stop_at
+    for start in range(0, end, block):
+        first.feed(audio[start : min(start + block, end)])
+        while first.step():
+            if second is None and first.scored_frames >= start_at_frames and met_everyone_at(first.logits()) > 0:
+                second = SecondPass(SpeakerPass(model, memory=first.memory_now_for_second_pass()), met_everyone_at(first.logits()))
+        if second is not None:
+            second.reading.feed(audio[fed : min(start + block, end)])
+            fed = min(start + block, end)
+            while second.step(first.logits()):
+                assert second.reading.scored_frames <= first.scored_frames  # never ahead of the first pass
+    return first, second
+
+
+def test_a_second_pass_made_during_the_meeting_stops_where_one_made_after_it_would():
+    audio = _ramp(40_000)
+    model = _FakeNemotron()
+    first, second = _during_the_meeting(model, audio, start_at_frames=250)
+    assert second.done and second.done_at == 220
+    first_logits = first.finish()
+    assert np.array_equal(second.logits(first_logits), first_logits)
+
+    reference_first, reference_second, _ = _two_passes(_FakeNemotron())
+    expected, read = second_pass(reference_second, reference_first)
+    assert np.array_equal(second.logits(first_logits), expected) and read == pytest.approx(2.2)
+
+
+def test_the_pipeline_finishes_a_second_pass_saved_part_way_through_the_meeting(tmp_path):
+    audio = _ramp(40_000)
+    model = _FakeNemotron()
+    # The meeting is "stopped" when the second pass has matched the first once: one more piece to go.
+    first, second = _during_the_meeting(model, audio, start_at_frames=200, stop_at=22_100)
+    assert second is not None and not second.done and second.reading.scored_frames == 210 and second.matching == 1
+    pieces.save_speaker_pass(tmp_path, "mic", first)
+    pieces.save_second_pass(tmp_path, "mic", second)
+
+    begun = pieces.load_speaker_pass(tmp_path, "mic", model, len(audio))
+    carried = pieces.load_second_pass(tmp_path, "mic", model, len(audio))
+    scored_before = carried.reading.scored_seconds
+    result, facts = nemotron_module.Nemotron.diarize(model, audio, begun, carried)
+    assert scored_before == pytest.approx(2.1) and facts["second_pass_done_before"] == pytest.approx(2.1)
+    assert facts["second_pass_seconds"] == pytest.approx(2.2)
+
+    reference_first, reference_second, _ = _two_passes(_FakeNemotron())
+    expected, _ = second_pass(reference_second, reference_first)
+    assert [(s.start, s.end, s.speaker) for s in result.full] == [
+        (s.start, s.end, s.speaker) for s in segments_from_logits(expected).full
+    ]
+
+    # Refused for a shorter track, and for a track it was not made for.
+    assert pieces.load_second_pass(tmp_path, "mic", model, 100) is None
+    assert pieces.load_second_pass(tmp_path, "system", model, len(audio)) is None
+    pieces.remove_second_pass(tmp_path, "mic")
+    assert pieces.load_second_pass(tmp_path, "mic", model, len(audio)) is None
+
+
+def test_a_second_pass_begun_before_someone_new_spoke_is_not_used():
+    audio = _ramp(40_000)
+    model = _FakeNemotron()
+    first, second = _during_the_meeting(model, audio, start_at_frames=250, stop_at=30_000)
+    second.met_everyone = 100  # as if someone spoke for the first time after it started
+    begun = SpeakerPass.restore(model, first.state())
+    result, facts = nemotron_module.Nemotron.diarize(model, audio, begun, second)
+    assert facts["second_pass_done_before"] == 0.0
+    assert facts["second_pass_seconds"] == pytest.approx(2.2)  # made afresh after the meeting
+
+class _Words:
+    name = "fake"
+
+    def transcribe(self, samples, rate, *, is_speech=False):
+        return []
+
+
+def _worker_track(monkeypatch, after_seconds=0.5):
+    from app.pipeline import live
+
+    monkeypatch.setattr(live, "SECOND_PASS_AFTER_SECONDS", after_seconds)
+    # The fake's one speaker never stops, so nothing would be let go but for this: a second of it is kept.
+    monkeypatch.setattr(live, "MAX_KEPT_SECONDS", 1.0)
+    return live.SpeakersTrack("mic", _FakeNemotron(), _Words())
+
+
+def _play(track, audio, block=500):
+    for start in range(0, len(audio), block):
+        track.receive(audio[start : start + block])
+        while track.work():
+            pass
+
+
+def test_the_live_worker_makes_the_second_pass_during_the_meeting_and_saves_it(tmp_path, monkeypatch):
+    track = _worker_track(monkeypatch)
+    audio = _ramp(40_000)
+    _play(track, audio[:15_000])
+    assert track.report()["second_pass"] is None  # the one speaker is met at 2 s, so not before 2.5 s
+    assert track._tail.start == 0  # the sound is kept from the start for it
+
+    _play(track, audio[15_000:])
+    report = track.report()
+    assert report["second_pass_done"] and report["second_pass"] == pytest.approx(2.2)
+    assert track._tail.start == 0  # still kept, in case someone new speaks and it has to start again
+    track.save(tmp_path)
+    carried = pieces.load_second_pass(tmp_path, "mic", _FakeNemotron(), len(audio))
+    assert carried.done and carried.done_at == 220 and carried.met_everyone == 200
+
+
+def test_someone_new_speaking_starts_the_second_pass_made_during_the_meeting_again(tmp_path, monkeypatch):
+    track = _worker_track(monkeypatch)
+    audio = _ramp(40_000)
+    _play(track, audio[:30_000])
+    track.save(tmp_path)
+    assert track.report()["second_pass_done"]
+    assert pieces.load_second_pass(tmp_path, "mic", _FakeNemotron(), len(audio)) is not None
+
+    # Someone new has talked for two seconds by frame 300: the pass starts again, from the memory then.
+    real = nemotron_module.met_everyone_at
+    monkeypatch.setattr(nemotron_module, "met_everyone_at", lambda logits: real(logits) + (100 if len(logits) > 300 else 0))
+    _play(track, audio[30_000:])
+    track.save(tmp_path)
+    carried = pieces.load_second_pass(tmp_path, "mic", _FakeNemotron(), len(audio))
+    assert carried.met_everyone == 300 and carried.done and carried.done_at == 320
+
+
+def test_once_the_start_of_a_long_meeting_is_let_go_someone_new_leaves_the_second_pass_for_later(tmp_path, monkeypatch):
+    from app.pipeline import live
+
+    track = _worker_track(monkeypatch)
+    monkeypatch.setattr(live, "SECOND_PASS_KEEP_SECONDS", 2.0)  # 32,000 samples
+    audio = _ramp(40_000)
+    _play(track, audio[:34_000])
+    assert track.report()["second_pass_done"]  # caught up before the start was let go, and kept
+    assert not track._keeps_the_start
+
+    real = nemotron_module.met_everyone_at
+    monkeypatch.setattr(nemotron_module, "met_everyone_at", lambda logits: real(logits) + (150 if len(logits) > 350 else 0))
+    _play(track, audio[34_000:])
+    assert track.report()["second_pass"] is None  # it cannot start again: the pipeline makes it after the meeting
+    track.save(tmp_path)
+    assert pieces.load_second_pass(tmp_path, "mic", _FakeNemotron(), len(audio)) is None
+
+
+def test_the_second_pass_is_given_up_rather_than_keep_too_much_sound(tmp_path, monkeypatch):
+    from app.pipeline import live
+
+    track = _worker_track(monkeypatch, after_seconds=0.5)
+    monkeypatch.setattr(live, "SECOND_PASS_KEEP_SECONDS", 1.0)  # 16,000 samples
+    audio = _ramp(40_000)
+    for start in range(0, len(audio), 500):  # sound arrives, but only the first pass gets a turn
+        track.receive(audio[start : start + 500])
+        while track._pass.step():
+            track._consider_second_pass()
+            track._look_for_settled_pieces()
+    assert track.report()["second_pass"] is None and track._tail.start > 0
+    assert not track._keeps_the_start  # and it cannot start again: the start of the meeting is gone

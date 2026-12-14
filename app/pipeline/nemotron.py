@@ -132,8 +132,15 @@ class Nemotron:
             logits = self.model(**inputs, speaker_cache=memory).logits
         return logits[0].float().numpy()
 
-    def diarize(self, samples: np.ndarray, first: "SpeakerPass | None" = None) -> tuple[Diarization, dict]:
-        """Both passes over a finished track. `first` is a first pass already under way, if there is one.
+    def diarize(
+        self, samples: np.ndarray, first: "SpeakerPass | None" = None, second: "SecondPass | None" = None
+    ) -> tuple[Diarization, dict]:
+        """Both passes over a finished track. `first` is a first pass already under way, if there is one,
+        and `second` a second pass begun during the meeting (live.py).
+
+        The second pass begun during the meeting started from the memory the first pass had
+        then, once it had met everyone it had heard. It is used if the first pass met nobody
+        new after that; otherwise the second pass starts afresh from the memory at the end.
 
         Returns the speaker segments and a few facts about the run for the transcript's meta.
         """
@@ -141,14 +148,20 @@ class Nemotron:
         ahead = first.scored_seconds
         first.feed(samples[first.needs_from :])
         first_logits = first.finish()
-        second = SpeakerPass(self, memory=first.memory_for_second_pass())
-        second.feed(samples)
-        logits, read = second_pass(second, first_logits)
+        met_everyone = met_everyone_at(first_logits)
+        begun = second is not None and second.met_everyone == met_everyone and second.reading.needs_from <= len(samples)
+        read_before = second.reading.scored_seconds if begun else 0.0
+        if not begun:
+            second = SecondPass(SpeakerPass(self, memory=first.memory_for_second_pass()), met_everyone)
+        if not second.done:
+            second.reading.feed(samples[second.reading.needs_from :])
+        logits, read = second.run(first_logits)
         result = segments_from_logits(logits)
         facts = {
             "passes": 2,
             "first_pass_done_before": round(ahead, 1),
             "second_pass_seconds": round(read, 1),
+            "second_pass_done_before": round(read_before, 1),
             "speakers_first_pass": len({s.speaker for s in segments_from_logits(first_logits).full}),
             "speakers": len({s.speaker for s in result.full}),
         }
@@ -206,6 +219,11 @@ class SpeakerPass:
         processor = self._nemotron.processor
         return processor.num_samples_first_audio_chunk if self._mel == 0 else processor.num_samples_per_audio_chunk
 
+    @property
+    def missing(self) -> int:
+        """How many more samples the next piece needs before it can be scored."""
+        return 0 if self._finished else max(self._piece_samples() - len(self._buffer), 0)
+
     def ready(self) -> bool:
         """Whether a whole piece is waiting."""
         return not self._finished and len(self._buffer) >= self._piece_samples()
@@ -254,6 +272,20 @@ class SpeakerPass:
         """
         self._memory.num_fifo_frames = 0
         return self._memory
+
+    def memory_now_for_second_pass(self):
+        """A copy of the memory of voices as it is now, ready to start another pass while this one goes on.
+
+        As `memory_for_second_pass`, the queue of the most recent sound is left out."""
+        memory = self._nemotron.new_memory()
+        now = self._memory
+        if now.is_initialized:
+            memory.embeds, memory.probs, memory.fifo = now.embeds.clone(), now.probs.clone(), now.fifo.clone()
+            memory.is_initialized = True
+        memory.num_cache_frames = now.num_cache_frames
+        memory.num_fifo_frames = 0
+        memory.is_compressed = now.is_compressed
+        return memory
 
     def state(self) -> dict[str, np.ndarray]:
         """Everything needed to carry on from here, as arrays (see `restore`)."""
@@ -336,20 +368,75 @@ def second_pass(second: SpeakerPass, first_logits: np.ndarray) -> tuple[np.ndarr
     the first pass's scores are used from there on. If they never match, it
     reads to the end, as it always did before.
     """
-    met_everyone = met_everyone_at(first_logits)
-    allowed = MATCH_WITHIN_SECONDS / FRAME_SECONDS
-    matching = 0
-    while second.step():
-        end = second.scored_frames
-        start = end - len(second.latest)
-        if start < met_everyone or end > len(first_logits):
-            continue
-        differing = int((_talking(second.latest) != _talking(first_logits[start:end])).any(axis=1).sum())
-        matching = matching + 1 if differing <= allowed else 0
-        if matching >= MATCHING_PIECES:
-            return np.concatenate([second.logits(), first_logits[end:]]), end * FRAME_SECONDS
-    logits = second.finish()
-    return logits, len(logits) * FRAME_SECONDS
+    reading = SecondPass(second, met_everyone_at(first_logits))
+    return reading.run(first_logits)
+
+
+class SecondPass:
+    """The second reading of a track (`second_pass`), which can also be made while the meeting is recorded.
+
+    `reading` is a SpeakerPass started from a memory that has met everyone the
+    first pass had met by frame `met_everyone`. `step` scores one piece and
+    compares it with the first pass; once MATCHING_PIECES pieces in a row match,
+    `done_at` is the frame it stopped at, and the first pass's scores are used
+    from there on. `state` and `restore` let it continue in another process.
+    """
+
+    def __init__(self, reading: SpeakerPass, met_everyone: int, matching: int = 0, done_at: int | None = None):
+        self.reading = reading
+        self.met_everyone = met_everyone
+        self.matching = matching
+        self.done_at = done_at
+
+    @property
+    def done(self) -> bool:
+        return self.done_at is not None
+
+    def step(self, first_logits: np.ndarray) -> bool:
+        """Score one piece, if a whole one is waiting and the first pass has scored past it. Returns whether it did."""
+        if self.done or self.reading.scored_frames >= len(first_logits) or not self.reading.step():
+            return False
+        end = self.reading.scored_frames
+        start = end - len(self.reading.latest)
+        if start >= self.met_everyone and end <= len(first_logits):
+            latest = _talking(self.reading.latest)
+            differing = int((latest != _talking(first_logits[start:end])).any(axis=1).sum())
+            self.matching = self.matching + 1 if differing <= MATCH_WITHIN_SECONDS / FRAME_SECONDS else 0
+            if self.matching >= MATCHING_PIECES:
+                self.done_at = end
+        return True
+
+    def run(self, first_logits: np.ndarray) -> tuple[np.ndarray, float]:
+        """Read on, from what it has been fed, until done or to the end of the track. Returns as `second_pass`."""
+        while self.step(first_logits):
+            pass
+        if self.done:
+            return self.logits(first_logits), self.done_at * FRAME_SECONDS
+        logits = self.reading.finish()
+        return logits, len(logits) * FRAME_SECONDS
+
+    def logits(self, first_logits: np.ndarray) -> np.ndarray:
+        """The scores for the whole track, once done: this pass's, then the first pass's."""
+        return np.concatenate([self.reading.logits(), first_logits[self.done_at :]])
+
+    def state(self) -> dict[str, np.ndarray]:
+        return {
+            **self.reading.state(),
+            "met_everyone": np.array(self.met_everyone),
+            "matching": np.array(self.matching),
+            "done_at": np.array(-1 if self.done_at is None else self.done_at),
+        }
+
+    @classmethod
+    def restore(cls, nemotron: Nemotron, state) -> "SecondPass | None":
+        try:
+            reading = SpeakerPass.restore(nemotron, state)
+            if reading is None:
+                return None
+            done_at = int(state["done_at"])
+            return cls(reading, int(state["met_everyone"]), int(state["matching"]), None if done_at < 0 else done_at)
+        except (KeyError, ValueError, TypeError):
+            return None
 
 
 def segments_from_logits(logits: np.ndarray, threshold: float = THRESHOLD) -> Diarization:

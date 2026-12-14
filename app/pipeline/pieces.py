@@ -440,6 +440,36 @@ def load_speaker_pass(folder: Path, track: str, nemotron, total_samples: int):
     return restored
 
 
+def save_second_pass(folder: Path, track: str, second) -> None:
+    state = second.state()
+    _write(live_dir(folder) / f"{track}.second.npz", lambda file: np.savez(file, **state))
+
+
+def remove_second_pass(folder: Path, track: str) -> None:
+    """Forget a second pass begun during the meeting: someone new spoke after it started."""
+    try:
+        (live_dir(folder) / f"{track}.second.npz").unlink()
+    except OSError:
+        pass
+
+
+def load_second_pass(folder: Path, track: str, nemotron, total_samples: int):
+    """The second speaker pass begun during the meeting (nemotron.SecondPass), or None if there is none that fits."""
+    from .nemotron import SecondPass
+
+    path = live_dir(folder) / f"{track}.second.npz"
+    if not path.is_file():
+        return None
+    try:
+        with np.load(path) as state:
+            restored = SecondPass.restore(nemotron, state)
+    except (OSError, ValueError):
+        return None
+    if restored is None or restored.reading.needs_from > total_samples:
+        return None
+    return restored
+
+
 def save_speech_pass(folder: Path, track: str, speech_pass) -> None:
     state = speech_pass.state()
     _write(live_dir(folder) / f"{track}.speech.npz", lambda file: np.savez(file, **state))
