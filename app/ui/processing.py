@@ -10,6 +10,10 @@ part way, the pipeline is started in the usual way and does the rest.
 
 The progress sits in a panel in the sidebar, so it stays in view while another
 meeting is being recorded or reviewed. The panel is hidden when nothing is running.
+
+When Settings says meetings are processed on the processing server (app/remote.py), the meeting is sent
+there instead, and the server's progress shows here the same way. If the server cannot be used, the
+pipeline runs here after all, or, if Settings says to wait for the server, server_unavailable is emitted.
 """
 
 import json
@@ -20,6 +24,8 @@ from pathlib import Path
 from PySide6.QtCore import QProcess, QProcessEnvironment, QTimer, Signal
 from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 
+from app import remote
+from app.capture.live_feed import models_ready
 from app.store.paths import APP_EXE, MEETING_JSON, PROCESSING_EXE, REPO_ROOT, TRACK_FILES
 
 from . import plain_tip, theme
@@ -35,6 +41,10 @@ WORKER_POLL_MS = 200
 
 # The standing reassurance, shown when the pointer rests on the panel, so the panel stays short.
 _REASSURANCE = "Everything runs on this laptop. You can keep working; the transcript opens when it is ready."
+_REASSURANCE_SERVER = (
+    "Processed on your organisation's processing server; the recording stays on this laptop too. "
+    "You can keep working; the transcript opens when it is ready."
+)
 
 STAGE_TEXT = {
     "load": "Reading the recording",
@@ -45,6 +55,11 @@ STAGE_TEXT = {
     "merge": "Putting the transcript together",
     "write": "Saving the transcript",
     "done": "Done",
+    # On the processing server (app/remote.py)
+    "connect": "Connecting to the processing server",
+    "upload": "Sending the recording to the processing server",
+    "queued": "Waiting its turn on the processing server",
+    "download": "Collecting the transcript",
 }
 
 
@@ -115,18 +130,25 @@ def describe(line: str) -> tuple[str | None, str | None]:
     stage = event.get("stage")
     if stage == "error":
         return None, str(event.get("message", "Processing failed."))
+    ahead = event.get("ahead")
+    if stage == "queued" and isinstance(ahead, int) and not isinstance(ahead, bool) and ahead > 0:
+        return f"{STAGE_TEXT['queued']} ({ahead} ahead)", None
     return STAGE_TEXT.get(stage), None
 
 
 class ProcessingView(QFrame):
     finished = Signal(str, bool, str)  # meeting folder, succeeded, error message
     progress = Signal(str)  # what it is doing now, as the panel says it
+    server_unavailable = Signal(str, str)  # meeting folder, why: it waits for the processing server (Settings)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("card")
         self._process: QProcess | None = None
         self._worker = None  # the LiveFeed whose worker is finishing the meeting, in place of a process
+        self._remote: remote.RemoteRun | None = None  # sending it to the processing server, in place of a process
+        self._fallback = remote.LAPTOP  # what to do if the server cannot be used
+        self._server_note = ""  # why the server was not used, when this laptop took over
         self._log_position = 0
         self._done = False
         self._db_path: Path | None = None
@@ -173,10 +195,13 @@ class ProcessingView(QFrame):
         self._worker_timer = QTimer(self)
         self._worker_timer.setInterval(WORKER_POLL_MS)
         self._worker_timer.timeout.connect(self._poll_worker)
+        self._remote_timer = QTimer(self)
+        self._remote_timer.setInterval(WORKER_POLL_MS)
+        self._remote_timer.timeout.connect(self._poll_remote)
 
     @property
     def is_running(self) -> bool:
-        return self._process is not None or self._worker is not None
+        return self._process is not None or self._worker is not None or self._remote is not None
 
     @property
     def began(self) -> float:
@@ -203,13 +228,18 @@ class ProcessingView(QFrame):
         self._waiting.setVisible(waiting and not self._compact)
         self._rule.setVisible(waiting and not self._compact)
         extras = [self._elapsed.text(), self._waiting.text()] if self._compact else []
-        self.setToolTip(plain_tip("\n\n".join([text for text in extras if text] + [_REASSURANCE])))  # titles may be invite subjects
+        extras.append(self._server_note)
+        reassurance = _REASSURANCE_SERVER if self._remote is not None else _REASSURANCE
+        self.setToolTip(plain_tip("\n\n".join([text for text in extras if text] + [reassurance])))  # titles may be invite subjects
 
-    def start(self, folder: str, db_path: Path, title: str = "", worker=None) -> None:
+    def start(self, folder: str, db_path: Path, title: str = "", worker=None, server: bool = False, fallback: str = remote.LAPTOP) -> None:
         """Process the meeting in `folder`. `worker` is its live worker (a LiveFeed), if it has just
-        been recorded and the worker is still there: it finishes the meeting, which is quicker."""
+        been recorded and the worker is still there: it finishes the meeting, which is quicker.
+        `server`: send it to the processing server, and if that cannot be used, do as `fallback` says
+        (remote.LAPTOP or remote.WAIT)."""
         self._folder, self._error, self._buffer = folder, "", b""
         self._db_path, self._done = db_path, False
+        self._fallback, self._server_note = fallback, ""
         self._began = time.monotonic()
         self._recording_seconds = recording_seconds(folder)
         self._title.setText(title)
@@ -218,8 +248,55 @@ class ProcessingView(QFrame):
         self._tick()
         self.show()
         self._timer.start()
-        if worker is None or not self._start_worker(worker):
+        if worker is not None and self._start_worker(worker):
+            return
+        if server:
+            self._start_remote()
+        else:
             self._start_process()
+
+    def _start_remote(self) -> None:
+        self._remote = remote.RemoteRun(self._folder, self._db_path, self._db_path.parent)
+        self._show_extras()
+        self._remote.start()
+        self._remote_timer.start()
+
+    def _poll_remote(self) -> None:
+        run = self._remote
+        if run is None:
+            return
+        alive = run.is_alive()  # looked at before the lines, so that its last lines are not missed
+        while not run.lines.empty():
+            self._take(run.lines.get_nowait().encode("utf-8") + b"\n")
+        if alive:
+            return
+        self._remote_timer.stop()
+        self._remote = None
+        if run.outcome == remote.DONE:
+            self._done = True
+            self._worker_finished()
+        elif run.outcome == remote.FAILED:
+            self._error = run.message or "Processing failed on the processing server."
+            self._worker_finished()
+        elif run.outcome == remote.CANCELLED:
+            pass
+        elif self._fallback == remote.LAPTOP and models_ready():
+            # The server could not be used: this laptop does it, as it always did.
+            self._server_note = f"Processed on this laptop instead. {run.message}"
+            self._show_extras()
+            self._stage.setText("Processing on this laptop…")
+            self.progress.emit(self._stage.text())
+            self._buffer = b""
+            self._start_process()
+        elif run.unreachable:
+            # No answer at all: it is sent once the server answers again (Settings: wait, or no models here).
+            self._timer.stop()
+            self.hide()
+            self.server_unavailable.emit(self._folder, run.message)
+        else:
+            # The server answered and refused. Waiting would only repeat that, so say why; the recording is kept.
+            self._error = run.message
+            self._worker_finished()
 
     def _start_worker(self, worker) -> bool:
         """Ask the live worker to finish the meeting. False if it is not there to ask."""
@@ -313,6 +390,12 @@ class ProcessingView(QFrame):
     def cancel(self) -> None:
         """Stop processing now, because the app is quitting. Nothing is reported: the meeting
         shows as interrupted next time, with its recording kept."""
+        run, self._remote = self._remote, None
+        if run is not None:
+            run.cancel()  # its thread stops at its next step and tells the server to delete the job
+            self._remote_timer.stop()
+            self._timer.stop()
+            self.hide()
         worker, self._worker = self._worker, None
         if worker is not None:
             self._worker_timer.stop()

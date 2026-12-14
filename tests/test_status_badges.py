@@ -42,7 +42,7 @@ def test_every_status_has_words_a_colour_an_icon_and_a_hint():
 
 def test_states_that_need_telling_apart_have_different_icons():
     # Waiting and processing share a colour; failed and interrupted ask for the same thing.
-    shapes = {status: STATUS_ICONS[status] for status in ("recording", "waiting", "recorded", "processing", "done", "failed")}
+    shapes = {status: STATUS_ICONS[status] for status in ("recording", "waiting", "recorded", "processing", "done", "failed", "server-wait")}
     assert len(set(shapes.values())) == len(shapes)
 
 

@@ -5,7 +5,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QFile, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QFile, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -44,13 +44,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import single_instance, updates
+from app import remote, single_instance, updates
 from app.capture import teams
 from app.store.db import Database, Meeting
 from app.store.paths import DB_FILE, MEETING_JSON, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir
 from app.store.transcript import MeetingTranscript
 
-from . import meeting_list, teams_naming, theme
+from . import meeting_list, plain_tip, teams_naming, theme
 from .badges import badge_width, draw_badge
 from .process_dialog import ask_to_process
 from .processing import ProcessingView
@@ -74,6 +74,7 @@ STATUS_TEXT = {
     "done": "processed",
     "failed": "processing failed",
     "interrupted": "interrupted",
+    "server-wait": "waiting for server",  # the processing server could not be reached (app/remote.py)
 }
 
 STATUS_INKS = {
@@ -84,6 +85,7 @@ STATUS_INKS = {
     "done": "ok_ink",  # green, for finished and fine; the accent is blue, like waiting and processing
     "failed": "cross_ink",
     "interrupted": "cross_ink",
+    "server-wait": "info_ink",
 }
 
 # A badge's background, where it is not the usual light wash of its own colour.
@@ -99,6 +101,7 @@ STATUS_ICONS = {
     "done": "check",
     "failed": "alert",
     "interrupted": "alert",
+    "server-wait": "server",
 }
 
 # What clicking does, for the tooltip.
@@ -110,7 +113,11 @@ STATUS_HINTS = {
     "done": "Processed. Click to open the transcript.",
     "failed": "Processing failed. The recording is kept: click to try again.",
     "interrupted": "The app closed before this meeting was finished. The recording is kept: click to process it.",
+    "server-wait": "Recorded, and waiting for the processing server. It is sent as soon as the server can be reached. Click to try now.",
 }
+
+# While a meeting waits for the processing server, how often to see whether the server answers again.
+SERVER_CHECK_MS = 60_000
 
 ANIMATED = {"recording", "processing"}
 ANIMATION_MS = 50  # 20 frames a second, and only while a badge is moving
@@ -372,6 +379,28 @@ class _MeetingDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class _ServerCheck(QThread):
+    """Asks the processing server whether it answers now, off the window's thread. True when it answers,
+    even to refuse: the meetings waiting are then sent, and fail with its words or are processed here,
+    rather than wait for ever."""
+
+    done = Signal(bool)
+
+    def __init__(self, client: remote.Client, parent=None):
+        super().__init__(parent)
+        self._client = client
+
+    def run(self) -> None:
+        try:
+            remote.check_server(self._client)
+        except remote.Unreachable:
+            self.done.emit(False)
+        except Exception:  # noqa: BLE001 - it answered, or something else is wrong: waiting will not help
+            self.done.emit(True)
+        else:
+            self.done.emit(True)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, data_dir: Path | None = None):
         super().__init__()
@@ -396,6 +425,12 @@ class MainWindow(QMainWindow):
         self._quitting = False  # Quit was chosen, so closing the window ends the app
         self._shut = False  # shut_down() has run
         self._ready_folder: str | None = None  # the transcript a "Transcript ready" notification opens
+        # Meetings waiting for the processing server are sent once it answers again (app/remote.py).
+        self._server_timer = QTimer(self)
+        self._server_timer.setInterval(SERVER_CHECK_MS)
+        self._server_timer.timeout.connect(self._check_server)
+        self._server_check: _ServerCheck | None = None
+        self._server_message = ""  # why the last meeting is waiting for the server, for its tooltip
 
         # Sidebar, top to bottom: the look, the app's name and New recording, the meetings, processing, settings.
         self._theme_buttons = {theme.LIGHT: QPushButton("Light"), theme.DARK: QPushButton("Dark")}
@@ -475,6 +510,7 @@ class MainWindow(QMainWindow):
         delete_key.activated.connect(self._delete_current)
         self.processing_view = ProcessingView()
         self.processing_view.finished.connect(self._processing_finished)
+        self.processing_view.server_unavailable.connect(self._waiting_for_server)
         self._people = QPushButton("People")
         self._people.setProperty("kind", "ghost")
         self._people.setToolTip("The people the app knows, and their saved voices")
@@ -614,7 +650,7 @@ class MainWindow(QMainWindow):
     def refresh_meetings(self) -> None:
         """List the meetings in their groups, newest first, cut down to the search and the dates picked."""
         self._list.clear()
-        moving = False
+        moving = waiting_for_server = False
         now = meeting_list.today()
         query = self._search.text().strip()
         filtering = bool(query) or self._dates_shown is not None
@@ -629,6 +665,7 @@ class MainWindow(QMainWindow):
                 processing=meeting.folder == self._processing_folder,
             )
             moving = moving or status in ANIMATED
+            waiting_for_server = waiting_for_server or status == "server-wait"  # hidden by a search or not
             info = meeting_list.meeting_info(meeting.folder)
             kind, words = meeting_kind(meeting), STATUS_TEXT.get(status, status)
             if filtering and not (
@@ -660,7 +697,12 @@ class MainWindow(QMainWindow):
                 item.setData(Qt.ItemDataRole.UserRole, meeting.id)
                 item.setData(_DETAILS, (title, detail, status, words))
                 hint = STATUS_HINTS.get(status, "")
-                item.setToolTip(f"{title}\n{meeting_when(meeting)} · {kind}\n{hint}" if info.subject else hint)
+                if status == "server-wait" and self._server_message:
+                    hint = f"{hint}\n\n{self._server_message}"
+                if info.subject:
+                    hint = f"{title}\n{meeting_when(meeting)} · {kind}\n{hint}"
+                # The subject and the server's words come from outside: never read as rich text.
+                item.setToolTip(plain_tip(hint))
                 self._list.addItem(item)
                 if meeting.id == self._selected_id:
                     self._list.setCurrentItem(item)
@@ -676,6 +718,10 @@ class MainWindow(QMainWindow):
         elif not moving:
             self._animation.stop()
             self._delegate.phase = 0.0
+        if waiting_for_server and not self._server_timer.isActive() and not self._shut:
+            self._server_timer.start()
+        elif not waiting_for_server:
+            self._server_timer.stop()
         self._update_tray()
 
     def show_dates(self, chosen: "meeting_list.DateRange | None") -> None:
@@ -1057,8 +1103,14 @@ class MainWindow(QMainWindow):
         self._show_waiting()
         # The progress shows in the sidebar; the view in front stays where it is. A meeting that has
         # just been recorded is finished by its live worker, which has the models in memory already.
+        # Otherwise it goes to the processing server, if that is chosen in Settings.
         self.processing_view.start(
-            folder, self._db_path, meeting_when(meeting) if meeting else "", self.record_view.take_worker(folder)
+            folder,
+            self._db_path,
+            meeting_when(meeting) if meeting else "",
+            self.record_view.take_worker(folder),
+            server=remote.use_server(self.db),
+            fallback=remote.fallback(self.db),
         )
         if self._showing_pending(folder):  # it was waiting its turn on screen: now it has begun
             self.pending_view.set_state(*self._pending_state(folder))
@@ -1092,6 +1144,49 @@ class MainWindow(QMainWindow):
             self.open_transcript(folder)
         if ok:
             self.name_from_teams(folder)
+
+    # The processing server (app/remote.py)
+
+    def _waiting_for_server(self, folder: str, message: str) -> None:
+        """The server could not be used and Settings says to wait for it: the meeting is sent once it answers."""
+        self._processing_folder = None
+        self._server_message = message
+        meeting = self._meeting_for(folder)
+        if meeting:
+            self.db.set_meeting_status(meeting.id, "server-wait")
+        if self._showing_pending(folder):
+            self.pending_view.set_state("server-wait")
+        self.refresh_meetings()
+        if self._queue:
+            self.process(self._queue.pop(0))
+
+    def _check_server(self) -> None:
+        """While meetings wait for the server, see now and then whether it answers again."""
+        if self._server_check is not None or self._shut:
+            return
+        try:
+            if not remote.use_server(self.db):
+                raise remote.ServerError("switched back to this laptop")
+            client = remote.client_for(self.db, self._data_dir)
+        except remote.ServerError:
+            # Switched back to this laptop, or the server's settings are not complete: waiting will not
+            # help, so they go now, and are processed here or fail saying what is missing.
+            self._server_checked(True)
+            return
+        self._server_check = _ServerCheck(client, self)
+        self._server_check.done.connect(self._server_checked)
+        self._server_check.start()
+
+    def _server_checked(self, ok: bool) -> None:
+        check, self._server_check = self._server_check, None
+        if check is not None:
+            check.wait()
+            check.deleteLater()
+        if not ok or self._shut:
+            return
+        for meeting in self.db.meetings():
+            if meeting.status == "server-wait" and meeting.folder != self._processing_folder:
+                self.process(meeting.folder)
 
     # Names for the people on a Teams call, from the transcript Teams made (teams_naming.py). Off unless chosen.
 
@@ -1222,6 +1317,13 @@ class MainWindow(QMainWindow):
             return
         self._shut = True
         self._meeting_timer.stop()
+        self._server_timer.stop()
+        if self._server_check is not None:
+            # It is only waiting for the server's answer. Give it a moment, then stop it: nothing is half-written.
+            self._server_check.done.disconnect()
+            if not self._server_check.wait(3000):
+                self._server_check.terminate()
+                self._server_check.wait(1000)
         self.processing_view.cancel()
         self.people_view.shut_down()
         self.ai.shut_down()

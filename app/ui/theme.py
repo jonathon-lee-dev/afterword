@@ -437,6 +437,10 @@ def _draw(name: str, colour_name: str, size: int, scale: int = 3) -> QPixmap:
             star.quadTo(QPointF(*control), QPointF(*point))
         painter.drawPath(star)
         lines(12.5, 1.5, 12.5, 5.5, 10.5, 3.5, 14.5, 3.5)
+    elif name == "server":  # two stacked units of a server, each with its light: the processing server
+        for top in (2.5, 8.5):
+            painter.drawRoundedRect(QRectF(2.5, top, 11, 5), 1.4, 1.4)
+            lines(5.2, top + 2.5, 5.4, top + 2.5)
     elif name == "flag":
         lines(4, 14, 4, 2.6)
         path = QPainterPath(QPointF(4, 3))

@@ -1,6 +1,6 @@
 [project]
 name = "afterword"
-version = "0.2.26"
+version = "0.2.27"
 description = "Records a meeting on the laptop and produces a transcript of who said what, offline."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -28,7 +28,10 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest"]
+# The processing server (server/, docs/server-design.md). Not installed on laptops: the install scripts
+# run `uv sync --no-dev`, which leaves out every group. The Docker image installs it with --group server.
+server = ["fastapi>=0.115", "uvicorn>=0.32"]
+dev = ["pytest", "httpx", { include-group = "server" }]
 
 [tool.uv]
 # An older uv cannot read uv.lock; with this it says so instead of failing oddly. scripts/install.bat
