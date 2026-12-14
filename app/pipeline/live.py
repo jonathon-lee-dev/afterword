@@ -36,12 +36,14 @@ import numpy as np
 from app.store.paths import MODELS_DIR
 
 from . import live_wire, pieces
+from .align import assign_speakers, build_turns, coalesce_turns
 from .audio import MODEL_SAMPLE_RATE
 from .offline import block_network
 from .pieces import STRETCH_PADDING_SECONDS as STRETCH_PADDING
 from .voiceprints import MIN_CHECK_SECONDS
 from .transcribe import DEFAULT_ENGINE, PARAKEET_ENGINES
-from .run import MODES, Loaded, PipelineError, diarized_tracks, run
+from .types import Word
+from .run import _OWNER, MODES, Loaded, PipelineError, diarized_tracks, run
 
 # What has been found is written to the meeting folder at least this often.
 SAVE_EVERY_SECONDS = 15.0
@@ -123,6 +125,11 @@ class SingleTrack:
 
     def report(self) -> dict:
         return {"transcribed": round(self._transcript.done / MODEL_SAMPLE_RATE, 1), "words": len(self._transcript.words)}
+
+    def draft(self, label: str) -> list:
+        """The turns so far, all `label`'s (pieces.save_draft)."""
+        words = [Word(w.text, w.start, w.end, w.conf) for w in self._transcript.words]
+        return build_turns(words, [label] * len(words), self.name)
 
 
 class SpeakersTrack:
@@ -242,6 +249,14 @@ class SpeakersTrack:
         if self._speech_changed and self._speech is not None:
             pieces.save_speech_pass(folder, self.name, self._speech)
             self._speech_changed = False
+
+    def draft(self, label: str = "") -> list:
+        """The turns so far, each word under the speaker the first pass gives it (pieces.save_draft)."""
+        words = self._cache.words()
+        segments = self._segments_from_logits(self._pass.logits()).full
+        if not words or not segments:
+            return []
+        return coalesce_turns(build_turns(words, assign_speakers(words, segments), self.name))
 
     def report(self) -> dict:
         return {
@@ -379,6 +394,7 @@ def follow(
         if time.monotonic() - saved >= SAVE_EVERY_SECONDS:
             for track in tracks.values():
                 track.save(folder)
+            _save_draft(folder, mode, tracks)
             saved = time.monotonic()
             report(stage="saved", **{name: track.report() for name, track in tracks.items()})
         if any(track.behind_seconds > MAX_BEHIND_SECONDS for track in tracks.values()):
@@ -389,6 +405,7 @@ def follow(
             if waiting_since is None:
                 for track in tracks.values():
                     track.save(folder)
+                _save_draft(folder, mode, tracks)
                 saved = waiting_since = time.monotonic()
                 report(stage="waiting", **{name: track.report() for name, track in tracks.items()})
             elif time.monotonic() - waiting_since > wait_to_finish:
@@ -396,8 +413,22 @@ def follow(
                 break
     for track in tracks.values():
         track.save(folder)
+    _save_draft(folder, mode, tracks)
     report(stage="stopped", **{name: track.report() for name, track in tracks.items()})
     return finish, loaded
+
+
+def _save_draft(folder: Path, mode: str, tracks: dict) -> None:
+    """The transcript so far, for the app to show from Stop until the real one is ready (pieces.save_draft).
+
+    Labels as run.py's: the owner's own microphone in an online meeting, else SPEAKER_00 for one person."""
+    try:
+        turns = []
+        for name, track in tracks.items():
+            turns += track.draft(_OWNER if mode == "own-laptop" and name == "mic" else "SPEAKER_00")
+        pieces.save_draft(folder, turns)
+    except Exception:  # noqa: BLE001 - a draft is a nicety; the work saved beside it is what counts
+        pass
 
 
 def finish(folder: Path, command: dict, models_dir: Path, loaded: Loaded, report=lambda **_: None) -> int:

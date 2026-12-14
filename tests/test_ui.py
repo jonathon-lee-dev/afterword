@@ -991,6 +991,36 @@ def test_a_meeting_still_processing_or_waiting_opens_its_own_page(window, tmp_pa
     assert started == folders
 
 
+def test_the_page_of_a_meeting_being_processed_shows_the_draft_made_during_it(qapp, tmp_path):
+    import time
+
+    from app.pipeline import pieces
+    from app.pipeline.types import Turn, Word
+    from app.ui.pending_view import PendingView
+
+    folder = tmp_path / "meeting"
+    folder.mkdir()
+    (folder / "meeting.json").write_text(json.dumps({"mode": "own-laptop", "owner": "Priya"}), encoding="utf-8")
+    page = PendingView()
+    page.open(str(folder), "processing", time.monotonic())
+    assert page.draft.isHidden()  # no draft yet: just the card
+
+    pieces.save_draft(folder, [
+        Turn(65.0, 67.0, "SPEAKER_03", "system", [Word("Morning", 65.0, 66.0), Word("all.", 66.0, 67.0)]),
+        Turn(3.0, 4.0, "OWNER", "mic", [Word("Hello.", 3.0, 4.0)]),
+        Turn(70.0, 71.0, "SPEAKER_01", "system", [Word("Hi.", 70.0, 71.0)]),
+        Turn(3700.0, 3701.0, "SPEAKER_03", "system", [Word("Bye.", 3700.0, 3701.0)]),
+    ])  # fmt: skip
+    page._tick()
+    assert not page.draft.isHidden()
+    assert page.draft.toPlainText().split("\n\n") == [
+        "0:03  Priya: Hello.",
+        "1:05  Speaker 1: Morning all.",
+        "1:10  Speaker 2: Hi.",
+        "1:01:40  Speaker 1: Bye.",
+    ]
+
+
 def test_the_process_dialog_gives_an_estimate_from_the_recording(qapp, tmp_path):
     folder = tmp_path / "meeting"
     folder.mkdir()
