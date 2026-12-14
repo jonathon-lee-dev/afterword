@@ -171,12 +171,17 @@ def draw_check(application, window, folder: Path, out: Path) -> None:
         _recording(window, False)
     panel.hide()
 
-    dialog = SettingsDialog(window.db, window)
-    dialog.show()
+    # Each settings page, and the narrow window, where a drop-down stands in for the list of pages.
+    # A new dialog for each look, as its list's icons are drawn in the look's colours when it opens.
     for look in (theme.LIGHT, theme.DARK):
         window.set_theme(look)
-        _shot(application, dialog, out / f"{look}-settings.png", 620, 1000)
-    dialog.close()
+        dialog = SettingsDialog(window.db, window)
+        dialog.show()
+        for page in range(dialog._stack.count()):
+            dialog._show_page(page)
+            _shot(application, dialog, out / f"{look}-settings-{page + 1}.png", 800, 680)
+        _shot(application, dialog, out / f"{look}-settings-narrow-400x700.png", 400, 700)
+        dialog.close()
 
 
 def main() -> int:

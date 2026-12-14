@@ -169,6 +169,10 @@ QTableWidget#transcript QHeaderView::section:first { padding-left: 16px; }
 QTableWidget#transcript QHeaderView::section:last { padding-right: 16px; }
 QDialog#settings, QDialog#export, QDialog#process, QDialog#meetingsummary { background: $panel; }
 QFrame#footer { border: 0; border-top: 1px solid $line; }
+QListWidget#settings_nav { background: $panel; border: 0; border-right: 1px solid $line; outline: 0; padding: 12px 8px; }
+QListWidget#settings_nav::item { color: $ink_2; padding: 8px 10px; margin-bottom: 2px; border: 0; border-radius: 6px; }
+QListWidget#settings_nav::item:hover { background: $raised; }
+QListWidget#settings_nav::item:selected { background: $accent_soft; color: $accent_ink; }
 QFrame#card QListWidget, QFrame#card QTableWidget { background: $field; border: 1px solid $line; border-radius: 6px; outline: 0; }
 QFrame#card QListWidget { padding: 4px; }
 QFrame#card QListWidget::item { padding: 6px 8px; border-radius: 4px; }
@@ -402,6 +406,21 @@ def _draw(name: str, colour_name: str, size: int, scale: int = 3) -> QPixmap:
         path.lineTo(2, 4)
         path.quadTo(2, 3, 3, 3)
         painter.drawPath(path)
+    elif name == "mic":
+        painter.drawRoundedRect(QRectF(6, 1.8, 4, 8.4), 2, 2)
+        holder = QPainterPath(QPointF(3.5, 7.5))
+        holder.arcTo(QRectF(3.5, 3, 9, 9), 180, 180)
+        painter.drawPath(holder)
+        lines(8, 12, 8, 14.2, 5.6, 14.2, 10.4, 14.2)
+    elif name == "calendar":
+        painter.drawRoundedRect(QRectF(2.5, 3.5, 11, 10.5), 1.6, 1.6)
+        lines(2.5, 6.8, 13.5, 6.8, 5.5, 2, 5.5, 4.8, 10.5, 2, 10.5, 4.8)
+    elif name == "sparkle":  # a four-pointed star and a small one: the AI service
+        star = QPainterPath(QPointF(7, 3.5))
+        for control, point in (((7.6, 8.4), (12.5, 9)), ((7.6, 9.6), (7, 14.5)), ((6.4, 9.6), (1.5, 9)), ((6.4, 8.4), (7, 3.5))):
+            star.quadTo(QPointF(*control), QPointF(*point))
+        painter.drawPath(star)
+        lines(12.5, 1.5, 12.5, 5.5, 10.5, 3.5, 14.5, 3.5)
     elif name == "flag":
         lines(4, 14, 4, 2.6)
         path = QPainterPath(QPointF(4, 3))
@@ -412,9 +431,12 @@ def _draw(name: str, colour_name: str, size: int, scale: int = 3) -> QPixmap:
     return pixmap
 
 
-def icon(name: str, colour_name: str = "ink", checked: str | None = None, size: int = 16) -> QIcon:
-    """A small line drawing in one of the look's colours; `checked` is the colour while the button is on."""
+def icon(name: str, colour_name: str = "ink", checked: str | None = None, size: int = 16, selected: str | None = None) -> QIcon:
+    """A small line drawing in one of the look's colours; `checked` is the colour while the button is on,
+    `selected` the colour while its item is the chosen one in a list."""
     result = QIcon()
     result.addPixmap(_draw(name, colour_name, size), QIcon.Mode.Normal, QIcon.State.Off)
     result.addPixmap(_draw(name, checked or colour_name, size), QIcon.Mode.Normal, QIcon.State.On)
+    if selected:
+        result.addPixmap(_draw(name, selected, size), QIcon.Mode.Selected, QIcon.State.Off)
     return result
