@@ -410,6 +410,98 @@ def test_the_live_worker_is_handed_on_to_finish_the_meeting_it_recorded(window, 
     assert window.record_view.take_worker(folder) is None  # and it is handed on once
 
 
+def test_live_notes_show_the_workers_draft_while_recording(window, monkeypatch):
+    from app.pipeline import pieces
+    from app.pipeline.types import Turn, Word
+
+    made = []
+    monkeypatch.setattr(record_module, "live_feed", lambda db, folder, mode, engine: made.append(_Live()) or made[-1])
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    view = window.record_view
+    view.start()
+    assert not view._notes_box.isHidden() and view.notes.toPlainText() == ""
+    assert view._notes_state.text() == record_module._NOTES_WAITING
+    view._refresh_notes()  # no draft yet
+    assert view._notes_state.text() == record_module._NOTES_WAITING
+
+    pieces.save_draft(view._folder, [
+        Turn(5.0, 7.0, "SPEAKER_02", "system", [Word("Morning", 5.0, 6.0), Word("all.", 6.0, 7.0)]),
+        Turn(3.0, 4.0, "OWNER", "mic", [Word("Hello.", 3.0, 4.0)]),
+    ])  # fmt: skip
+    monkeypatch.setattr(view._recorder, "elapsed", lambda: 47.0)
+    view._refresh_notes()
+    owner = window.db.owner()
+    me = owner.name if owner else "You"
+    assert view.notes.toPlainText().split("\n\n") == [f"0:03  {me}: Hello.", "0:05  Speaker 1: Morning all."]
+    assert view._notes_state.text().startswith("A draft, up to 0:07: about 40 s behind.")
+
+    made[0].running = False  # the worker gave up: too far behind
+    view._refresh_notes()
+    assert view._notes_state.text() == record_module._NOTES_STOPPED
+
+    view.stop()
+    assert view._notes_box.isHidden() and view.notes.toPlainText() == ""
+
+
+def test_there_are_no_live_notes_without_a_live_worker(window, monkeypatch):
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    window.record_view.start()  # the fixture gives no live worker
+    assert window.record_view._notes_box.isHidden()
+    window.record_view.stop()
+
+
+def test_how_far_behind_the_live_notes_are_reads_like_speech():
+    assert [record_module.behind_text(s) for s in (3, 12, 47, 56, 100, 400)] == [
+        "a few seconds", "about 10 s", "about 50 s", "about 1 min", "about 2 min", "about 7 min",
+    ]  # fmt: skip
+
+
+def test_the_steps_of_processing_follow_the_pipelines_reports():
+    from app.ui.processing import Steps
+
+    now = [100.0]
+    steps = Steps(clock=lambda: now[0])
+    assert [steps.state(i) for i in range(5)] == ["to do"] * 5
+    steps.take({"stage": "load", "track": "mic"})
+    now[0] += 4
+    steps.take({"stage": "voiceprints", "status": "loading model"})  # one person on each track: nobody to separate
+    assert [steps.state(i) for i in range(5)] == ["done", "skipped", "now", "to do", "to do"]
+    assert steps.seconds(0) == 4 and steps.seconds(1) is None
+    steps.take({"stage": "voiceprints", "track": "system"})
+    assert steps.fraction() is None  # no count yet: the bar slides
+    steps.take({"stage": "voiceprints", "track": "system", "done": 30, "of": 120})
+    assert steps.fraction() == 0.25 and steps.count == ("system", 30, 120)
+    now[0] += 6
+    assert steps.seconds(2) == 6
+    steps.take({"stage": "transcribe", "track": "mic"})
+    assert steps.count is None and steps.seconds(2) == 6
+    steps.take({"stage": "transcribe", "track": "mic", "done": 10, "of": 10})
+    steps.take({"stage": "transcribe", "track": "system"})
+    assert steps.count is None  # the next track's count starts again
+    steps.take({"stage": "load"})  # an earlier stage changes nothing
+    assert steps.state(3) == "now"
+    steps.take({"stage": "bleed"})
+    steps.take({"stage": "merge"})
+    assert steps.state(4) == "now"
+    steps.take({"stage": "done", "transcript": "transcript.json"})
+    assert [steps.state(i) for i in range(5)] == ["done", "skipped", "done", "done", "done"]
+    steps.reset()
+    assert [steps.state(i) for i in range(5)] == ["to do"] * 5
+
+
+def test_the_processing_panel_starts_its_steps_again_for_each_meeting(panel, tmp_path, monkeypatch):
+    monkeypatch.setattr(panel, "_start_process", lambda: None)
+    folder = tmp_path / "meeting"
+    folder.mkdir()
+    panel.start(str(folder), tmp_path / "db.sqlite")
+    panel._take(b'{"stage": "diarize", "track": "system"}\n{"stage": "voiceprints", "track": "sys')
+    assert panel.steps.state(1) == "now"  # the half line waits for the rest
+    panel._take(b'tem"}\n')
+    assert panel.steps.state(1) == "done" and panel.steps.state(2) == "now"
+    panel.start(str(folder), tmp_path / "db.sqlite")
+    assert panel.steps.state(1) == "to do"
+
+
 @pytest.fixture
 def panel(qapp):
     """A processing panel of its own, and what it reports when a meeting is finished."""
@@ -977,11 +1069,18 @@ def test_a_meeting_still_processing_or_waiting_opens_its_own_page(window, tmp_pa
     page = window.pending_view
     assert window._stack.currentWidget() is page and page.folder == folders[1]
     assert page.heading.text() == "Waiting to be processed" and window._selected_id == ids[1]
+    assert page.steps.isHidden()  # nothing to tick off yet
 
     click(ids[0])
     assert page.folder == folders[0] and page.heading.text() == "Being processed"
-    window.processing_view.progress.emit("Turning speech into text…")
-    assert page.stage.text() == "Turning speech into text…"
+    assert not page.steps.isHidden()
+    window.processing_view._take(b'{"stage": "transcribe", "track": "system", "done": 3, "of": 12}\n')
+    rows = page.steps.rows
+    assert [row["mark"].state for row in rows] == ["skipped", "skipped", "skipped", "now", "to do"]
+    assert rows[0]["took"].text() == "Not needed"
+    assert rows[3]["count"].text() == "Computer sound: 3 of 12" and rows[3]["fill"].fraction == 0.25
+    assert rows[3]["busy"].isHidden() and not rows[3]["fill"].isHidden()
+    assert rows[2]["under"].isHidden() and not rows[3]["under"].isHidden()
 
     # Done: its transcript replaces the page, though the next meeting is now being processed.
     (Path(folders[0]) / "transcript.json").write_text(json.dumps({"turns": [], "speakers": []}), encoding="utf-8")

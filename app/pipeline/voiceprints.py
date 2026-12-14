@@ -191,6 +191,7 @@ def check_segments(
     min_seconds: float = MIN_CHECK_SECONDS,
     margin: float = DOUBT_MARGIN,
     known=None,
+    counted=None,
 ) -> int:
     """Second pass over one track: does each segment sound like the speaker it was given?
 
@@ -199,6 +200,7 @@ def check_segments(
 
     `known` (pieces.PrintCache) holds voiceprints made during the meeting for
     segments with nearly the same edges; those segments are not embedded again.
+    `counted(done, total)` is called after each segment checked, for the app's progress.
     """
     if len(prints) < 2:
         return 0
@@ -220,9 +222,14 @@ def check_segments(
                 segment.suggested = closest
                 flagged += 1
 
-    for segment in segments:
-        if segment.suggested or segment.end - segment.start < min_seconds or segment.speaker not in prints:
-            continue
+    to_check = [
+        segment
+        for segment in segments
+        if not segment.suggested and segment.end - segment.start >= min_seconds and segment.speaker in prints
+    ]
+    for done, segment in enumerate(to_check, 1):
+        if counted is not None:
+            counted(done - 1, len(to_check))
         embedding = known.find(segment.start, segment.end) if known is not None else None
         if embedding is None:
             embedding = embedder.embed(samples[int(segment.start * _SAMPLE_RATE) : int(segment.end * _SAMPLE_RATE)])
@@ -234,6 +241,8 @@ def check_segments(
         if labels[best] != segment.speaker and float(scores[best]) - own >= margin:
             segment.suggested = labels[best]
             flagged += 1
+    if counted is not None and to_check:
+        counted(len(to_check), len(to_check))
     return flagged
 
 

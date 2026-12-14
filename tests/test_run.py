@@ -101,6 +101,28 @@ def test_each_speaker_stretch_is_transcribed_alone_and_keeps_its_speaker():
     ]
 
 
+def test_speech_to_text_counts_its_pieces_for_the_progress():
+    track = Track("system", np.zeros(10 * MODEL_SAMPLE_RATE, dtype="float32"), 10.0, -6.0)
+    stretches = [SpeakerSegment(1.0, 4.0, "A"), SpeakerSegment(3.8, 5.0, "B")]
+    counts = []
+    _transcribe_by_speaker(_FakeTranscriber(), track, stretches, counted=lambda done, total: counts.append((done, total)))
+    assert counts == [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)]  # two stretches and two gaps, then all done
+
+
+def test_counts_within_a_step_are_reported_now_and_then_and_always_at_the_end(monkeypatch):
+    from app.pipeline import run as run_module
+
+    now = [0.0]
+    monkeypatch.setattr(run_module.time, "monotonic", lambda: now[0])
+    reports = []
+    counted = run_module._counter(lambda **event: reports.append(event), "transcribe", "mic")
+    for done in range(0, 11):
+        counted(done, 10)
+        now[0] += 0.2
+    assert [r["done"] for r in reports] == [0, 3, 6, 9, 10]
+    assert reports[0] == {"stage": "transcribe", "track": "mic", "done": 0, "of": 10}
+
+
 def test_room_count_applies_to_the_board_room_microphone():
     assert speaker_hints("board-room", "mic", 5, ["A", "B"], "A") == {"num_speakers": 5}
 

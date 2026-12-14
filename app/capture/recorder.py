@@ -221,6 +221,12 @@ class Recorder:
             self._live.recording_stopped()
         return self.elapsed()
 
+    @property
+    def live(self):
+        """The live worker (a LiveFeed) working on this recording, or None: none was asked for, it could
+        not start, or it has been handed over. To look at only; `hand_over_live` gives it away."""
+        return self._live
+
     def hand_over_live(self):
         """The live worker (a LiveFeed), still running, for whoever will ask it to finish the meeting.
         None if there is none. Call after `stop`; the caller must finish it or close it."""

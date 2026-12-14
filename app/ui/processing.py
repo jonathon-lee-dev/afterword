@@ -48,6 +48,104 @@ STAGE_TEXT = {
 }
 
 
+# The steps the page of a meeting being processed lists (pending_view.py): each one's name there,
+# and the pipeline stages it covers, in the order the pipeline reports them.
+STEPS = (
+    ("Reading the recording", ("load",)),
+    ("Working out who spoke when", ("diarize",)),
+    ("Checking the voices", ("voiceprints",)),
+    ("Turning speech into text", ("transcribe",)),
+    ("Putting the transcript together", ("bleed", "merge", "write")),
+)
+TRACK_NAMES = {"mic": "Microphone", "system": "Computer sound"}
+
+
+class Steps:
+    """How far the processing of one meeting has got, step by step (STEPS), from the pipeline's reports.
+
+    A step the pipeline passes over without a word (no track to separate, say) counts as not needed.
+    Within a step, a report may say how much of one track is done ("done" of "of"): `count` keeps the last.
+    """
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self.reset()
+
+    def reset(self) -> None:
+        """Start again from the first step, as when the pipeline takes over from a live worker that went."""
+        self.current = -1  # the step under way; len(STEPS) once the transcript is written
+        self.started: list[float | None] = [None] * len(STEPS)
+        self.took: list[float | None] = [None] * len(STEPS)  # seconds, for each step finished
+        self.count: tuple[str, int, int] | None = None  # (track, done, of) within the step under way
+
+    def take(self, event: dict) -> None:
+        stage = event.get("stage")
+        if stage == "done":
+            self._move_to(len(STEPS))
+            return
+        index = next((i for i, (_, stages) in enumerate(STEPS) if stage in stages), None)
+        if index is None or index < self.current:
+            return
+        if index > self.current:
+            self._move_to(index)
+        if "done" in event and "of" in event:
+            try:
+                self.count = (str(event.get("track") or ""), int(event["done"]), int(event["of"]))
+            except (TypeError, ValueError):
+                pass
+        elif event.get("track"):
+            self.count = None  # the step has moved on to another track: its count starts again
+
+    def _move_to(self, index: int) -> None:
+        now = self._clock()
+        if 0 <= self.current < len(STEPS) and self.started[self.current] is not None:
+            self.took[self.current] = now - self.started[self.current]
+        if index < len(STEPS):
+            self.started[index] = now
+        self.current, self.count = index, None
+
+    def state(self, index: int) -> str:
+        """"done", "skipped" (passed over: not needed for this meeting), "now" or "to do"."""
+        if index < self.current:
+            return "done" if self.took[index] is not None else "skipped"
+        return "now" if index == self.current else "to do"
+
+    def seconds(self, index: int) -> float | None:
+        """How long the step took, or has taken so far."""
+        if self.took[index] is not None:
+            return self.took[index]
+        if index == self.current and self.started[index] is not None:
+            return self._clock() - self.started[index]
+        return None
+
+    def fraction(self) -> float | None:
+        """How much of the current track the step under way has done, when the pipeline says."""
+        if self.count is None or self.count[2] <= 0:
+            return None
+        return min(1.0, self.count[1] / self.count[2])
+
+
+def draft_lines(turns: list[dict], owner: str) -> list[str]:
+    """The live worker's draft (pieces.load_draft) as text: one line per turn, with its time, its speaker,
+    numbered in the order they first speak, and its words."""
+    numbers: dict[tuple[str, str], int] = {}
+    lines = []
+    for turn in turns:
+        key = (turn["track"], turn["speaker"])
+        if turn["speaker"] == "OWNER":
+            who = owner
+        else:
+            who = f"Speaker {numbers.setdefault(key, len(numbers) + 1)}"
+        lines.append(f"{clock_text(turn['start'])}  {who}: {turn['text']}")
+    return lines
+
+
+def clock_text(seconds: float) -> str:
+    """A time into the recording, as the transcript shows it: 1:05, or 1:01:40 past the hour."""
+    seconds = int(seconds)
+    return f"{seconds // 3600}:{seconds // 60 % 60:02d}:{seconds % 60:02d}" if seconds >= 3600 else f"{seconds // 60}:{seconds % 60:02d}"
+
+
 def pipeline_python(executable: str | None = None) -> str:
     """The Python to run the pipeline with.
 
@@ -135,6 +233,7 @@ class ProcessingView(QFrame):
         self._buffer = b""
         self._began = 0.0
         self._recording_seconds: float | None = None
+        self.steps = Steps()  # step by step, for the meeting's own page (pending_view.py)
 
         caption = QLabel("PROCESSING")
         caption.setProperty("role", "caption")
@@ -211,6 +310,7 @@ class ProcessingView(QFrame):
         self._folder, self._error, self._buffer = folder, "", b""
         self._db_path, self._done = db_path, False
         self._began = time.monotonic()
+        self.steps.reset()
         self._recording_seconds = recording_seconds(folder)
         self._title.setText(title)
         self._title.setVisible(bool(title))
@@ -255,6 +355,7 @@ class ProcessingView(QFrame):
             self._worker = None
             self._worker_timer.stop()
             self._buffer = b""
+            self.steps.reset()  # the pipeline starts again from the first step, reusing what the worker saved
             self._start_process()
 
     def _worker_finished(self) -> None:
@@ -297,7 +398,14 @@ class ProcessingView(QFrame):
         self._buffer += output
         *lines, self._buffer = self._buffer.split(b"\n")
         for line in lines:
-            text, error = describe(line.decode("utf-8", errors="replace"))
+            line = line.decode("utf-8", errors="replace")
+            try:
+                event = json.loads(line)
+            except ValueError:
+                event = None
+            if isinstance(event, dict):
+                self.steps.take(event)
+            text, error = describe(line)
             if error:
                 self._error = error
             elif text:
