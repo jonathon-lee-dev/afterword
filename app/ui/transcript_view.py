@@ -761,7 +761,27 @@ class TranscriptView(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        stacked = self.width() < _STACK_BELOW
+        self._arrange()
+
+    def _side_by_side_width(self) -> int:
+        """The narrowest the view can be with the naming panel beside the transcript and no words scrolled out of sight:
+        the time, the speaker and the narrowest column of words that still reads, with the check column gone.
+
+        Measured, not fixed: the time and speaker columns fit their contents, which grow with the font and the scaling.
+        """
+        header = self._table.horizontalHeader()
+        table = (
+            header.sectionSize(TIME)
+            + header.sectionSize(SPEAKER)
+            + _TEXT_MIN_INLINE
+            + self._table.verticalScrollBar().sizeHint().width()
+            + 2 * self._table.frameWidth()
+        )
+        left = max(table, self._splitter.widget(0).minimumSizeHint().width())
+        return left + self._splitter.handleWidth() + _NAMING_WIDTH
+
+    def _arrange(self) -> None:
+        stacked = self.width() < max(_STACK_BELOW, self._side_by_side_width())
         orientation = Qt.Orientation.Vertical if stacked else Qt.Orientation.Horizontal
         if self._splitter.orientation() != orientation:
             self._splitter.setOrientation(orientation)
@@ -941,7 +961,9 @@ class TranscriptView(QWidget):
         )
         self._draw_naming(names, colours)
         self._update_buttons()
-        self._fit_stack()  # the bars may wrap differently with their buttons shown or hidden
+        # Longer names or times may need more width beside the naming panel, and the bars may wrap differently
+        # with their buttons shown or hidden.
+        self._arrange()
 
     def _line_answers(self, row: int, doubted: bool, suggested: bool, word_suggestions: list[dict]) -> QWidget:
         """The answers to sit under a line's words: for a doubted speaker, Accept suggestion (when there is one)

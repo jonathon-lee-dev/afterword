@@ -1169,9 +1169,74 @@ def test_the_record_view_stacks_and_the_toolbars_wrap_in_a_narrow_window(window,
     assert toolbar.heightForWidth(200) > toolbar.heightForWidth(2000)
 
 
+def test_the_record_view_never_cuts_off_the_stage_side_by_side(window):
+    # A fixed width once kept the form and the stage side by side in a view too narrow for both,
+    # so the Record button was cut off behind a sideways scroll bar.
+    view = window.record_view
+    for width in range(500, 1400, 10):
+        view.resize(width, 700)
+        view._arrange()
+        if view._body.direction() == QBoxLayout.Direction.LeftToRight:
+            needed = view._form_side.minimumSizeHint().width() + view._stage.minimumWidth()
+            assert needed <= width, f"side by side at {width} px needs {needed} px"
+    view.resize(1000, 700)
+    view._arrange()
+
+
 def _settle(qapp, times: int = 6) -> None:
     for _ in range(times):  # column widths, then row heights, then the stacked split
         qapp.processEvents()
+
+
+@pytest.fixture
+def large_text(qapp):
+    """Windows' Text size setting at 200%, as the app sees it: every font twice as big.
+    Name it before `window`: fonts are taken when the widgets are made."""
+    if not theme._prepared:  # the typeface is set once per run, and would undo this
+        theme._prepare(qapp)
+        theme._prepared = True
+    normal = qapp.font()
+    large = qapp.font()
+    large.setPointSizeF(normal.pointSizeF() * 2)
+    qapp.setFont(large)
+    yield
+    qapp.setFont(normal)
+
+
+def test_people_never_cuts_off_a_card_with_large_text(large_text, window, qapp, tmp_path):
+    window.open_transcript(str(_meeting_folder(tmp_path, window.db.owner().id)))
+    window.transcript_view.name_speaker("S2", "Priya")
+    window.show()
+    window._people.click()
+    page = window.people_view
+    page.select_person(window.db.person_named("Priya").id)
+    sides = set()
+    for width in range(600, 2000, 40):
+        window.resize(width, 800)
+        _settle(qapp, 3)
+        sides.add((page._stacked, page._two_columns))
+        room, needed = page._scroll.viewport().width(), page._scroll.widget().minimumSizeHint().width()
+        if page._stacked:  # nothing narrower to change to: what does not fit scrolls into view
+            assert page._scroll.horizontalScrollBar().maximum() >= needed - room
+        else:
+            assert needed <= room, f"at {width} px the cards need {needed} px of {room}"
+    assert sides == {(True, False), (False, False), (False, True)}  # it still uses every arrangement
+    window.hide()
+
+
+def test_the_transcript_never_scrolls_its_words_sideways_beside_the_naming_panel(large_text, window, qapp, tmp_path):
+    window.show()
+    window.open_transcript(str(_meeting_folder(tmp_path, window.db.owner().id)))
+    view = window.transcript_view
+    side_by_side = False
+    for width in range(600, 2000, 40):
+        window.resize(width, 800)
+        _settle(qapp, 3)
+        if view._splitter.orientation() == Qt.Orientation.Horizontal:
+            side_by_side = True
+            assert view._table.horizontalScrollBar().maximum() == 0, f"the words scroll sideways at {width} px"
+    assert side_by_side
+    window.hide()
 
 
 def test_a_narrow_table_puts_each_lines_badges_under_its_words(window, qapp, tmp_path):

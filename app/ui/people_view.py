@@ -1178,7 +1178,8 @@ class PeopleView(QWidget):
         inside_layout.addStretch(1)
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
-        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # Sideways only as a last resort: stacked, in one column, with text too large for even that.
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._scroll.setWidget(inside)
 
         # Side by side in a wide window; in a narrow one the list sits above the person.
@@ -1224,8 +1225,22 @@ class PeopleView(QWidget):
             self._lay_out_tiles()
         return super().eventFilter(watched, event)
 
+    def _least_widths(self) -> tuple[int, int]:
+        """The narrowest the page beside the list can be with no card cut off: in one column, and in two.
+
+        Measured, not fixed: the cards' words and buttons grow with the font and the display scaling.
+        The voiceprint tiles count at one a row, as they rearrange to fit whatever width they get.
+        """
+        margins = self._voices_card.layout().contentsMargins()
+        voices = _TILE_MIN + margins.left() + margins.right()
+        main = max(voices, self._sample_card.minimumSizeHint().width(), self._faces_card.minimumSizeHint().width())
+        side = max(self._profile.minimumSizeHint().width(), self._manage_card.minimumSizeHint().width())
+        edges = 2 * 24 + self._scroll.verticalScrollBar().sizeHint().width() + 2 * self._scroll.frameWidth()
+        return max(main, side) + edges, _PROFILE_WIDTH + self._columns.spacing() + main + edges
+
     def _arrange(self) -> None:
-        stacked = self.width() < _STACK_BELOW
+        one_column, two_columns = self._least_widths()
+        stacked = self.width() < max(_STACK_BELOW, _RAIL_WIDTH + one_column)
         if stacked != self._stacked:
             self._stacked = stacked
             self._body.setDirection(QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight)
@@ -1238,7 +1253,7 @@ class PeopleView(QWidget):
             theme.restyle(self._list_side, stacked=stacked)
             self._list_side.layout().setContentsMargins(12, 14, 12, 10 if stacked else 14)
             self._scroll.widget().layout().setContentsMargins(16 if stacked else 24, 20, 16 if stacked else 24, 24)
-        two = self.width() - (0 if stacked else _RAIL_WIDTH) >= _ONE_COLUMN_BELOW
+        two = self.width() - (0 if stacked else _RAIL_WIDTH) >= max(_ONE_COLUMN_BELOW, two_columns)
         if two == self._two_columns:
             return
         self._two_columns = two
@@ -1400,6 +1415,7 @@ class PeopleView(QWidget):
             else "Removes them and their voiceprints. Transcripts already made are not changed."
         )
         self._update_controls()
+        self._arrange()  # their cards may need more width than the last person's
 
     def _fill_voices(self, voices: list[SavedVoice], person_index: int) -> None:
         for tile in self._voice_rows:
