@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import remote, single_instance
+from app import remote, single_instance, updates
 from app.capture import teams
 from app.store.db import Database, Meeting
 from app.store.paths import DB_FILE, MEETING_JSON, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir
@@ -765,11 +765,57 @@ class MainWindow(QMainWindow):
         self._show_view(self.people_view)
 
     def open_settings(self) -> None:
-        if SettingsDialog(self.db, self).exec():
+        dialog = SettingsDialog(self.db, self, busy=self.update_blocker)
+        if dialog.exec():
+            if dialog.update_to_install:
+                self.install_update(*dialog.update_to_install)
+                return
             if self.transcript_view.transcript is not None:
                 self.transcript_view.refresh()
             self.people_view.refresh()  # the owner's name may have changed
             self.ai.run_pending()  # a key fixed, say, lets waiting work go ahead
+
+    # Updating to a newer version (app/updates.py): Restart to update in Settings
+
+    def update_blocker(self) -> str | None:
+        """Why the app cannot close to update just now, in words for the user, or None."""
+        if self.record_view.is_recording:
+            return "A meeting is being recorded. Restart to update after it ends."
+        if self.processing_view.is_running or self._queue:
+            return "A meeting is being processed. Restart to update once it has finished."
+        return None
+
+    def install_update(self, zip_path: Path, version: str) -> None:
+        """Start the updater, which installs the new version once this app has closed, then quit."""
+        reason = self.update_blocker()
+        if reason:
+            QMessageBox.information(self, "Update", reason)
+            return
+        try:
+            updates.start_install(zip_path, version)
+        except updates.UpdateError as error:
+            QMessageBox.warning(self, "Update", str(error))
+            return
+        self._quitting = True
+        self.shut_down()
+        self.hide()
+        QApplication.quit()
+
+    def report_update(self, result: dict | None) -> None:
+        """Say how the update that started this run went (updates.take_result)."""
+        if not result:
+            return
+        self._bring_forward()
+        if result.get("ok"):
+            QMessageBox.information(self, "Afterword updated", f"Afterword is updated to {result.get('version')}.")
+            return
+        log = result.get("log")
+        QMessageBox.warning(
+            self,
+            "Update did not work",
+            f"Afterword could not be updated to {result.get('version')}. {result.get('message', '')}"
+            + (f"\n\nThe details are in {log}" if log else ""),
+        )
 
     def ensure_owner(self) -> None:
         """First run: ask whose laptop this is. Their name labels their own microphone."""

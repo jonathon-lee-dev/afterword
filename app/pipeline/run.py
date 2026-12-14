@@ -4,6 +4,7 @@ import json
 import time
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -232,16 +233,20 @@ def run(
     if fast_voiceprints is None:
         fast_voiceprints = True
 
-    # 1. Read the tracks.
+    # 1. Read the tracks, both at once. They are the meeting's own recording, so one cut short
+    #    by a crash is mended in place.
     tracks = {}
     track_meta: dict[str, dict] = {}
-    for name, filename in TRACK_FILES.items():
-        path = folder / filename
-        if not path.is_file():
+    found = {name: folder / filename for name, filename in TRACK_FILES.items() if (folder / filename).is_file()}
+    for name in found:
+        progress(stage="load", track=name)
+    with ThreadPoolExecutor(max(len(found), 1), thread_name_prefix="load") as pool:
+        read = {name: pool.submit(load_track, path, name, repair_unfinished=True) for name, path in found.items()}
+    for name in TRACK_FILES:
+        if name not in read:
             track_meta[name] = {"status": "missing"}
             continue
-        progress(stage="load", track=name)
-        track = load_track(path, name, repair_unfinished=True)  # the meeting's own recording: mended in place after a crash
+        track = read[name].result()
         peak = None if track.peak_dbfs == float("-inf") else round(track.peak_dbfs, 1)
         track_meta[name] = {"status": "processed", "duration": round(track.duration, 2), "peak_dbfs": peak}
         if track.is_silent:
@@ -273,6 +278,37 @@ def run(
     for name, hint in hints.items():
         track_meta[name]["speaker_hint"] = hint
     to_diarize = [name for name, hint in hints.items() if not one_speaker(hint)]
+    reuse = use_live and engine in PARAKEET_ENGINES
+    # With the speech model already in memory (the live worker's), speech to text does not
+    # wait for the speakers. Beside the speaker step it finishes the tracks that hold one
+    # person, and the pieces of the other tracks as the speaker passes have them once the first
+    # is done: the second pass's labels where the live worker finished it during the meeting,
+    # the first's for the rest. The end of the meeting, which the worker could not reach before
+    # Stop, keeps the first pass's labels whenever the second pass stops early (nemotron.py). Beside the voiceprints it does
+    # the stretches as they are before the check marks any segment. The worker gives each
+    # model a few processor cores, so they share the computer. Speech to text then takes the
+    # engine's words for every piece it already gave it (pieces.heard), and gives it only the
+    # pieces that changed.
+    early = loaded.transcriber if loaded.transcriber is not None and loaded.engine == engine else None
+    engine_said: dict[str, dict] = {}
+    finished_early: dict = {}
+    beside = ThreadPoolExecutor(1, thread_name_prefix="transcribe-early") if early is not None else None
+    if beside is not None and loaded.detector is not None:
+        for name in tracks:
+            if name not in to_diarize:
+                finished_early[name] = beside.submit(_finish_one_speaker, folder, name, tracks[name].samples, early, loaded.detector, reuse)
+
+    def transcribe_first_pass(name: str):
+        """Speech to text, beside the second speaker pass, of the pieces as far as they are known (Nemotron.diarize)."""
+        from .nemotron import segments_from_logits
+
+        def start(first_logits):
+            guess = speaker_stretches(segments_from_logits(first_logits).full)
+            cache = (pieces.load_clips(folder, name, early.name) if reuse else None) or pieces.ClipCache(early.name)
+            beside.submit(_transcribe_by_speaker, early, tracks[name], guess, cache, engine_said.setdefault(name, {}))
+
+        return start
+
     if to_diarize and choose_diarizer(diarizer, models_dir, {name: hints[name] for name in to_diarize}) == "nemotron":
         from .nemotron import Nemotron
 
@@ -286,7 +322,9 @@ def run(
             progress(stage="diarize", track=name)
             samples = tracks[name].samples
             begun = pieces.load_speaker_pass(folder, name, nemotron, len(samples)) if use_live else None
-            result, diarizer_settings["tracks"][name] = nemotron.diarize(samples, begun)
+            second = pieces.load_second_pass(folder, name, nemotron, len(samples)) if use_live else None
+            after_first = {"after_first_pass": transcribe_first_pass(name)} if beside is not None else {}
+            result, diarizer_settings["tracks"][name] = nemotron.diarize(samples, begun, second, **after_first)
             segments[name], exclusive[name] = result.full, result.exclusive
         del nemotron
     elif to_diarize:
@@ -326,6 +364,10 @@ def run(
             track_meta[name]["non_speech_segments_dropped"] = (
                 sum(s.end - s.start >= MIN_SEGMENT_SECONDS for s in segments[name]) - len(usable)
             )
+            if beside is not None:
+                guess = speaker_stretches(usable)  # before check_segments marks a segment
+                cache = (pieces.load_clips(folder, name, early.name) if reuse else None) or pieces.ClipCache(early.name)
+                beside.submit(_transcribe_by_speaker, early, tracks[name], guess, cache, engine_said.setdefault(name, {}))
             for label in sorted({s.speaker for s in usable}):
                 found = speaker_print(embedder, samples, clean_intervals(usable, label))
                 if found:
@@ -354,24 +396,28 @@ def run(
         transcriber = loaded.transcriber if loaded.transcriber is not None and loaded.engine == engine else None
         transcriber = transcriber or create_transcriber(engine, models_dir, prompt_terms(attendees, corrections))
         engine_name = transcriber.name
-        reuse = use_live and engine in PARAKEET_ENGINES
+        if beside is not None:
+            # The engine is used by one thing at a time. A piece the early start did not
+            # reach is transcribed below; one that failed there is simply given again.
+            beside.shutdown(wait=True)
         detector = None
         for name, track in tracks.items():
             progress(stage="transcribe", track=name)
             if stretches.get(name):
                 cache = (pieces.load_clips(folder, name, engine_name) if reuse else None) or pieces.ClipCache(engine_name)
-                track_turns = _transcribe_by_speaker(transcriber, track, stretches[name], cache)
+                track_turns = _transcribe_by_speaker(transcriber, track, stretches[name], cache, engine_said.get(name))
                 track_meta[name]["speakers_detected"] = len({t.speaker for t in track_turns})
                 track_meta[name]["transcribed_before_seconds"] = round(cache.reused_seconds, 1)
             else:
                 # The owner's own track, a track known to hold one person, or one
                 # where no speaker was found. Cut at pauses and transcribed piece by piece.
                 label = _OWNER if mode == "own-laptop" and name == "mic" else "SPEAKER_00"
-                detector = detector or loaded.detector or SpeechDetector(models_dir)
-                samples = track.samples
-                begun = pieces.load_single(folder, name, transcriber, detector, engine_name, len(samples)) if reuse else None
-                transcript = begun or pieces.PauseCutTranscript(transcriber, detector)
-                found = transcript.finish(samples)
+                done_early = finished_early.get(name)
+                if done_early is not None and done_early.exception() is None:
+                    transcript, found = done_early.result()
+                else:
+                    detector = detector or loaded.detector or SpeechDetector(models_dir)
+                    transcript, found = _finish_one_speaker(folder, name, track.samples, transcriber, detector, reuse)
                 track_turns = build_turns(found, [label] * len(found), name)
                 track_meta[name]["transcribed_before_seconds"] = round(transcript.started_at / MODEL_SAMPLE_RATE, 1)
             track_meta[name]["words"] = sum(len(t.words) for t in track_turns)
@@ -475,11 +521,21 @@ class _Clock:
         return round(time.perf_counter() - self._start, 1)
 
 
+def _finish_one_speaker(folder: Path, name: str, samples: np.ndarray, transcriber, detector, reuse: bool):
+    """Speech to text of a track that holds one person, cut at pauses, from where the live worker got to.
+
+    Returns the transcript (pieces.PauseCutTranscript) and all its words."""
+    begun = pieces.load_single(folder, name, transcriber, detector, transcriber.name, len(samples)) if reuse else None
+    transcript = begun or pieces.PauseCutTranscript(transcriber, detector)
+    return transcript, transcript.finish(samples)
+
+
 def _transcribe_by_speaker(
     transcriber: Transcriber,
     track: Track,
     stretches: list[SpeakerSegment],
     cache: pieces.ClipCache | None = None,
+    engine_said: dict | None = None,
 ) -> list[Turn]:
     """Transcribe a track one speaker stretch at a time.
 
@@ -487,7 +543,8 @@ def _transcribe_by_speaker(
     diarizer left out is transcribed as well, in case it missed speech; any words
     found there go to the speaker nearest in time.
 
-    A piece that `cache` already holds the words of is not transcribed again.
+    A piece that `cache` already holds the words of is not transcribed again, nor
+    one whose exact samples `engine_said` holds the engine's words for (pieces.heard).
     """
     samples = track.samples
     turns: list[Turn] = []
@@ -495,14 +552,14 @@ def _transcribe_by_speaker(
         first, last = pieces.clip_bounds(
             stretch.start - STRETCH_PADDING_SECONDS, stretch.end + STRETCH_PADDING_SECONDS, len(samples)
         )
-        words = pieces.heard(transcriber, cache, samples, first, last, is_speech=True)
+        words = pieces.heard(transcriber, cache, samples, first, last, is_speech=True, engine_said=engine_said)
         found = build_turns(words, [stretch.speaker] * len(words), track.name)
         for turn in found:
             turn.suggested = stretch.suggested
         turns += found
     for start, end in uncovered(stretches, track.duration):
         first, last = pieces.clip_bounds(start, end, len(samples))
-        words = pieces.heard(transcriber, cache, samples, first, last, is_speech=False)
+        words = pieces.heard(transcriber, cache, samples, first, last, is_speech=False, engine_said=engine_said)
         if words:
             turns += build_turns(words, assign_speakers(words, stretches), track.name)
     return coalesce_turns(turns)

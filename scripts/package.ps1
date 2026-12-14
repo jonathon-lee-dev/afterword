@@ -12,8 +12,9 @@
 #
 # -Publish also puts the zip on the GitHub repository's public Releases page, as
 # release v<version>, with the steps for updating. "Check for updates" in the app's
-# Settings looks there (app/updates.py). It needs the GitHub CLI (gh), signed in,
-# and the commit being packaged must already be on origin/main.
+# Settings looks there, downloads the zip and installs it (app/updates.py), so the
+# zip must stay the release's file, named Afterword-<version>.zip. It needs the
+# GitHub CLI (gh), signed in, and the commit being packaged must already be on origin/main.
 
 param(
     [switch]$Publish,
@@ -86,6 +87,27 @@ $models | ForEach-Object {
 # Then the committed source, exactly as in git.
 git archive --format=zip --output $zip @extra "--prefix=$name/" HEAD
 if ($LASTEXITCODE -ne 0) { throw "git archive failed" }
+
+# Made again with .afterword-files added: the list of the zip's files. The next update reads it from the installed
+# folder to remove the files a newer version no longer has (app/update_runner.py).
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$reader = [IO.Compression.ZipFile]::OpenRead($zip)
+try {
+    $files = @($reader.Entries | Where-Object { -not $_.FullName.EndsWith('/') } | ForEach-Object { $_.FullName.Substring($name.Length + 1) })
+} finally {
+    $reader.Dispose()
+}
+$listFolder = Join-Path ([IO.Path]::GetTempPath()) "afterword-file-list"
+New-Item -ItemType Directory -Force $listFolder | Out-Null
+$list = Join-Path $listFolder ".afterword-files"
+[IO.File]::WriteAllText($list, ((@($files) + '.afterword-files' | Sort-Object) -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
+Remove-Item $zip -Force
+try {
+    git archive --format=zip --output $zip @extra "--prefix=$name/" "--add-file=$list" HEAD
+    if ($LASTEXITCODE -ne 0) { throw "git archive failed" }
+} finally {
+    Remove-Item $listFolder -Recurse -Force -ErrorAction SilentlyContinue
+}
 "{0}  ({1:N0} MB)" -f $zip, ((Get-Item $zip).Length / 1MB)
 
 # Its SHA-256, published beside it, so a copy passed along can be checked against the one on GitHub
@@ -105,6 +127,10 @@ $Notes
 ## Update from an earlier version
 
 Your recordings, transcripts, saved voices and settings are kept: they are stored apart from the app.
+
+In Afterword, open **Settings** and click **Check for updates**. If it downloads $version and offers **Restart to update**, click that: Afterword closes, installs the new version and opens again. Nothing else is needed.
+
+Earlier versions offer **Open download page** instead, which leads here. Then:
 
 1. Quit Afterword. If a meeting is being processed, let it finish first. From version 0.2.8, closing the window leaves Afterword running by the clock: right-click its icon there and choose **Quit Afterword**. In earlier versions, closing the window quits it.
 2. Download **$name.zip** below. Open it, then open the **$name** folder inside it.

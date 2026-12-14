@@ -96,6 +96,11 @@ class ClipCache:
     def add(self, start: float, end: float, is_speech: bool, words: list[Word]) -> None:
         self._clips.append((start, end, is_speech, [Word(w.text, w.start, w.end, w.conf) for w in words]))
 
+    def words(self) -> list[Word]:
+        """Every word found so far, in time order, as fresh copies."""
+        found = [Word(w.text, w.start, w.end, w.conf) for _, _, _, words in self._clips for w in words]
+        return sorted(found, key=lambda w: (w.start, w.end))
+
     def to_json(self) -> dict:
         return {
             "version": _VERSION,
@@ -125,11 +130,16 @@ def heard(
     last: int,
     is_speech: bool,
     base: int = 0,
+    engine_said: dict | None = None,
 ) -> list[Word]:
     """The words between samples `first` and `last` of a track, with times counted from the track's start.
 
     Taken from `cache` when this piece was transcribed before; otherwise the
     engine is run and the cache is told. `samples` starts at track sample `base`.
+
+    `engine_said` keeps what the engine gave for each exact piece of the track
+    (its first and last sample, and whether it was known speech). A piece found
+    there is not given to the engine again: the same samples give the same words.
     """
     start, end = first / MODEL_SAMPLE_RATE, last / MODEL_SAMPLE_RATE
     if cache is not None:
@@ -137,10 +147,16 @@ def heard(
         if words is not None:
             cache.reused_seconds += end - start
             return words
-    words = transcriber.transcribe(samples[first - base : last - base], MODEL_SAMPLE_RATE, is_speech=is_speech)
-    for word in words:
-        word.start = round(word.start + start, 2)
-        word.end = round(word.end + start, 2)
+    key = (first, last, is_speech)
+    if engine_said is not None and key in engine_said:
+        words = [Word(w.text, w.start, w.end, w.conf) for w in engine_said[key]]
+    else:
+        words = transcriber.transcribe(samples[first - base : last - base], MODEL_SAMPLE_RATE, is_speech=is_speech)
+        for word in words:
+            word.start = round(word.start + start, 2)
+            word.end = round(word.end + start, 2)
+        if engine_said is not None:
+            engine_said[key] = [Word(w.text, w.start, w.end, w.conf) for w in words]
     if cache is not None:
         cache.transcribed_seconds += end - start
         cache.add(start, end, is_speech, words)
@@ -363,6 +379,35 @@ def load_clips(folder: Path, track: str, engine: str) -> ClipCache | None:
     return ClipCache.from_json(data, engine) if data else None
 
 
+DRAFT_FILE = "draft.json"
+
+
+def save_draft(folder: Path, turns: list) -> None:
+    """The transcript so far, for the app to show while the meeting is processed: each turn's start
+    and end, its track, the speaker as the first speaker pass has them, and its words."""
+    rows = [
+        {"start": t.start, "end": t.end, "track": t.track, "speaker": t.speaker, "text": t.text}
+        for t in sorted(turns, key=lambda t: (t.start, t.end))
+    ]
+    text = json.dumps({"version": _VERSION, "turns": rows}, ensure_ascii=False)
+    _write(live_dir(folder) / DRAFT_FILE, lambda file: file.write(text.encode("utf-8")))
+
+
+def load_draft(folder: Path) -> list[dict] | None:
+    """The turns `save_draft` wrote, or None if there are none to show."""
+    data = _read_json(live_dir(folder) / DRAFT_FILE)
+    try:
+        if not data or data["version"] != _VERSION:
+            return None
+        return [
+            {"start": float(row["start"]), "end": float(row["end"]), "track": str(row["track"]),
+             "speaker": str(row["speaker"]), "text": str(row["text"])}
+            for row in data["turns"]
+        ]  # fmt: skip
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def save_single(folder: Path, track: str, transcript: PauseCutTranscript, engine: str) -> None:
     text = json.dumps(transcript.to_json(engine), ensure_ascii=False)
     _write(live_dir(folder) / f"{track}.single.json", lambda file: file.write(text.encode("utf-8")))
@@ -402,6 +447,36 @@ def load_speaker_pass(folder: Path, track: str, nemotron, total_samples: int):
     except (OSError, ValueError):
         return None
     if restored is None or restored.finished or restored.needs_from > total_samples:
+        return None
+    return restored
+
+
+def save_second_pass(folder: Path, track: str, second) -> None:
+    state = second.state()
+    _write(live_dir(folder) / f"{track}.second.npz", lambda file: np.savez(file, **state))
+
+
+def remove_second_pass(folder: Path, track: str) -> None:
+    """Forget a second pass begun during the meeting: someone new spoke after it started."""
+    try:
+        (live_dir(folder) / f"{track}.second.npz").unlink()
+    except OSError:
+        pass
+
+
+def load_second_pass(folder: Path, track: str, nemotron, total_samples: int):
+    """The second speaker pass begun during the meeting (nemotron.SecondPass), or None if there is none that fits."""
+    from .nemotron import SecondPass
+
+    path = live_dir(folder) / f"{track}.second.npz"
+    if not path.is_file():
+        return None
+    try:
+        with np.load(path) as state:
+            restored = SecondPass.restore(nemotron, state)
+    except (OSError, ValueError):
+        return None
+    if restored is None or restored.reading.needs_from > total_samples:
         return None
     return restored
 

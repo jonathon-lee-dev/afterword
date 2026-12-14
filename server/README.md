@@ -45,10 +45,10 @@ Put `cert.pem` (with its chain) and `key.pem` in one folder.
 
 ### 3. Build and start
 
-From the Afterword folder (the same version as the laptops):
+From the Afterword folder (the same version as the laptops; put its version, such as 0.2.26, in place of VERSION):
 
 ```
-docker build -f server/Dockerfile -t afterword-server:0.2.23 .
+docker build -f server/Dockerfile -t afterword-server:VERSION .
 
 sudo mkdir -p /srv/afterword/data
 sudo chown 10001 /srv/afterword/data /srv/afterword/models   # the container runs as user 10001
@@ -58,7 +58,7 @@ docker run -d --name afterword-server --restart unless-stopped \
   -v /srv/afterword/models:/app/models \
   -v /srv/afterword/data:/data \
   -v /srv/afterword/certs:/certs:ro \
-  afterword-server:0.2.23
+  afterword-server:VERSION
 ```
 
 ### 4. Give each laptop a key
