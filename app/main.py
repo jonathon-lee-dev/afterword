@@ -7,7 +7,7 @@ from datetime import datetime
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from app import autostart, single_instance
+from app import autostart, single_instance, updates
 from app.store.paths import ICON_FILE, app_data_dir
 from app.ui import tray
 from app.ui.main_window import MainWindow
@@ -76,6 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     if not hidden or window.db.owner() is None:
         window.show()
     window.ensure_owner()
+    window.report_update(updates.take_result())  # the update that started this run, if one did
     window.watch_meetings()
     try:
         autostart.keep_current(window.db)

@@ -3,6 +3,8 @@ checking for a newer version), Recording (Teams meeting detection, processing du
 vocabulary (the vocabulary list, the naming thresholds), Microsoft 365 (the calendar, Teams transcripts) and the
 AI service for summaries and corrections. The saved voices are on the People page."""
 
+from pathlib import Path
+
 from PySide6.QtCore import QSize, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
@@ -56,6 +58,32 @@ class _UpdateCheckWorker(QThread):
             self.done.emit(error)
 
 
+class _DownloadWorker(QThread):
+    """Downloads the newer version and checks it, off the window's thread."""
+
+    progress = Signal(int, int)  # bytes so far, bytes in all (0 when not known)
+    done = Signal(object)  # the zip's path, or an UpdateError; nothing when cancelled
+
+    def __init__(self, found: updates.UpdateCheck, parent=None):
+        super().__init__(parent)
+        self._found = found
+        self._stop = False
+
+    def cancel(self) -> None:
+        self._stop = True
+
+    def _cancelled(self) -> bool:
+        return self._stop
+
+    def run(self) -> None:
+        try:
+            self.done.emit(updates.download(self._found, progress=self.progress.emit, cancelled=self._cancelled))
+        except updates.DownloadCancelled:
+            pass  # Settings closed: the partial download is deleted
+        except updates.UpdateError as error:
+            self.done.emit(error)
+
+
 class _AIWorker(QThread):
     """Asks the AI service something small (does the key work, which models are there), off the window's thread."""
 
@@ -106,12 +134,16 @@ def open_calendar(client_id: str, tenant: str, transcripts: bool = False):
     return graph_calendar.Calendar(client_id, app_data_dir() / graph_calendar.TOKEN_FILE, tenant, transcripts=transcripts)
 
 
-def update_message(result) -> str:
-    """What the check found, in words for the user."""
+MANUAL_UPDATE = "Download it, then follow the steps on its page to update."
+
+
+def update_message(result, problem: str | None = None) -> str:
+    """What the check found, in words for the user. `problem`: why a newer version cannot be installed from
+    here (updates.install_problem); without one, it is being downloaded."""
     if isinstance(result, updates.UpdateCheckError):
         return str(result)
     if result.newer_available:
-        return f"Afterword {result.latest} is available. Download it, then follow the steps on its page to update."
+        return f"Afterword {result.latest} is available. {problem or 'Downloading it…'}"
     if result.latest is None:
         return "No version of Afterword has been published yet."
     return "This is the latest version."
@@ -121,9 +153,13 @@ class SettingsDialog(QDialog):
     NARROW = 560  # narrower than this, the list of pages becomes a drop-down above the page
     _last_page = 0  # the page shown last, opened again the next time in this run
 
-    def __init__(self, db: Database, parent: QWidget | None = None):
+    def __init__(self, db: Database, parent: QWidget | None = None, busy=None):
+        """`busy` says why the app cannot restart to update just now (a meeting is being recorded, say), or None."""
         super().__init__(parent)
         self._db = db
+        self._busy = busy or (lambda: None)
+        # Set by Restart to update: (the downloaded zip, its version), for the main window to install once Settings closes.
+        self.update_to_install: tuple[Path, str] | None = None
         self.setWindowTitle("Settings")
         self.setObjectName("settings")
 
@@ -361,11 +397,19 @@ class SettingsDialog(QDialog):
             self._note("The people and their saved voices are on the People page, at the bottom left of the main window."),
         )
 
-        # Updates: only when asked, as the app otherwise never goes online
+        # Updates: only when asked, as the app otherwise never goes online. A newer version is downloaded
+        # straight away, then installed by Restart to update (app/updates.py).
         self._update_worker: _UpdateCheckWorker | None = None
+        self._download_worker: _DownloadWorker | None = None
         self._update_page = updates.RELEASES_PAGE
+        self._downloading = ""  # the version being downloaded
+        self._ready: tuple[Path, str] | None = None  # the downloaded zip and its version
         self._check_updates = QPushButton("Check for updates")
         self._check_updates.clicked.connect(self._start_update_check)
+        self._restart = QPushButton("Restart to update")
+        self._restart.setProperty("kind", "primary")
+        self._restart.clicked.connect(self._restart_to_update)
+        self._restart.hide()
         self._open_download = QPushButton("Open download page")
         self._open_download.setProperty("kind", "primary")
         self._open_download.clicked.connect(self._open_download_page)
@@ -375,13 +419,17 @@ class SettingsDialog(QDialog):
         self._update_result.hide()
         update_buttons = FlowLayout()
         update_buttons.addWidget(self._check_updates)
+        update_buttons.addWidget(self._restart)
         update_buttons.addWidget(self._open_download)
         updates_section = self._section(
             "Updates",
             QLabel(f"This is Afterword {__version__}."),
             update_buttons,
             self._update_result,
-            self._note("Checking asks GitHub for the latest version number. Nothing about you or your meetings is sent."),
+            self._note(
+                "Checking asks GitHub for the latest version number, and a newer version is downloaded from GitHub. "
+                "Nothing about you or your meetings is sent."
+            ),
         )
 
         title = QLabel("Settings")
@@ -560,22 +608,62 @@ class SettingsDialog(QDialog):
             pairs.append((wrong.text() if wrong else "", right.text() if right else ""))
         return pairs
 
+    def _show_update(self, text: str) -> None:
+        self._update_result.setText(text)
+        self._update_result.show()
+
     def _start_update_check(self) -> None:
         self._check_updates.setEnabled(False)
         self._open_download.hide()
-        self._update_result.setText("Checking…")
-        self._update_result.show()
+        self._restart.hide()
+        self._ready = None
+        self._show_update("Checking…")
         self._update_worker = _UpdateCheckWorker(self)
         self._update_worker.done.connect(self._update_check_done)
         self._update_worker.start()
 
     def _update_check_done(self, result) -> None:
         self._check_updates.setEnabled(True)
-        self._update_result.setText(update_message(result))
-        self._update_result.show()
-        if isinstance(result, updates.UpdateCheck) and result.newer_available:
-            self._update_page = result.page
+        if not (isinstance(result, updates.UpdateCheck) and result.newer_available):
+            self._show_update(update_message(result))
+            return
+        self._update_page = result.page
+        problem = updates.install_problem() if result.download else MANUAL_UPDATE
+        self._show_update(update_message(result, problem))
+        if problem:
             self._open_download.show()
+            return
+        self._check_updates.setEnabled(False)
+        self._downloading = result.latest
+        self._download_worker = _DownloadWorker(result, self)
+        self._download_worker.progress.connect(self._download_progress)
+        self._download_worker.done.connect(self._download_done)
+        self._download_worker.start()
+
+    def _download_progress(self, done: int, total: int) -> None:
+        megabytes = f"{done / 2**20:.0f} of {total / 2**20:.0f} MB" if total else f"{done / 2**20:.0f} MB"
+        self._show_update(f"Downloading Afterword {self._downloading}… {megabytes}")
+
+    def _download_done(self, result) -> None:
+        self._check_updates.setEnabled(True)
+        if isinstance(result, updates.UpdateError):
+            self._show_update(str(result))
+            self._open_download.show()
+            return
+        self._ready = (result, self._downloading)
+        self._show_update(
+            f"Afterword {self._downloading} is downloaded. Restart to update: Afterword closes, installs it and opens "
+            "again, usually within a few minutes. Your recordings, transcripts and settings are kept."
+        )
+        self._restart.show()
+
+    def _restart_to_update(self) -> None:
+        reason = self._busy()
+        if reason:
+            self._show_update(reason)
+            return
+        self.update_to_install = self._ready
+        self.accept()  # the settings shown are saved first
 
     def _show_calendar_status(self, text: str | None = None) -> None:
         account = (self._db.get_setting(graph_calendar.ACCOUNT_SETTING, "") or "").strip()
@@ -624,6 +712,10 @@ class SettingsDialog(QDialog):
         # A check still waiting on GitHub finishes on its own (within its timeout); its answer is no longer wanted.
         if self._update_worker is not None and self._update_worker.isRunning():
             self._update_worker.done.disconnect()
+        if self._download_worker is not None and self._download_worker.isRunning():
+            self._download_worker.cancel()  # it stops at its next piece and deletes what it had
+            self._download_worker.done.disconnect()
+            self._download_worker.progress.disconnect()
         if self._sign_in_worker is not None and self._sign_in_worker.isRunning():
             self._sign_in_worker.done.disconnect()
         if self._ai_worker is not None and self._ai_worker.isRunning():
@@ -779,6 +871,7 @@ class SettingsDialog(QDialog):
 
     def accept(self) -> None:
         if not self._ai_agreed():
+            self.update_to_install = None  # Settings stays open; Restart to update can be clicked again
             return
         name = self._owner.text().strip()
         if name:
