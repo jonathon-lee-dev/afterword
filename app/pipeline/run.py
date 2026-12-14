@@ -251,6 +251,10 @@ def run(
             tracks[name] = track
     if all(meta["status"] == "missing" for meta in track_meta.values()):
         raise PipelineError(f"No recording found in {folder} (expected {' and '.join(TRACK_FILES.values())})")
+    if meeting.get("duration") is None:
+        # Cut short by a crash, so Stop never wrote it down: the tracks, repaired as they were read, know.
+        meeting["duration"] = round(max(meta.get("duration", 0.0) for meta in track_meta.values()), 1)
+        _write_json(meeting_path, meeting)
     timings["load"] = clock.lap()
 
     # 2. Speaker separation first, so the speech model can be given one speaker at a

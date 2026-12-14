@@ -1021,6 +1021,12 @@ def test_processing_estimates_read_like_speech(tmp_path):
     sf.write(tmp_path / "mic.flac", np.zeros(16_000 * 3, dtype="float32"), 16_000)
     assert recording_seconds(tmp_path) == pytest.approx(3.0)
     assert recording_seconds(tmp_path / "missing") is None
+    # One the crash left without its length is not taken at its word (libsndfile says thousands of
+    # years) but left unknown, until processing repairs it.
+    data = bytearray((tmp_path / "mic.flac").read_bytes())
+    data[18:26] = (int.from_bytes(data[18:26], "big") & ~((1 << 36) - 1)).to_bytes(8, "big")
+    (tmp_path / "mic.flac").write_bytes(bytes(data))
+    assert recording_seconds(tmp_path) is None
 
 
 def test_the_export_dialog_copies_on_a_click_and_saves_both_kinds(window, tmp_path, monkeypatch, qapp):

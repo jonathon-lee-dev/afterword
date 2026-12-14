@@ -77,8 +77,12 @@ def recording_seconds(folder: str | Path) -> float | None:
         pass
     import soundfile
 
+    from app.pipeline.audio import unfinished
+
     lengths = []
     for name in TRACK_FILES.values():
+        if unfinished(folder / name):
+            continue  # its length is not known until processing repairs it
         try:
             lengths.append(soundfile.info(str(folder / name)).duration)
         except (OSError, RuntimeError):  # missing, or too damaged to read
