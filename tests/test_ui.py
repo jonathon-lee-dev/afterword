@@ -603,6 +603,35 @@ def tray(window, monkeypatch):
     icon.hide()
 
 
+def test_the_icon_is_put_by_the_clock_once_windows_has_a_record_of_it(window, monkeypatch):
+    from app.ui import tray as tray_module
+
+    answers = [None, None, True]  # Windows writes its record a moment after the icon appears
+    asked = []
+
+    def show_by_clock(executable):
+        asked.append(executable)
+        return answers.pop(0)
+
+    monkeypatch.setattr(tray_module, "BY_CLOCK_TRIES_MS", (0, 0, 0, 0))
+    monkeypatch.setattr(tray_module.tray_setting, "show_by_clock", show_by_clock)
+    app_exe = r"C:\Afterword\.venv\Scripts\Afterword.exe"
+    icon = Tray(window, executable=app_exe)
+    icon.show()
+    for _ in range(50):
+        QApplication.processEvents()
+    icon.hide()
+    assert asked == [app_exe] * 3  # it stops once the record is there
+
+    asked.clear()
+    plain = Tray(window, executable=r"C:\Python\python.exe")  # shared with other programs' icons
+    plain.show()
+    for _ in range(20):
+        QApplication.processEvents()
+    plain.hide()
+    assert asked == []
+
+
 def test_closing_the_window_hides_it_and_a_recording_carries_on(window, tray):
     window.show()
     window.record_view.start()

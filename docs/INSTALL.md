@@ -37,7 +37,7 @@ When you close the window, Afterword keeps running in the notification area, by 
 - While it records, the icon has a red light in its corner.
 - When a transcript is ready and the window is closed, a note appears by the clock. Click it to open the transcript.
 
-Windows 11 may put a new icon in the hidden area behind the **^** arrow by the clock. To keep Afterword's icon in view, drag it from there onto the taskbar.
+Windows 11 puts a new icon in the hidden area behind the **^** arrow by the clock, so the first time Afterword starts it brings its icon out by the clock. To hide it, turn Afterword off in Windows Settings, **Personalisation > Taskbar > Other system tray icons**. Afterword leaves that choice alone from then on.
 
 ### Start Afterword when you log in
 

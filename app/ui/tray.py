@@ -5,11 +5,15 @@ notices Teams meetings, a recording carries on, and processing finishes. Quit is
 icon's menu. The icon changes while recording, so a recording never runs unseen.
 """
 
-from PySide6.QtCore import QObject, QPointF, Qt, Signal
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
-from app.store.paths import ICON_FILE
+from app import tray_setting
+from app.store.paths import APP_EXE, ICON_FILE
 
 from . import theme
 
@@ -22,6 +26,9 @@ TOOLTIPS = {
 }
 
 NOTICE_MS = 8000  # how long a notification stays up, where the system lets the app say
+
+# When to look for Windows' record of the icon, which it writes a moment after the icon appears.
+BY_CLOCK_TRIES_MS = (1000, 3000, 10000, 30000)
 
 
 def available() -> bool:
@@ -52,8 +59,10 @@ class Tray(QObject):
     quit_requested = Signal()
     message_clicked = Signal()
 
-    def __init__(self, parent: QObject | None = None):
+    def __init__(self, parent: QObject | None = None, executable: str = sys.executable):
         super().__init__(parent)
+        self._executable = executable
+        self._by_clock_tries: list[int] = []
         self._icons = {IDLE: QIcon(str(ICON_FILE)), RECORDING: recording_icon()}
         self._icons[PROCESSING] = self._icons[IDLE]
         self.icon = QSystemTrayIcon(self._icons[IDLE], self)
@@ -71,6 +80,23 @@ class Tray(QObject):
 
     def show(self) -> None:
         self.icon.show()
+        # Only as Afterword.exe: python.exe's record would cover other programs' icons too.
+        if Path(self._executable).name.lower() == APP_EXE.lower():
+            self._by_clock_tries = list(BY_CLOCK_TRIES_MS)
+            self._try_by_clock_later()
+
+    def _try_by_clock_later(self) -> None:
+        if self._by_clock_tries:
+            QTimer.singleShot(self._by_clock_tries.pop(0), self, self._try_by_clock)
+
+    def _try_by_clock(self) -> None:
+        """Put the icon by the clock, outside the hidden area, unless someone chose where it goes."""
+        try:
+            done = tray_setting.show_by_clock(self._executable)
+        except OSError:
+            return  # not allowed to change it: the icon stays where Windows put it
+        if done is None:
+            self._try_by_clock_later()
 
     def hide(self) -> None:
         self.icon.hide()
