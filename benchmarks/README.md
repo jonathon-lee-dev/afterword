@@ -1692,6 +1692,22 @@ steps_bench.py: each step on the hour's real segments (1253 segments, 1234 speec
 - Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
 - Note: 02-board-room: within noise (one 6.8 s run of the change).
 
+### Processing server image (0.2.30) under Docker Desktop on the build PC, 2-minute Teams call, sent with the laptop's client (app.remote.RemoteRun) over HTTPS
+
+`2026-12-14-processing-server-image-0.2.30-under-docker-desktop-on-the-build-pc-2-minute-teams-call-sent-with-the-laptop-s-client-app.remote.remoterun-over-https` · 2026-12-14 · 01-teams-call · `server-image-docker-desktop`
+
+docker run of afterword-server:0.2.30 with all 12 threads; models in a Docker volume except the bind-mount run; seconds from sending to the transcript unpacked on the laptop; compared with python -m app.pipeline on the same copy directly on Windows
+
+- server seconds bind mount models: 199.6
+- server seconds volume runs: 142.1, 80.0, 67.6, 113.8
+- local seconds runs: 50.6, 45.1
+- send and start seconds: 13
+- transcript identical to local: True
+- image gb: 10.7
+- models gb: 6.3
+- Note: First volume run read the models from disk; the 113.8 s run had a network watcher polling beside it.
+- Note: The first build's ONNX Runtime (Linux 1.32) connected to Microsoft addresses on model load; with ORT_DISABLE_TELEMETRY=1 a whole job made no outbound connection.
+
 ### Cutting sooner and saving more often, for quicker live notes: delay over 30 minutes
 
 `2026-12-14-cutting-sooner-and-saving-more-often-for-quicker-live-notes-delay-over-30-minutes` · 2026-12-14 · 03-board-room-hour (first 30 min) · `sooner-live-notes`

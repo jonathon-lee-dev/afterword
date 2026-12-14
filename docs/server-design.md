@@ -1,6 +1,6 @@
 # Processing server: design
 
-14 December 2026. Phase 1 is built (section 10), and not yet agreed with the client: the questions in section 11 need answers before it is switched on there. The image has not yet been built or run on a server.
+14 December 2026. Phase 1 is built (section 10), and not yet agreed with the client: the questions in section 11 need answers before it is switched on there. The image was built and run on 15 December 2026, on a laptop under Docker Desktop (section 9); it has not yet been run on a server.
 
 ## 1. Summary
 
@@ -132,7 +132,8 @@ A device can only see its own jobs.
 - Models are **not** baked into the image. They live on a mounted volume, filled by `scripts/setup_models.py`, and their hashes are checked against `scripts/model_hashes.json` when the server starts. This keeps the image small and lets the models be updated on their own. The pyannote licence question already open for the zip applies here too.
 - Runs as an unprivileged user, with a read-only file system except the data volume.
 - The window's libraries (Qt) and the Windows sound library are left out of the image with `uv sync --no-install-package`, so the laptops' install is unchanged. The pipeline imports none of them. The server's own libraries (FastAPI, uvicorn) are a `server` dependency group, which `uv sync --no-dev` on the laptops leaves out.
-- PyPI's Linux build of PyTorch carries NVIDIA's libraries, so the image is large. A CPU-only PyTorch would make it smaller but needs a second lock; not done in phase 1.
+- PyPI's Linux build of PyTorch carries NVIDIA's libraries, so the image is large: 10.7 GB for 0.2.30, with the models (6.3 GB) on top. A CPU-only PyTorch would make it smaller but needs a second lock; not done in phase 1.
+- ONNX Runtime's Linux build (1.32) has Microsoft's usage telemetry built in, sent over HTTPS from its native code, where the pipeline's `block_network` cannot stop it. The first build was seen connecting to Microsoft addresses on every model load. The image and `app/pipeline` now set `ORT_DISABLE_TELEMETRY=1`, after which a whole job made no outbound connection. The Windows build the laptops use has no such code, only the local Windows event log.
 
 ### 6.4 On the client's Windows Server
 
@@ -170,6 +171,8 @@ Measured on the six-core build PC, 61-minute board-room test meeting (`benchmark
 
 Phase 1 sends the meeting after Stop, so a **CPU-only server** of the same speed takes the same 8 to 9 minutes, plus the upload. That is slower than a fast laptop with the live worker. On a slow laptop it may be quicker, and either way the laptop is free. No laptop and no server has been timed. **A graphics card** should cut this a lot, but there is no measurement yet. Measure each with `scripts/bench.py --record` on the real server before quoting a figure to the client.
 
+**The image on a laptop (15 December 2026).** Afterword 0.2.30's image, run under Docker Desktop on the same six-core PC with all 12 threads given to it, and driven by the laptop's own client code over HTTPS. The 2-minute Teams call test recording took 142, 80, 68 and 114 seconds from sending to the transcript being back, against 45 and 51 seconds for the same pipeline run directly on Windows. The transcripts were identical, word for word and speaker for speaker. About 13 seconds of each run is sending the meeting and starting the pipeline; the rest is the pipeline running slower in the container. The first run after the models were copied in was the slowest, while they were read from disk; the last was slowed by a network watcher running beside it. With the models read from a Windows folder shared into the container, the first run took 200 seconds. This shows the image works; it says little about the client's server.
+
 Phase 2 brings back "ready about a minute after Stop" by sending the sound during the meeting.
 
 In server mode the laptop's live worker is off by default, so the laptop's CPU is free during the meeting. The cost is that a fallback to the laptop is the slow 8 to 9 minute kind. A setting can keep the live worker on for laptops that often work away from the office.
@@ -186,7 +189,7 @@ In server mode the laptop's live worker is off by default, so the laptop's CPU i
 6. The *Waiting for server* badge (`app/ui/badges.py`), with its own icon and colour like the others.
 7. README and plan.md: N1 and the privacy wording for server mode.
 
-All seven are built, with tests (`tests/test_server.py`, `tests/test_remote.py`, `tests/test_job_context.py`, and the server tests at the end of `tests/test_ui.py`) that run a real server on the laptop with a stand-in for the pipeline. Not yet done: building and running the Docker image, a run with the real pipeline on a server, and timing it.
+All seven are built, with tests (`tests/test_server.py`, `tests/test_remote.py`, `tests/test_job_context.py`, and the server tests at the end of `tests/test_ui.py`) that run a real server on the laptop with a stand-in for the pipeline. The image was built and run with the real pipeline on a laptop under Docker Desktop on 15 December 2026 (section 9). Not yet done: a run on a server, and timing an hour-long meeting there.
 
 **Phase 2: send the sound during the meeting.** The recorder already passes the sound to the live worker as it records. It would pass it to the server as well, which runs the live worker there. Transcript about a minute after Stop again.
 

@@ -287,3 +287,16 @@ def test_a_meeting_cut_off_by_the_server_stopping_may_be_done_elsewhere(client, 
             break
         time.sleep(0.02)
     assert job.state == FAILED and job.retry
+
+
+def test_onnx_runtime_is_told_not_to_send_usage_data():
+    # Its Linux build sends usage events to Microsoft from native code that block_network cannot stop
+    # (seen from the server image, 15 Dec 2026). The image and every pipeline turn that off.
+    import os
+    from pathlib import Path
+
+    import app.pipeline  # noqa: F401 - importing it sets the environment
+
+    assert os.environ.get("ORT_DISABLE_TELEMETRY") == "1"
+    dockerfile = (Path(__file__).resolve().parents[1] / "server" / "Dockerfile").read_text(encoding="utf-8")
+    assert "ORT_DISABLE_TELEMETRY=1" in dockerfile

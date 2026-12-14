@@ -50,8 +50,12 @@ RUN useradd --system --uid 10001 --home-dir /nonexistent afterword \
     && chown afterword /data
 
 USER afterword
+# ORT_DISABLE_TELEMETRY: ONNX Runtime's Linux build otherwise sends usage events to Microsoft from its
+# native code, in the server and in every pipeline it starts (app/pipeline/__init__.py sets it too).
+# Here, after the libraries, so changing it does not download them again.
 ENV PATH="/app/.venv/bin:${PATH}" \
-    AFTERWORD_SERVER_DATA=/data
+    AFTERWORD_SERVER_DATA=/data \
+    ORT_DISABLE_TELEMETRY=1
 VOLUME ["/data"]
 EXPOSE 8443
 
