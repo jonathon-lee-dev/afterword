@@ -133,10 +133,16 @@ class Nemotron:
         return logits[0].float().numpy()
 
     def diarize(
-        self, samples: np.ndarray, first: "SpeakerPass | None" = None, second: "SecondPass | None" = None
+        self,
+        samples: np.ndarray,
+        first: "SpeakerPass | None" = None,
+        second: "SecondPass | None" = None,
+        after_first_pass=None,
     ) -> tuple[Diarization, dict]:
         """Both passes over a finished track. `first` is a first pass already under way, if there is one,
-        and `second` a second pass begun during the meeting (live.py).
+        and `second` a second pass begun during the meeting (live.py). `after_first_pass` is called once
+        the first pass is done, before the second goes on, with the scores as far as they are known then:
+        the second pass's where it was finished during the meeting, else the first pass's.
 
         The second pass begun during the meeting started from the memory the first pass had
         then, once it had met everyone it had heard. It is used if the first pass met nobody
@@ -153,6 +159,8 @@ class Nemotron:
         read_before = second.reading.scored_seconds if begun else 0.0
         if not begun:
             second = SecondPass(SpeakerPass(self, memory=first.memory_for_second_pass()), met_everyone)
+        if after_first_pass is not None:
+            after_first_pass(second.logits(first_logits) if second.done else first_logits)
         if not second.done:
             second.reading.feed(samples[second.reading.needs_from :])
         logits, read = second.run(first_logits)

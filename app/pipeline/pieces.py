@@ -130,11 +130,16 @@ def heard(
     last: int,
     is_speech: bool,
     base: int = 0,
+    engine_said: dict | None = None,
 ) -> list[Word]:
     """The words between samples `first` and `last` of a track, with times counted from the track's start.
 
     Taken from `cache` when this piece was transcribed before; otherwise the
     engine is run and the cache is told. `samples` starts at track sample `base`.
+
+    `engine_said` keeps what the engine gave for each exact piece of the track
+    (its first and last sample, and whether it was known speech). A piece found
+    there is not given to the engine again: the same samples give the same words.
     """
     start, end = first / MODEL_SAMPLE_RATE, last / MODEL_SAMPLE_RATE
     if cache is not None:
@@ -142,10 +147,16 @@ def heard(
         if words is not None:
             cache.reused_seconds += end - start
             return words
-    words = transcriber.transcribe(samples[first - base : last - base], MODEL_SAMPLE_RATE, is_speech=is_speech)
-    for word in words:
-        word.start = round(word.start + start, 2)
-        word.end = round(word.end + start, 2)
+    key = (first, last, is_speech)
+    if engine_said is not None and key in engine_said:
+        words = [Word(w.text, w.start, w.end, w.conf) for w in engine_said[key]]
+    else:
+        words = transcriber.transcribe(samples[first - base : last - base], MODEL_SAMPLE_RATE, is_speech=is_speech)
+        for word in words:
+            word.start = round(word.start + start, 2)
+            word.end = round(word.end + start, 2)
+        if engine_said is not None:
+            engine_said[key] = [Word(w.text, w.start, w.end, w.conf) for w in words]
     if cache is not None:
         cache.transcribed_seconds += end - start
         cache.add(start, end, is_speech, words)
