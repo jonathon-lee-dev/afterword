@@ -37,7 +37,7 @@ from app.store.paths import MODELS_DIR
 
 from . import live_wire, pieces
 from .align import assign_speakers, build_turns, coalesce_turns
-from .audio import MODEL_SAMPLE_RATE
+from .audio import MODEL_SAMPLE_RATE, RecordedTrack
 from .offline import block_network
 from .pieces import STRETCH_PADDING_SECONDS as STRETCH_PADDING
 from .voiceprints import MIN_CHECK_SECONDS
@@ -451,6 +451,8 @@ def follow(
     resamplers = {
         name: soxr.ResampleStream(rates[name], MODEL_SAMPLE_RATE, 1, dtype="float32", quality="VHQ") for name in tracks
     }
+    # Every track as the file holds it, so the pipeline need not read the files again after Stop.
+    loaded.recorded = {name: RecordedTrack(rates[name]) for name in names}
     report(
         stage="ready",
         tracks={name: type(track).__name__ for name, track in tracks.items()},
@@ -468,6 +470,9 @@ def follow(
     waiting_since = None
     while True:
         blocks, commands, closed = inbox.take(wait=0.5 if idle else 0.0)
+        for index, samples in blocks:  # all of them, even when the meeting is finished below
+            if index < len(names):
+                loaded.recorded[names[index]].add(samples)
         for command in commands:
             if command.get("do") == "finish":
                 finish = command
