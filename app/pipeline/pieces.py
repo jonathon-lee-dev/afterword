@@ -96,6 +96,11 @@ class ClipCache:
     def add(self, start: float, end: float, is_speech: bool, words: list[Word]) -> None:
         self._clips.append((start, end, is_speech, [Word(w.text, w.start, w.end, w.conf) for w in words]))
 
+    def words(self) -> list[Word]:
+        """Every word found so far, in time order, as fresh copies."""
+        found = [Word(w.text, w.start, w.end, w.conf) for _, _, _, words in self._clips for w in words]
+        return sorted(found, key=lambda w: (w.start, w.end))
+
     def to_json(self) -> dict:
         return {
             "version": _VERSION,
@@ -361,6 +366,35 @@ def save_clips(folder: Path, track: str, cache: ClipCache) -> None:
 def load_clips(folder: Path, track: str, engine: str) -> ClipCache | None:
     data = _read_json(live_dir(folder) / f"{track}.clips.json")
     return ClipCache.from_json(data, engine) if data else None
+
+
+DRAFT_FILE = "draft.json"
+
+
+def save_draft(folder: Path, turns: list) -> None:
+    """The transcript so far, for the app to show while the meeting is processed: each turn's start
+    and end, its track, the speaker as the first speaker pass has them, and its words."""
+    rows = [
+        {"start": t.start, "end": t.end, "track": t.track, "speaker": t.speaker, "text": t.text}
+        for t in sorted(turns, key=lambda t: (t.start, t.end))
+    ]
+    text = json.dumps({"version": _VERSION, "turns": rows}, ensure_ascii=False)
+    _write(live_dir(folder) / DRAFT_FILE, lambda file: file.write(text.encode("utf-8")))
+
+
+def load_draft(folder: Path) -> list[dict] | None:
+    """The turns `save_draft` wrote, or None if there are none to show."""
+    data = _read_json(live_dir(folder) / DRAFT_FILE)
+    try:
+        if not data or data["version"] != _VERSION:
+            return None
+        return [
+            {"start": float(row["start"]), "end": float(row["end"]), "track": str(row["track"]),
+             "speaker": str(row["speaker"]), "text": str(row["text"])}
+            for row in data["turns"]
+        ]  # fmt: skip
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def save_single(folder: Path, track: str, transcript: PauseCutTranscript, engine: str) -> None:
