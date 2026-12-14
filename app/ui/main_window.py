@@ -1,4 +1,4 @@
-"""The main window: the sidebar (look, meetings, processing, settings) and the record and transcript views."""
+"""The main window: the rail (Meetings, People, the look, Settings), the calendar, the meetings and processing, and the view of the one picked."""
 
 import json
 import sys
@@ -21,8 +21,6 @@ from PySide6.QtGui import (
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication,
-    QBoxLayout,
-    QButtonGroup,
     QCheckBox,
     QFrame,
     QHBoxLayout,
@@ -50,10 +48,12 @@ from app.store.db import Database, Meeting
 from app.store.paths import DB_FILE, MEETING_JSON, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir
 from app.store.transcript import MeetingTranscript
 
-from . import meeting_list, plain_tip, teams_naming, theme
+from . import meeting_list, plain_tip, rail, teams_naming, theme
+from .meeting_preview import MeetingPreview
 from .badges import badge_width, draw_badge
 from .process_dialog import ask_to_process
 from .processing import ProcessingView
+from .rail import Rail
 from .record_view import COUNT_PROMPTS, MODE_LABELS, RecordView, parse_speaker_count
 from .pending_view import PendingView
 from .people_view import PeopleView
@@ -134,6 +134,9 @@ TRAY_HINT_SETTING = "tray_hint_shown"
 NARROW_BELOW = 720
 SHORT_BELOW = 640  # a window shorter than this keeps the sidebar's processing panel brief
 SIDEBAR_WIDTH, SIDEBAR_MAX = 272, 380
+# From this width the calendar sits in its own column left of the meetings, as in Outlook; below
+# it, the calendar button beside the search opens it instead.
+CALENDAR_PANE_FROM = 1240  # the rail, the calendar, the meetings, and a preview wide enough for two columns of cards
 _NO_LIMIT = 16_777_215  # Qt's "no maximum size"
 
 _DETAILS = Qt.ItemDataRole.UserRole + 1  # (first line, second line, status, status text) for the list's drawing
@@ -432,23 +435,17 @@ class MainWindow(QMainWindow):
         self._server_check: _ServerCheck | None = None
         self._server_message = ""  # why the last meeting is waiting for the server, for its tooltip
 
-        # Sidebar, top to bottom: the look, the app's name and New recording, the meetings, processing, settings.
-        self._theme_buttons = {theme.LIGHT: QPushButton("Light"), theme.DARK: QPushButton("Dark")}
-        looks = QButtonGroup(self)
-        switch = QHBoxLayout()
-        switch.setSpacing(0)
-        for (name, button), edge in zip(self._theme_buttons.items(), ("left", "right")):
-            button.setCheckable(True)
-            button.setProperty("segmented", "true")
-            button.setProperty("seg", edge)
-            button.setToolTip(f"Use the {name} look")
-            button.clicked.connect(lambda _=False, n=name: self.set_theme(n))
-            looks.addButton(button)
-            switch.addWidget(button)
-        switch.addStretch()
-        self._theme_buttons[theme.current()].setChecked(True)
+        # The rail down the left edge, as in Outlook: Meetings and People, then the look and Settings.
+        self._rail = Rail()
+        self._rail.meetings.clicked.connect(self.show_meetings)
+        self._rail.people.clicked.connect(self.show_people)
+        self._rail.look.clicked.connect(self._switch_look)
+        self._rail.settings.clicked.connect(self.open_settings)
+        self._people, self._settings = self._rail.people, self._rail.settings
+        self._view_before_people: tuple[QWidget | None, str | None] = (None, None)  # where Meetings goes back to
 
-        name = QLabel("Afterword")
+        # Sidebar, top to bottom: the heading and New recording, finding a meeting, the meetings, processing.
+        name = QLabel("Meetings")
         name.setProperty("role", "appname")
         self._new = QPushButton("New recording")
         self._new.setProperty("kind", "primary")
@@ -458,9 +455,6 @@ class MainWindow(QMainWindow):
         head.addStretch()
         head.addWidget(self._new)
 
-        caption = QLabel("MEETINGS")
-        caption.setProperty("role", "caption")
-        caption.setFont(theme.spaced_capitals(caption.font()))
         # Find a meeting: by words (subject, attendees, kind, date), or by the days picked on a calendar.
         self._search = QLineEdit()
         self._search.setPlaceholderText("Search meetings")
@@ -474,6 +468,7 @@ class MainWindow(QMainWindow):
         self._dates.setToolTip("Show the meetings of a day, a week or a month")
         self._dates.clicked.connect(self._open_dates)
         self._dates_shown: meeting_list.DateRange | None = None  # the days the list is cut down to
+        self._pane_turned_to: object = ()  # the dates the pane's calendar last turned its page for; () for none yet
         self._meeting_days: set = set()  # the days with a meeting, for the calendar's dots
         self._date_popup: meeting_list.DatePopup | None = None  # made the first time it opens
         self._shown_dates = QPushButton()  # names the days shown; clicking it shows them all again
@@ -501,6 +496,12 @@ class MainWindow(QMainWindow):
         self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._list.viewport().setAttribute(Qt.WidgetAttribute.WA_Hover)
         self._list.itemClicked.connect(self._meeting_clicked)
+        self._list.itemDoubleClicked.connect(self._meeting_double_clicked)
+        # Enter opens the selected meeting's transcript, as a double-click does.
+        for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            enter = QShortcut(QKeySequence(key), self._list)
+            enter.setContext(Qt.ShortcutContext.WidgetShortcut)
+            enter.activated.connect(self._open_current)
         # Each meeting's "⋯" button opens its menu; the list's viewport handles the clicks on it.
         self._list.viewport().setMouseTracking(True)
         self._list.viewport().installEventFilter(self)
@@ -511,13 +512,6 @@ class MainWindow(QMainWindow):
         self.processing_view = ProcessingView()
         self.processing_view.finished.connect(self._processing_finished)
         self.processing_view.server_unavailable.connect(self._waiting_for_server)
-        self._people = QPushButton("People")
-        self._people.setProperty("kind", "ghost")
-        self._people.setToolTip("The people the app knows, and their saved voices")
-        self._people.clicked.connect(self.show_people)
-        self._settings = QPushButton("Settings")
-        self._settings.setProperty("kind", "ghost")
-        self._settings.clicked.connect(self.open_settings)
 
         self._side = QFrame()
         self._side.setObjectName("sidebar")
@@ -525,20 +519,12 @@ class MainWindow(QMainWindow):
         side_layout = QVBoxLayout(self._side)
         side_layout.setContentsMargins(12, 14, 12, 12)
         side_layout.setSpacing(12)
-        side_layout.addLayout(switch)
         side_layout.addLayout(head)
-        side_layout.addWidget(caption)
         side_layout.addLayout(find)
         side_layout.addWidget(self._shown_dates, 0, Qt.AlignmentFlag.AlignLeft)
         side_layout.addWidget(self._no_match)
         side_layout.addWidget(self._list, 1)
         side_layout.addWidget(self.processing_view)
-        # One above the other; side by side in a short window, where the meetings need the room.
-        self._side_buttons = QBoxLayout(QBoxLayout.Direction.TopToBottom)
-        self._side_buttons.setSpacing(side_layout.spacing())
-        self._side_buttons.addWidget(self._people)
-        self._side_buttons.addWidget(self._settings)
-        side_layout.addLayout(self._side_buttons)
 
         self.record_view = RecordView(self.db)
         self.record_view.recording_started.connect(self._recording_started)
@@ -552,37 +538,45 @@ class MainWindow(QMainWindow):
         self.transcript_view.teams_names_requested.connect(lambda folder: self.name_from_teams(folder, asked=True))
         self.pending_view = PendingView()  # a meeting with no transcript yet: being processed, or waiting its turn
         self.people_view = PeopleView(self.db, self._data_dir, lambda: self.record_view.is_recording)
+        # A processed meeting at a glance: its summary, with the transcript a click away.
+        self.meeting_preview = MeetingPreview(self.db, self.ai)
+        self.meeting_preview.open_transcript.connect(self.open_transcript)
         self.processing_view.progress.connect(self._processing_progress)
         self._stack = QStackedWidget()
-        for view in (self.record_view, self.transcript_view, self.pending_view, self.people_view):
+        for view in (self.record_view, self.transcript_view, self.pending_view, self.people_view, self.meeting_preview):
             self._stack.addWidget(view)
 
-        # Shown only in a narrow window, where the sidebar and the view take turns.
-        self._back = QPushButton("Meetings")
-        self._back.setProperty("kind", "ghost")
-        self._back.clicked.connect(self.show_sidebar)
-        self._back_bar = QFrame()
-        self._back_bar.setObjectName("bar")
-        back_layout = QHBoxLayout(self._back_bar)
-        back_layout.setContentsMargins(12, 8, 12, 8)
-        back_layout.addWidget(self._back)
-        back_layout.addStretch()
+        # The calendar's own column, in a wide window: the month, and which meetings to show.
+        self._calendar_pane = meeting_list.CalendarPane({key: label.split(" (")[0] for key, label in MODE_LABELS.items()})
+        self._calendar_pane.picked.connect(self.show_dates)
+        self._calendar_pane.filters_changed.connect(self.refresh_meetings)
+
+        # In a narrow window the sidebar and the view take turns; the rail's Meetings brings the sidebar back.
         self._content = QWidget()
         content_layout = QVBoxLayout(self._content)
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(0)
-        content_layout.addWidget(self._back_bar)
         content_layout.addWidget(self._stack, 1)
 
         splitter = QSplitter()
         splitter.setHandleWidth(1)
         splitter.setChildrenCollapsible(False)
+        splitter.addWidget(self._calendar_pane)
         splitter.addWidget(self._side)
         splitter.addWidget(self._content)
         splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
-        splitter.setSizes([SIDEBAR_WIDTH, 1280 - SIDEBAR_WIDTH])
-        self.setCentralWidget(splitter)
+        splitter.setStretchFactor(1, 0)
+        splitter.setStretchFactor(2, 1)
+        pane = meeting_list.CalendarPane.WIDTH
+        splitter.setSizes([pane, SIDEBAR_WIDTH, 1280 - rail.WIDTH - SIDEBAR_WIDTH - pane])
+        # The rail stays put, outside the splitter: it is never dragged narrower or wider.
+        central = QWidget()
+        central_layout = QHBoxLayout(central)
+        central_layout.setContentsMargins(0, 0, 0, 0)
+        central_layout.setSpacing(0)
+        central_layout.addWidget(self._rail)
+        central_layout.addWidget(splitter, 1)
+        self.setCentralWidget(central)
 
         # Fit the screen it opens on: a small laptop or a tablet gets a smaller window, never one that hangs off the edge.
         self.setMinimumSize(360, 480)
@@ -602,20 +596,20 @@ class MainWindow(QMainWindow):
         """Switch between the light and the dark look, and remember the choice."""
         theme.apply(QApplication.instance(), name)
         self.db.set_setting(theme.THEME_SETTING, theme.current())
-        self._theme_buttons[theme.current()].setChecked(True)
+        self._rail.restyle()
         self._refresh_icons()
         self.transcript_view.restyle()  # its icon, and its row and name colours, belong to the look
         self.people_view.restyle()
+        self.meeting_preview.restyle()
+        self._calendar_pane.picker.calendar.restyle()
+
+    def _switch_look(self) -> None:
+        self.set_theme(theme.LIGHT if theme.current() == theme.DARK else theme.DARK)
 
     def _refresh_icons(self) -> None:
-        self._theme_buttons[theme.LIGHT].setIcon(theme.icon("sun", "ink_2", checked="accent_ink"))
-        self._theme_buttons[theme.DARK].setIcon(theme.icon("moon", "ink_2", checked="accent_ink"))
         self._new.setIcon(theme.icon("plus", "on_accent"))
         self._search_icon.setIcon(theme.icon("search", "muted"))
         self._dates.setIcon(theme.icon("calendar", "accent_ink" if self._dates_shown else "ink_2"))
-        self._people.setIcon(theme.icon("user"))
-        self._settings.setIcon(theme.icon("settings"))
-        self._back.setIcon(theme.icon("back"))
 
     # Fitting the window
 
@@ -625,20 +619,48 @@ class MainWindow(QMainWindow):
 
     def _apply_layout(self) -> None:
         narrow = self.width() < NARROW_BELOW
-        self._back_bar.setVisible(narrow)
+        # The calendar's column goes with the meetings: beside a transcript or the People page, which
+        # need the width, the calendar button opens it instead.
+        browsing = self._stack.currentWidget() in (self.record_view, self.meeting_preview, self.pending_view)
+        wide = self.width() >= CALENDAR_PANE_FROM and browsing
+        self._calendar_pane.setVisible(wide)
+        self._dates.setVisible(not wide)  # the pane's calendar is always in view
         self._side.setMaximumWidth(_NO_LIMIT if narrow else SIDEBAR_MAX)
         self._side.setVisible(not narrow or self._show_side)
         self._content.setVisible(not narrow or not self._show_side)
-        short = self.height() < SHORT_BELOW
-        self.processing_view.set_compact(short)
-        direction = QBoxLayout.Direction.LeftToRight if short else QBoxLayout.Direction.TopToBottom
-        if self._side_buttons.direction() != direction:
-            self._side_buttons.setDirection(direction)
+        if self._rail.compact != narrow:
+            self._rail.set_compact(narrow)
+        # People is lit while its page is in front, even in a narrow window showing the meetings over it.
+        self._rail.show_page(self._stack.currentWidget() is self.people_view and not (narrow and self._show_side))
+        self.processing_view.set_compact(self.height() < SHORT_BELOW)
 
     def show_sidebar(self) -> None:
         """In a narrow window, bring the sidebar back in front of the view."""
         self._show_side = True
         self._apply_layout()
+
+    def show_meetings(self) -> None:
+        """The rail's Meetings: from the People page, back to the meeting that was open before it (or
+        New recording); in a narrow window, the meetings list in front."""
+        if self._stack.currentWidget() is self.people_view:
+            view, folder = self._view_before_people
+            meeting = self._meeting_for(folder) if folder else None
+            if meeting is None:
+                self.show_record()
+            elif view is self.transcript_view and self._showing(folder):
+                self._selected_id = meeting.id
+                self.refresh_meetings()
+                self._show_view(self.transcript_view)
+            elif (Path(folder) / TRANSCRIPT_JSON).is_file():
+                self.open_preview(folder)
+            elif folder == self._processing_folder or folder in self._queue:
+                self.open_pending(folder)
+            else:
+                self.show_record()
+        if self.width() < NARROW_BELOW:
+            self.show_sidebar()
+        else:
+            self._apply_layout()
 
     def _show_view(self, view: QWidget) -> None:
         self._show_side = False
@@ -653,7 +675,9 @@ class MainWindow(QMainWindow):
         moving = waiting_for_server = False
         now = meeting_list.today()
         query = self._search.text().strip()
-        filtering = bool(query) or self._dates_shown is not None
+        pane = self._calendar_pane
+        hidden_kinds, attention_only = pane.hidden_kinds(), pane.attention_only()
+        filtering = bool(query) or self._dates_shown is not None or pane.filtering()
         meetings = self.db.meetings()
         self._meeting_days = {when.date() for when in map(meeting_list.started, meetings) if when}
         groups: dict[str, list] = {}  # by heading, in the order they first come: newest first
@@ -670,6 +694,8 @@ class MainWindow(QMainWindow):
             kind, words = meeting_kind(meeting), STATUS_TEXT.get(status, status)
             if filtering and not (
                 meeting_list.in_range(meeting, self._dates_shown)
+                and meeting.mode not in hidden_kinds
+                and not (attention_only and status in QUIET_STATUSES)
                 and meeting_list.matches(query, meeting_list.search_text(meeting, info, kind, words))
             ):
                 continue
@@ -708,6 +734,10 @@ class MainWindow(QMainWindow):
                     self._list.setCurrentItem(item)
 
         self._no_match.setVisible(filtering and not groups)
+        # The pane's calendar marks the days with meetings, and the days shown; its page turns only when they change.
+        turn = self._pane_turned_to != self._dates_shown
+        self._pane_turned_to = self._dates_shown
+        pane.picker.show_days(self._meeting_days, self._dates_shown, turn_page=turn)
         self._shown_dates.setVisible(self._dates_shown is not None)
         if self._dates_shown is not None:
             words = meeting_list.range_words(self._dates_shown)
@@ -875,7 +905,7 @@ class MainWindow(QMainWindow):
         if meeting is None:
             return
         if (Path(meeting.folder) / TRANSCRIPT_JSON).is_file():
-            self.open_transcript(meeting.folder)
+            self.open_preview(meeting.folder)  # its summary at a glance; a double-click opens the transcript
         elif meeting.folder == self._processing_folder or meeting.folder in self._queue:
             self.open_pending(meeting.folder)  # no transcript yet: show where it has got to
         elif meeting.status == "recording" and self.record_view.is_recording:
@@ -886,7 +916,44 @@ class MainWindow(QMainWindow):
             if ok:
                 self.process(meeting.folder)
 
+    def _meeting_double_clicked(self, item: QListWidgetItem) -> None:
+        meeting = self._meeting(item.data(Qt.ItemDataRole.UserRole)) if item.data(_HEADING) is None else None
+        if meeting is not None and (Path(meeting.folder) / TRANSCRIPT_JSON).is_file():
+            self.open_transcript(meeting.folder)
+
+    def _open_current(self) -> None:
+        """Enter in the list: a meeting with a transcript opens it; a heading folds or opens its group."""
+        item = self._list.currentItem()
+        if item is None:
+            return
+        if item.data(_HEADING) is not None:
+            self._toggle_group(item.data(_HEADING))
+        else:
+            self._meeting_double_clicked(item)
+
     # Views
+
+    def open_preview(self, folder: str) -> None:
+        """Show a processed meeting at a glance: its details, who spoke and its summary."""
+        meeting = self._meeting_for(folder)
+        if meeting is None:
+            return
+        info = meeting_list.meeting_info(folder)
+        kind = meeting_kind(meeting)
+        when = meeting_when(meeting)
+        title = info.subject or (f"{kind} meeting" if kind else when)
+        details = " · ".join(part for part in (when, kind if info.subject else "", meeting_list.short_length(info.duration)) if part)
+        self.meeting_preview.show_meeting(folder, title, details)
+        self._selected_id = meeting.id
+        # Select its row without rebuilding the list: a rebuild between the two clicks of a
+        # double-click would lose the row, and the double-click with it.
+        row = next((self._list.item(i) for i in range(self._list.count())
+                    if self._list.item(i).data(Qt.ItemDataRole.UserRole) == meeting.id), None)
+        if row is not None:
+            self._list.setCurrentItem(row)
+        else:
+            self.refresh_meetings()  # in a folded group, or hidden by the search
+        self._show_view(self.meeting_preview)
 
     def show_record(self) -> None:
         self._selected_id = None
@@ -923,6 +990,10 @@ class MainWindow(QMainWindow):
 
     def show_people(self) -> None:
         """Open the People page: who the app knows, and their saved voices."""
+        current = self._stack.currentWidget()
+        if current is not self.people_view:
+            meeting = self._meeting(self._selected_id) if self._selected_id is not None else None
+            self._view_before_people = (current, meeting.folder if meeting else None)
         self._selected_id = None
         self._list.setCurrentRow(-1)
         self.people_view.refresh()  # a voice named in a transcript since it was last open is there now
