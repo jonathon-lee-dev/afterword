@@ -72,8 +72,8 @@
   },
   "community-1-diarize-fast": {
    "what": "Another session's separate build of the same idea, made the same day: voice network once per window (11 windows at a time), both networks on ONNX Runtime, in app/pipeline/diarize_fast.py.",
-   "status": "Committed on the local branch faster-speaker-separation (bfa1591), 10 Dec 2026. Not merged. Its author reported identical segments on all three recordings.",
-   "to_run_again": "`git checkout faster-speaker-separation`, then `python scripts/bench_diarizer.py <folder>`. On that branch `AFTERWORD_DIARIZER=classic` runs pyannote unchanged."
+   "status": "Committed on the local branch faster-speaker-separation (bfa1591), 10 Dec 2026, and never merged. Its author reported identical segments on all three recordings. The branch was deleted on 14 Dec 2026: community-1-onnx-step-0.1, the build in the app, does the same and more (it also skips windows with no speech and checks each converted network against PyTorch), and took as long on the hour (562 s against 558 s). Its one difference, 11 windows at a time through the voice network, gained nothing.",
+   "to_run_again": "Not possible: the branch and its commit were deleted on 14 Dec 2026. `Diarizer(models_dir)` runs the equivalent build in the app."
   },
   "community-1-onnx-step-0.2": {
    "what": "As above, with a window every 2 seconds instead of every second.",
