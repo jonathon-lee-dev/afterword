@@ -24,7 +24,7 @@ from app.store.transcript import MeetingTranscript
 from app.ui import export_dialog as export_module
 from app.ui import main_window as main_module
 from app.ui.process_dialog import ProcessDialog, length_text
-from app.ui.processing import describe, estimate_text, pipeline_python, recording_seconds
+from app.ui.processing import ProcessingView, describe, estimate_text, pipeline_python, recording_seconds
 from app.ui.record_view import (
     COUNT_WHEN_NEEDED_SETTING,
     SHORT_MEETING_SECONDS,
@@ -373,36 +373,149 @@ def test_the_speaker_model_and_the_faster_voiceprint_check_are_chosen_in_setting
     assert not again._nemotron.isChecked() and not again._fast_prints.isChecked()
 
 
-def test_recording_hands_its_sound_to_the_live_worker_and_waits_for_it_on_stop(window, monkeypatch):
-    class Live:
-        def __init__(self):
-            self.events, self.blocks = [], 0
+class _Live:
+    """Stands in for the live worker's feed (LiveFeed)."""
 
-        def start(self, rates):
-            self.events.append(("start", rates))
-            return True
+    def __init__(self, folder=None, finishes=True):
+        self.events, self.blocks, self.finishes, self.running = [], 0, finishes, True
+        self.log_path = Path(folder) / "worker.log" if folder else None
 
-        def tap(self, track):
-            return lambda frames: setattr(self, "blocks", self.blocks + 1)
+    def start(self, rates):
+        self.events.append(("start", rates))
+        return True
 
-        def close(self):
-            self.events.append("close")
+    def tap(self, track):
+        return lambda frames: setattr(self, "blocks", self.blocks + 1)
 
-        def wait(self):
-            self.events.append("wait")
+    def recording_stopped(self):
+        self.events.append("stopped")
 
+    def finish(self, db_path):
+        self.events.append(("finish", db_path))
+        return self.finishes
+
+    def close(self):
+        self.events.append("close")
+
+    def wait(self):
+        self.events.append("wait")
+
+    def kill(self):
+        self.events.append("kill")
+        self.running = False
+
+    def says(self, *lines):
+        with open(self.log_path, "a", encoding="utf-8") as log:
+            log.writelines(line + "\n" for line in lines)
+
+
+def test_recording_hands_its_sound_to_the_live_worker_and_lets_it_go_when_the_meeting_must_wait(window, monkeypatch):
     made = []
     monkeypatch.setattr(
-        record_module, "live_feed", lambda db, folder, mode, engine: made.append((Live(), mode, engine)) or made[-1][0]
+        record_module, "live_feed", lambda db, folder, mode, engine: made.append((_Live(), mode, engine)) or made[-1][0]
     )
-    monkeypatch.setattr(window, "process", lambda folder: None)
+    monkeypatch.setattr(window, "process", lambda folder: None)  # as when another meeting is being processed
     window.record_view.start()
     window.record_view.stop()
 
     (live, mode, engine), = made
     assert (mode, engine) == ("own-laptop", "parakeet")
-    assert live.events == [("start", {"mic": 48_000, "system": 48_000}), "close", "wait"]
+    assert live.events == [("start", {"mic": 48_000, "system": 48_000}), "stopped", "close", "wait"]
     assert live.blocks >= 2  # each fake device delivers one block when it starts
+    assert window.record_view.take_worker(window.record_view._folder) is None
+
+
+def test_the_live_worker_is_handed_on_to_finish_the_meeting_it_recorded(window, monkeypatch):
+    made, started = [], []
+    monkeypatch.setattr(record_module, "live_feed", lambda db, folder, mode, engine: made.append(_Live()) or made[-1])
+    monkeypatch.setattr(window.processing_view, "start", lambda *given: started.append(given))
+    window.record_view.start()
+    folder = str(window.record_view._folder)
+    window.record_view.stop()
+
+    (live,) = made
+    ((processed, db_path, _, worker),) = started
+    assert processed == folder and worker is live
+    assert live.events[1:] == ["stopped"]  # not closed: it is the processing panel's now
+    assert window.record_view.take_worker(folder) is None  # and it is handed on once
+
+
+@pytest.fixture
+def panel(qapp):
+    """A processing panel of its own, and what it reports when a meeting is finished."""
+    view = ProcessingView()
+    view.results = []
+    view.finished.connect(lambda *result: view.results.append(result))
+    yield view
+    view._timer.stop()
+    view._worker_timer.stop()
+    view.deleteLater()
+
+
+def test_the_processing_panel_follows_a_live_worker_that_finishes_the_meeting(panel, tmp_path, monkeypatch):
+    monkeypatch.setattr(panel, "_start_process", lambda: pytest.fail("a second program was started"))
+    results = panel.results
+    live = _Live(tmp_path)
+    live.says('{"stage": "saved"}', '{"stage": "error", "message": "from during the meeting"}')
+
+    panel.start(str(tmp_path), tmp_path / "app.db", "Board meeting", live)
+    assert panel.is_running and live.events == [("finish", tmp_path / "app.db")]
+    panel._poll_worker()
+    assert panel.stage == "Starting…" and not results  # what it said during the meeting is not progress
+
+    live.says('{"stage": "stopped"}', '{"stage": "diarize", "track": "mic"}', "a warning from a library")
+    panel._poll_worker()
+    assert panel.stage == "Working out who spoke when (the longest step)…"
+    with open(live.log_path, "a", encoding="utf-8") as log:
+        log.write('{"stage": "transcr')  # a line caught half written
+    panel._poll_worker()
+    live.says('ibe", "track": "mic"}')
+    panel._poll_worker()
+    assert panel.stage == "Turning speech into text…" and not results
+
+    live.says('{"stage": "done", "transcript": "transcript.json"}')
+    panel._poll_worker()
+    assert results == [(str(tmp_path), True, "")]
+    assert not panel.is_running and not panel.isVisible()
+    assert "kill" not in live.events  # it exits by itself
+
+
+def test_the_processing_panel_reports_what_a_live_worker_could_not_do(panel, tmp_path):
+    live, results = _Live(tmp_path), panel.results
+    live.says('{"stage": "ready"}')
+    panel.start(str(tmp_path), tmp_path / "app.db", "", live)
+    live.says('{"stage": "load", "track": "mic"}', '{"stage": "error", "message": "No recording found"}')
+    panel._poll_worker()
+    assert results == [(str(tmp_path), False, "No recording found")] and not panel.is_running
+
+
+def test_the_pipeline_takes_over_when_the_live_worker_is_not_there_or_goes_part_way(panel, tmp_path, monkeypatch):
+    started, results = [], panel.results
+    monkeypatch.setattr(panel, "_start_process", lambda: started.append(list(live.events)))
+
+    # Not there to ask: it is let go, and waited for, before the pipeline starts.
+    live = _Live(tmp_path, finishes=False)
+    panel.start(str(tmp_path), tmp_path / "app.db", "", live)
+    assert started == [[("finish", tmp_path / "app.db"), "close", "wait"]]
+    assert panel._worker is None
+
+    # Asked, and then gone without saying it was done.
+    live = _Live(tmp_path)
+    panel.start(str(tmp_path), tmp_path / "app.db", "", live)
+    live.says('{"stage": "diarize", "track": "mic"}')
+    panel._poll_worker()
+    assert len(started) == 1 and panel.is_running
+    live.running = False
+    panel._poll_worker()
+    assert len(started) == 2 and panel._worker is None and not results
+
+
+def test_quitting_stops_a_live_worker_that_is_finishing_a_meeting(panel, tmp_path):
+    live, results = _Live(tmp_path), panel.results
+    live.says('{"stage": "ready"}')
+    panel.start(str(tmp_path), tmp_path / "app.db", "", live)
+    panel.cancel()
+    assert live.events[-1] == "kill" and not panel.is_running and not results
 
 
 def test_the_smaller_speech_model_is_chosen_in_settings_and_kept_with_each_meeting(window, monkeypatch):

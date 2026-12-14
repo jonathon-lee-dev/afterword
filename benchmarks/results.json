@@ -124,6 +124,11 @@
    "what": "As nemotron-two-pass-in-app-fast-voiceprints, with the second speaker pass stopped early. The first pass has met a speaker once it has heard 2 seconds of them; the second pass reads on until two 27-second pieces in a row, both starting after the first pass had met everyone, match the first pass to within half a second, and the first pass's labels are used from there on (second_pass in app/pipeline/nemotron.py). If they never match it reads to the end, as before.",
    "status": "The default from version 0.2.15. Tested 14 Dec 2026 (its runs are stamped 13 Dec, the date in UTC) and merged the same day (pull request 53). On the hour recording the second pass reads 18 of 61 minutes and the wait after Stop falls from 145 s to 77 s; wrongly labelled words 15 instead of 26. No change on the two 2-minute recordings.",
    "to_run_again": "From version 0.2.15: `python scripts/bench.py <folder copy> --no-live`. finish_saved.py in test-data/benchmark-runs/2026-12-14-shorter-second-pass/scripts finishes the hour from the during-meeting work saved beside it, without replaying it. To go back to the full second pass, set MATCHING_PIECES in app/pipeline/nemotron.py higher than any recording has pieces."
+  },
+  "live-worker-finishes-the-meeting": {
+   "what": "As nemotron-short-second-pass, and the live worker is not closed when the recording stops. It is told, finishes what it can, saves, and waits up to 5 minutes with its models in memory; when the app asks, it runs the pipeline itself at normal priority with those models (`finish` in app/pipeline/live.py, `Loaded` in app/pipeline/run.py), so nothing is loaded twice. The processing panel reads its progress from the worker's log and starts the usual program if the worker has gone or goes part way.",
+   "status": "Trial, 14 Dec 2026, on branch keep-worker-after-stop, with a pull request opened the same day. Wait after Stop, kept worker against a new program on the same live work: Teams call 8.7 s against 19.2 s; 2-minute board room 11.6 s against 21.1 s; hour board room 70.6 s against 79 s. Transcripts identical, times included. The worker's memory (3.5 to 4.1 GB) is held until it has finished instead of being freed and loaded again.",
+   "to_run_again": "On branch keep-worker-after-stop (or main once it is merged), with PYTHONPATH on that tree: `python play_keep.py <test-data folder> <work folder>`, from test-data/benchmark-runs/2026-12-14-keep-worker-after-stop/scripts. It plays the recording at meeting speed (61 minutes for the hour), has the worker finish it, then runs a new program on the same live work. play_panel.py beside it does the same through the app's processing panel."
   }
  },
  "runs": [
@@ -11213,6 +11218,1837 @@
     "Stopping at 1088 s scores slightly better than reading to the end: the full second pass makes two small mistakes late on (near 2530 s and 2580 s) that the first pass does not.",
     "On the two 2-minute recordings the passes differ for 0.1 s and 0.5 s in all, and the second pass stops one piece before the end.",
     "Scripts, saved scores and the output are in test-data/benchmark-runs/2026-12-14-shorter-second-pass."
+   ]
+  },
+  {
+   "id": "2026-12-13-01-teams-call-meeting-finished-by-its-live-worker-kept-after-stop",
+   "kind": "pipeline",
+   "name": "Meeting finished by its live worker, kept after Stop",
+   "solution": "live-worker-finishes-the-meeting",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "71209f1",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-13T23:22:46+00:00",
+   "app_version": "0.2.15",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "system": {
+       "passes": 2,
+       "first_pass_done_before": 108.8,
+       "second_pass_seconds": 108.8,
+       "speakers_first_pass": 3,
+       "speakers": 3
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 4.4,
+    "voiceprints": 2.2,
+    "transcribe": 1.0,
+    "total": 8.4
+   },
+   "times_recording_length": 0.068,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "transcribed_before_seconds": 119.0,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 0,
+     "checked_before_segments": 14,
+     "speakers_detected": 3,
+     "transcribed_before_seconds": 103.3,
+     "words": 198,
+     "segments": 21,
+     "der_percent": {
+      "no_collar": {
+       "der": 1.76,
+       "missed": 1.11,
+       "false_alarm": 0.65,
+       "confusion": 0.0
+      },
+      "collar_0.25": {
+       "der": 0.0,
+       "missed": 0.0,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 3.95,
+    "errors": 13,
+    "reference_words": 329,
+    "wrong": 9,
+    "missing": 2,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 320,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.0,
+     "wrong_words": 0
+    }
+   },
+   "peak_memory_gb": 3.63,
+   "raw": "test-data/benchmark-runs/2026-12-13-01-teams-call-meeting-finished-by-its-live-worker-kept-after-stop",
+   "notes": [
+    "Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed.",
+    "Processor cores busy with other programs: 0.7 before the recording, 1.0 before the new program's run.",
+    "transformers 5.27.0, PyTorch on the processor.",
+    "Recording played to the live worker at 1.0 x meeting speed. At Stop the worker was told, then asked to finish the meeting; it reported done 8.74 s after Stop and was gone 1.29 s later. Its speech-to-text and voiceprint models stay on the 3 processor threads they were loaded with."
+   ]
+  },
+  {
+   "id": "2026-12-13-01-teams-call-the-same-live-work-finished-by-a-new-program-as-0.2.15-does",
+   "kind": "pipeline",
+   "name": "The same live work finished by a new program, as 0.2.15 does",
+   "solution": "nemotron-short-second-pass",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "71209f1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-13T23:23:12+00:00",
+   "app_version": "0.2.15",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "system": {
+       "passes": 2,
+       "first_pass_done_before": 108.8,
+       "second_pass_seconds": 108.8,
+       "speakers_first_pass": 3,
+       "speakers": 3
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 10.9,
+    "voiceprints": 1.9,
+    "transcribe": 4.0,
+    "total": 17.5
+   },
+   "times_recording_length": 0.142,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "transcribed_before_seconds": 119.0,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 0,
+     "checked_before_segments": 14,
+     "speakers_detected": 3,
+     "transcribed_before_seconds": 103.3,
+     "words": 198,
+     "segments": 21,
+     "der_percent": {
+      "no_collar": {
+       "der": 1.76,
+       "missed": 1.11,
+       "false_alarm": 0.65,
+       "confusion": 0.0
+      },
+      "collar_0.25": {
+       "der": 0.0,
+       "missed": 0.0,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 3.95,
+    "errors": 13,
+    "reference_words": 329,
+    "wrong": 9,
+    "missing": 2,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 320,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.0,
+     "wrong_words": 0
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-13-01-teams-call-the-same-live-work-finished-by-a-new-program-as-0.2.15-does",
+   "notes": [
+    "Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed.",
+    "Processor cores busy with other programs: 0.7 before the recording, 1.0 before the new program's run.",
+    "transformers 5.27.0, PyTorch on the processor.",
+    "The comparison for the kept worker: a copy of the recording and of the live work that worker saved, processed by `python -m app.pipeline`. From start to exit it took 19.2 s."
+   ]
+  },
+  {
+   "id": "2026-12-14-live-worker-kept-after-stop-01-teams-call",
+   "when": "2026-12-14T00:36:58+00:00",
+   "kind": "live-worker",
+   "name": "Live worker kept after Stop: 01-teams-call",
+   "solution": "live-worker-finishes-the-meeting",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "71209f1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "play_keep.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, tells the worker the recording has stopped, asks it to finish the meeting and times Stop to its 'done'. It then copies the recording and the live work that worker saved to a clean folder, runs `python -m app.pipeline` on it (what the app did before), and compares the two transcripts.",
+   "results": {
+    "recording_seconds": 123.2,
+    "played_at_speed": 1.0,
+    "stop_to_done_seconds_kept_worker": 8.74,
+    "start_to_exit_seconds_new_program": 19.2,
+    "seconds_saved": 10.5,
+    "stage_seconds_kept_worker": {
+     "load": 0.2,
+     "diarize": 4.4,
+     "voiceprints": 2.2,
+     "transcribe": 1.0,
+     "total": 8.4
+    },
+    "stage_seconds_new_program": {
+     "load": 0.2,
+     "diarize": 10.9,
+     "voiceprints": 1.9,
+     "transcribe": 4.0,
+     "total": 17.5
+    },
+    "worker_gone_seconds_after_done": 1.29,
+    "worker_exit_code": 0,
+    "worker_share_of_one_core_during_meeting": 0.83,
+    "worker_peak_memory_gb": 3.63,
+    "sound_dropped": false,
+    "cores_busy_with_other_programs_at_stop": 6.4,
+    "worker_report_at_stop": {
+     "stage": "stopped",
+     "mic": {
+      "transcribed": 119.0,
+      "words": 122
+     },
+     "system": {
+      "speakers_scored": 108.8,
+      "transcribed": 103.3,
+      "pieces": 30,
+      "voiceprints": 14
+     }
+    },
+    "word_errors_kept_worker": 13,
+    "word_errors_new_program": 13,
+    "wrong_speaker_words_kept_worker": 0,
+    "wrong_speaker_words_new_program": 0,
+    "same_transcript": {
+     "turns": [
+      32,
+      32
+     ],
+     "words": [
+      320,
+      320
+     ],
+     "same_speakers_and_text": true,
+     "same_with_times": true,
+     "turns_that_differ": 0,
+     "same_diarization": true
+    }
+   },
+   "notes": [
+    "Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed.",
+    "Processor cores busy with other programs: 0.7 before the recording, 1.0 before the new program's run.",
+    "transformers 5.27.0, PyTorch on the processor.",
+    "cores_busy_with_other_programs_at_stop is every program on the PC over the second before Stop, the worker itself included (it is still working through the last of the recording then); the figure before the recording is the one that shows what else was running."
+   ]
+  },
+  {
+   "id": "2026-12-13-02-board-room-meeting-finished-by-its-live-worker-kept-after-stop-first-run",
+   "kind": "pipeline",
+   "name": "Meeting finished by its live worker, kept after Stop, first run",
+   "solution": "live-worker-finishes-the-meeting",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "71209f1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-13T23:18:11+00:00",
+   "app_version": "0.2.15",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "mic": {
+       "passes": 2,
+       "first_pass_done_before": 108.8,
+       "second_pass_seconds": 108.8,
+       "speakers_first_pass": 5,
+       "speakers": 5
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 3.5,
+    "voiceprints": 3.3,
+    "transcribe": 4.4,
+    "total": 11.4
+   },
+   "times_recording_length": 0.102,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 0,
+     "checked_before_segments": 19,
+     "speakers_detected": 5,
+     "transcribed_before_seconds": 77.7,
+     "words": 311,
+     "segments": 33,
+     "der_percent": {
+      "no_collar": {
+       "der": 4.27,
+       "missed": 3.79,
+       "false_alarm": 0.49,
+       "confusion": 0.0
+      },
+      "collar_0.25": {
+       "der": 2.71,
+       "missed": 2.71,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 3.79,
+    "errors": 12,
+    "reference_words": 317,
+    "wrong": 9,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.0,
+     "wrong_words": 0
+    }
+   },
+   "peak_memory_gb": 3.42,
+   "raw": "test-data/benchmark-runs/2026-12-13-02-board-room-meeting-finished-by-its-live-worker-kept-after-stop-first-run",
+   "notes": [
+    "Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed.",
+    "Processor cores busy with other programs: 2.9 before the recording, 0.6 before the new program's run.",
+    "transformers 5.27.0, PyTorch on the processor.",
+    "First run of this recording: about 3 processor cores were busy with other programs when the playback began. Repeated on a quiet PC (second run).",
+    "Recording played to the live worker at 1.0 x meeting speed. At Stop the worker was told, then asked to finish the meeting; it reported done 11.75 s after Stop and was gone 1.03 s later. Its speech-to-text and voiceprint models stay on the 3 processor threads they were loaded with."
+   ]
+  },
+  {
+   "id": "2026-12-13-02-board-room-the-same-live-work-finished-by-a-new-program-as-0.2.15-does-first-run",
+   "kind": "pipeline",
+   "name": "The same live work finished by a new program, as 0.2.15 does, first run",
+   "solution": "nemotron-short-second-pass",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "71209f1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-13T23:18:40+00:00",
+   "app_version": "0.2.15",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "mic": {
+       "passes": 2,
+       "first_pass_done_before": 108.8,
+       "second_pass_seconds": 108.8,
+       "speakers_first_pass": 5,
+       "speakers": 5
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 13.7,
+    "voiceprints": 2.9,
+    "transcribe": 6.5,
+    "total": 23.3
+   },
+   "times_recording_length": 0.208,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 0,
+     "checked_before_segments": 19,
+     "speakers_detected": 5,
+     "transcribed_before_seconds": 77.7,
+     "words": 311,
+     "segments": 33,
+     "der_percent": {
+      "no_collar": {
+       "der": 4.27,
+       "missed": 3.79,
+       "false_alarm": 0.49,
+       "confusion": 0.0
+      },
+      "collar_0.25": {
+       "der": 2.71,
+       "missed": 2.71,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 3.79,
+    "errors": 12,
+    "reference_words": 317,
+    "wrong": 9,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.0,
+     "wrong_words": 0
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-13-02-board-room-the-same-live-work-finished-by-a-new-program-as-0.2.15-does-first-run",
+   "notes": [
+    "Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed.",
+    "Processor cores busy with other programs: 2.9 before the recording, 0.6 before the new program's run.",
+    "transformers 5.27.0, PyTorch on the processor.",
+    "First run of this recording: about 3 processor cores were busy with other programs when the playback began. Repeated on a quiet PC (second run).",
+    "The comparison for the kept worker: a copy of the recording and of the live work that worker saved, processed by `python -m app.pipeline`. From start to exit it took 24.7 s."
+   ]
+  },
+  {
+   "id": "2026-12-14-live-worker-kept-after-stop-02-board-room-first-run",
+   "when": "2026-12-14T00:36:58+00:00",
+   "kind": "live-worker",
+   "name": "Live worker kept after Stop: 02-board-room, first run",
+   "solution": "live-worker-finishes-the-meeting",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "71209f1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "play_keep.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, tells the worker the recording has stopped, asks it to finish the meeting and times Stop to its 'done'. It then copies the recording and the live work that worker saved to a clean folder, runs `python -m app.pipeline` on it (what the app did before), and compares the two transcripts.",
+   "results": {
+    "recording_seconds": 112.1,
+    "played_at_speed": 1.0,
+    "stop_to_done_seconds_kept_worker": 11.75,
+    "start_to_exit_seconds_new_program": 24.7,
+    "seconds_saved": 12.9,
+    "stage_seconds_kept_worker": {
+     "load": 0.2,
+     "diarize": 3.5,
+     "voiceprints": 3.3,
+     "transcribe": 4.4,
+     "total": 11.4
+    },
+    "stage_seconds_new_program": {
+     "load": 0.2,
+     "diarize": 13.7,
+     "voiceprints": 2.9,
+     "transcribe": 6.5,
+     "total": 23.3
+    },
+    "worker_gone_seconds_after_done": 1.03,
+    "worker_exit_code": 0,
+    "worker_share_of_one_core_during_meeting": 0.621,
+    "worker_peak_memory_gb": 3.42,
+    "sound_dropped": false,
+    "cores_busy_with_other_programs_at_stop": 3.9,
+    "worker_report_at_stop": {
+     "stage": "stopped",
+     "mic": {
+      "speakers_scored": 108.8,
+      "transcribed": 78.1,
+      "pieces": 32,
+      "voiceprints": 20
+     },
+     "system": {
+      "speakers_scored": 0.0,
+      "transcribed": 0.0,
+      "pieces": 0,
+      "voiceprints": 0
+     }
+    },
+    "word_errors_kept_worker": 12,
+    "word_errors_new_program": 12,
+    "wrong_speaker_words_kept_worker": 0,
+    "wrong_speaker_words_new_program": 0,
+    "same_transcript": {
+     "turns": [
+      27,
+      27
+     ],
+     "words": [
+      311,
+      311
+     ],
+     "same_speakers_and_text": true,
+     "same_with_times": true,
+     "turns_that_differ": 0,
+     "same_diarization": true
+    }
+   },
+   "notes": [
+    "Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed.",
+    "Processor cores busy with other programs: 2.9 before the recording, 0.6 before the new program's run.",
+    "transformers 5.27.0, PyTorch on the processor.",
+    "First run of this recording: about 3 processor cores were busy with other programs when the playback began. Repeated on a quiet PC (second run).",
+    "cores_busy_with_other_programs_at_stop is every program on the PC over the second before Stop, the worker itself included (it is still working through the last of the recording then); the figure before the recording is the one that shows what else was running."
+   ]
+  },
+  {
+   "id": "2026-12-14-02-board-room-meeting-finished-by-its-live-worker-kept-after-stop-second-run-quiet-pc",
+   "kind": "pipeline",
+   "name": "Meeting finished by its live worker, kept after Stop, second run, quiet PC",
+   "solution": "live-worker-finishes-the-meeting",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "71209f1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-14T00:32:59+00:00",
+   "app_version": "0.2.15",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "mic": {
+       "passes": 2,
+       "first_pass_done_before": 108.8,
+       "second_pass_seconds": 108.8,
+       "speakers_first_pass": 5,
+       "speakers": 5
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 3.4,
+    "voiceprints": 3.3,
+    "transcribe": 4.3,
+    "total": 11.1
+   },
+   "times_recording_length": 0.099,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 0,
+     "checked_before_segments": 19,
+     "speakers_detected": 5,
+     "transcribed_before_seconds": 77.7,
+     "words": 311,
+     "segments": 33,
+     "der_percent": {
+      "no_collar": {
+       "der": 4.27,
+       "missed": 3.79,
+       "false_alarm": 0.49,
+       "confusion": 0.0
+      },
+      "collar_0.25": {
+       "der": 2.71,
+       "missed": 2.71,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 3.79,
+    "errors": 12,
+    "reference_words": 317,
+    "wrong": 9,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.0,
+     "wrong_words": 0
+    }
+   },
+   "peak_memory_gb": 3.42,
+   "raw": "test-data/benchmark-runs/2026-12-14-02-board-room-meeting-finished-by-its-live-worker-kept-after-stop-second-run-quiet-pc",
+   "notes": [
+    "Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed.",
+    "Processor cores busy with other programs: 0.9 before the recording, 0.9 before the new program's run.",
+    "transformers 5.27.0, PyTorch on the processor.",
+    "Recording played to the live worker at 1.0 x meeting speed. At Stop the worker was told, then asked to finish the meeting; it reported done 11.56 s after Stop and was gone 1.58 s later. Its speech-to-text and voiceprint models stay on the 3 processor threads they were loaded with."
+   ]
+  },
+  {
+   "id": "2026-12-14-02-board-room-the-same-live-work-finished-by-a-new-program-as-0.2.15-does-second-run-quiet-pc",
+   "kind": "pipeline",
+   "name": "The same live work finished by a new program, as 0.2.15 does, second run, quiet PC",
+   "solution": "nemotron-short-second-pass",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "71209f1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-14T00:33:25+00:00",
+   "app_version": "0.2.15",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "mic": {
+       "passes": 2,
+       "first_pass_done_before": 108.8,
+       "second_pass_seconds": 108.8,
+       "speakers_first_pass": 5,
+       "speakers": 5
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 10.7,
+    "voiceprints": 2.7,
+    "transcribe": 6.2,
+    "total": 19.8
+   },
+   "times_recording_length": 0.177,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 0,
+     "checked_before_segments": 19,
+     "speakers_detected": 5,
+     "transcribed_before_seconds": 77.7,
+     "words": 311,
+     "segments": 33,
+     "der_percent": {
+      "no_collar": {
+       "der": 4.27,
+       "missed": 3.79,
+       "false_alarm": 0.49,
+       "confusion": 0.0
+      },
+      "collar_0.25": {
+       "der": 2.71,
+       "missed": 2.71,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 3.79,
+    "errors": 12,
+    "reference_words": 317,
+    "wrong": 9,
+    "missing": 1,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 311,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.0,
+     "wrong_words": 0
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-14-02-board-room-the-same-live-work-finished-by-a-new-program-as-0.2.15-does-second-run-quiet-pc",
+   "notes": [
+    "Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed.",
+    "Processor cores busy with other programs: 0.9 before the recording, 0.9 before the new program's run.",
+    "transformers 5.27.0, PyTorch on the processor.",
+    "The comparison for the kept worker: a copy of the recording and of the live work that worker saved, processed by `python -m app.pipeline`. From start to exit it took 21.1 s."
+   ]
+  },
+  {
+   "id": "2026-12-14-live-worker-kept-after-stop-02-board-room-second-run-quiet-pc",
+   "when": "2026-12-14T00:36:59+00:00",
+   "kind": "live-worker",
+   "name": "Live worker kept after Stop: 02-board-room, second run, quiet PC",
+   "solution": "live-worker-finishes-the-meeting",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "71209f1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "play_keep.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, tells the worker the recording has stopped, asks it to finish the meeting and times Stop to its 'done'. It then copies the recording and the live work that worker saved to a clean folder, runs `python -m app.pipeline` on it (what the app did before), and compares the two transcripts.",
+   "results": {
+    "recording_seconds": 112.1,
+    "played_at_speed": 1.0,
+    "stop_to_done_seconds_kept_worker": 11.56,
+    "start_to_exit_seconds_new_program": 21.1,
+    "seconds_saved": 9.5,
+    "stage_seconds_kept_worker": {
+     "load": 0.2,
+     "diarize": 3.4,
+     "voiceprints": 3.3,
+     "transcribe": 4.3,
+     "total": 11.1
+    },
+    "stage_seconds_new_program": {
+     "load": 0.2,
+     "diarize": 10.7,
+     "voiceprints": 2.7,
+     "transcribe": 6.2,
+     "total": 19.8
+    },
+    "worker_gone_seconds_after_done": 1.58,
+    "worker_exit_code": 0,
+    "worker_share_of_one_core_during_meeting": 0.513,
+    "worker_peak_memory_gb": 3.42,
+    "sound_dropped": false,
+    "cores_busy_with_other_programs_at_stop": 3.8,
+    "worker_report_at_stop": {
+     "stage": "stopped",
+     "mic": {
+      "speakers_scored": 108.8,
+      "transcribed": 78.1,
+      "pieces": 32,
+      "voiceprints": 20
+     },
+     "system": {
+      "speakers_scored": 0.0,
+      "transcribed": 0.0,
+      "pieces": 0,
+      "voiceprints": 0
+     }
+    },
+    "word_errors_kept_worker": 12,
+    "word_errors_new_program": 12,
+    "wrong_speaker_words_kept_worker": 0,
+    "wrong_speaker_words_new_program": 0,
+    "same_transcript": {
+     "turns": [
+      27,
+      27
+     ],
+     "words": [
+      311,
+      311
+     ],
+     "same_speakers_and_text": true,
+     "same_with_times": true,
+     "turns_that_differ": 0,
+     "same_diarization": true
+    }
+   },
+   "notes": [
+    "Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed.",
+    "Processor cores busy with other programs: 0.9 before the recording, 0.9 before the new program's run.",
+    "transformers 5.27.0, PyTorch on the processor.",
+    "cores_busy_with_other_programs_at_stop is every program on the PC over the second before Stop, the worker itself included (it is still working through the last of the recording then); the figure before the recording is the one that shows what else was running."
+   ]
+  },
+  {
+   "id": "2026-12-14-03-board-room-hour-meeting-finished-by-its-live-worker-kept-after-stop",
+   "kind": "pipeline",
+   "name": "Meeting finished by its live worker, kept after Stop",
+   "solution": "live-worker-finishes-the-meeting",
+   "recording": "03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "71209f1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-14T00:25:32+00:00",
+   "app_version": "0.2.15",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "mic": {
+       "passes": 2,
+       "first_pass_done_before": 3644.8,
+       "second_pass_seconds": 1088.0,
+       "speakers_first_pass": 5,
+       "speakers": 5
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 3648.95,
+   "seconds": {
+    "load": 4.7,
+    "diarize": 29.9,
+    "voiceprints": 26.6,
+    "transcribe": 8.5,
+    "total": 69.9
+   },
+   "times_recording_length": 0.019,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 3648.95,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 3,
+     "checked_before_segments": 956,
+     "speakers_detected": 5,
+     "transcribed_before_seconds": 3697.6,
+     "words": 8781,
+     "segments": 1255,
+     "der_percent": {
+      "no_collar": {
+       "der": 9.56,
+       "missed": 9.14,
+       "false_alarm": 0.37,
+       "confusion": 0.06
+      },
+      "collar_0.25": {
+       "der": 9.18,
+       "missed": 9.0,
+       "false_alarm": 0.12,
+       "confusion": 0.06
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 3648.95
+    }
+   },
+   "words": {
+    "wer_percent": 3.01,
+    "errors": 269,
+    "reference_words": 8932,
+    "wrong": 184,
+    "missing": 31,
+    "extra": 54
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.17,
+    "wrong_words": 15,
+    "words": 8781,
+    "doubt_turns": 3,
+    "doubt_words": 13,
+    "wrong_words_in_doubt_turns": 13,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.02,
+     "wrong_words": 2
+    }
+   },
+   "peak_memory_gb": 3.99,
+   "raw": "test-data/benchmark-runs/2026-12-14-03-board-room-hour-meeting-finished-by-its-live-worker-kept-after-stop",
+   "notes": [
+    "Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed.",
+    "Processor cores busy with other programs: 0.7 before the recording, 0.5 before the new program's run.",
+    "transformers 5.27.0, PyTorch on the processor.",
+    "The unit tests (7 minutes) and a 2-minute test of the processing panel ran alongside between minutes 17 and 28 of the playback; nothing else ran in the last half hour or at Stop.",
+    "The new program's run straight after the worker's took 93.5 s, 14 s longer than this PC usually takes for it (55.9 s on the speakers against about 38 s), for no reason found. It was repeated twice from the same saved live work: 79.4 s and 78.9 s. Compare the worker's 70.6 s with those.",
+    "Recording played to the live worker at 1.0 x meeting speed. At Stop the worker was told, then asked to finish the meeting; it reported done 70.61 s after Stop and was gone 1.27 s later. Its speech-to-text and voiceprint models stay on the 3 processor threads they were loaded with."
+   ]
+  },
+  {
+   "id": "2026-12-14-03-board-room-hour-the-same-live-work-finished-by-a-new-program-as-0.2.15-does",
+   "kind": "pipeline",
+   "name": "The same live work finished by a new program, as 0.2.15 does",
+   "solution": "nemotron-short-second-pass",
+   "recording": "03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "71209f1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-14T00:27:21+00:00",
+   "app_version": "0.2.15",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "mic": {
+       "passes": 2,
+       "first_pass_done_before": 3644.8,
+       "second_pass_seconds": 1088.0,
+       "speakers_first_pass": 5,
+       "speakers": 5
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 3648.95,
+   "seconds": {
+    "load": 4.6,
+    "diarize": 55.9,
+    "voiceprints": 22.5,
+    "transcribe": 8.6,
+    "total": 91.9
+   },
+   "times_recording_length": 0.025,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 3648.95,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 3,
+     "checked_before_segments": 956,
+     "speakers_detected": 5,
+     "transcribed_before_seconds": 3697.6,
+     "words": 8781,
+     "segments": 1255,
+     "der_percent": {
+      "no_collar": {
+       "der": 9.56,
+       "missed": 9.14,
+       "false_alarm": 0.37,
+       "confusion": 0.06
+      },
+      "collar_0.25": {
+       "der": 9.18,
+       "missed": 9.0,
+       "false_alarm": 0.12,
+       "confusion": 0.06
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 3648.95
+    }
+   },
+   "words": {
+    "wer_percent": 3.01,
+    "errors": 269,
+    "reference_words": 8932,
+    "wrong": 184,
+    "missing": 31,
+    "extra": 54
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.17,
+    "wrong_words": 15,
+    "words": 8781,
+    "doubt_turns": 3,
+    "doubt_words": 13,
+    "wrong_words_in_doubt_turns": 13,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.02,
+     "wrong_words": 2
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-14-03-board-room-hour-the-same-live-work-finished-by-a-new-program-as-0.2.15-does",
+   "notes": [
+    "Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed.",
+    "Processor cores busy with other programs: 0.7 before the recording, 0.5 before the new program's run.",
+    "transformers 5.27.0, PyTorch on the processor.",
+    "The unit tests (7 minutes) and a 2-minute test of the processing panel ran alongside between minutes 17 and 28 of the playback; nothing else ran in the last half hour or at Stop.",
+    "The new program's run straight after the worker's took 93.5 s, 14 s longer than this PC usually takes for it (55.9 s on the speakers against about 38 s), for no reason found. It was repeated twice from the same saved live work: 79.4 s and 78.9 s. Compare the worker's 70.6 s with those.",
+    "The comparison for the kept worker: a copy of the recording and of the live work that worker saved, processed by `python -m app.pipeline`. From start to exit it took 93.5 s."
+   ]
+  },
+  {
+   "id": "2026-12-14-live-worker-kept-after-stop-03-board-room-hour",
+   "when": "2026-12-14T00:37:08+00:00",
+   "kind": "live-worker",
+   "name": "Live worker kept after Stop: 03-board-room-hour",
+   "solution": "live-worker-finishes-the-meeting",
+   "recording": "03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "71209f1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "play_keep.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, tells the worker the recording has stopped, asks it to finish the meeting and times Stop to its 'done'. It then copies the recording and the live work that worker saved to a clean folder, runs `python -m app.pipeline` on it (what the app did before), and compares the two transcripts.",
+   "results": {
+    "recording_seconds": 3648.9,
+    "played_at_speed": 1.0,
+    "stop_to_done_seconds_kept_worker": 70.61,
+    "start_to_exit_seconds_new_program": 93.5,
+    "seconds_saved": 22.9,
+    "stage_seconds_kept_worker": {
+     "load": 4.7,
+     "diarize": 29.9,
+     "voiceprints": 26.6,
+     "transcribe": 8.5,
+     "total": 69.9
+    },
+    "stage_seconds_new_program": {
+     "load": 4.6,
+     "diarize": 55.9,
+     "voiceprints": 22.5,
+     "transcribe": 8.6,
+     "total": 91.9
+    },
+    "worker_gone_seconds_after_done": 1.27,
+    "worker_exit_code": 0,
+    "worker_share_of_one_core_during_meeting": 0.664,
+    "worker_peak_memory_gb": 3.99,
+    "sound_dropped": false,
+    "cores_busy_with_other_programs_at_stop": 3.9,
+    "worker_report_at_stop": {
+     "stage": "stopped",
+     "mic": {
+      "speakers_scored": 3644.8,
+      "transcribed": 3745.4,
+      "pieces": 1074,
+      "voiceprints": 967
+     },
+     "system": {
+      "speakers_scored": 0.0,
+      "transcribed": 0.0,
+      "pieces": 0,
+      "voiceprints": 0
+     }
+    },
+    "word_errors_kept_worker": 269,
+    "word_errors_new_program": 269,
+    "wrong_speaker_words_kept_worker": 15,
+    "wrong_speaker_words_new_program": 15,
+    "same_transcript": {
+     "turns": [
+      571,
+      571
+     ],
+     "words": [
+      8781,
+      8781
+     ],
+     "same_speakers_and_text": true,
+     "same_with_times": true,
+     "turns_that_differ": 0,
+     "same_diarization": true
+    }
+   },
+   "notes": [
+    "Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed.",
+    "Processor cores busy with other programs: 0.7 before the recording, 0.5 before the new program's run.",
+    "transformers 5.27.0, PyTorch on the processor.",
+    "The unit tests (7 minutes) and a 2-minute test of the processing panel ran alongside between minutes 17 and 28 of the playback; nothing else ran in the last half hour or at Stop.",
+    "The new program's run straight after the worker's took 93.5 s, 14 s longer than this PC usually takes for it (55.9 s on the speakers against about 38 s), for no reason found. It was repeated twice from the same saved live work: 79.4 s and 78.9 s. Compare the worker's 70.6 s with those.",
+    "cores_busy_with_other_programs_at_stop is every program on the PC over the second before Stop, the worker itself included (it is still working through the last of the recording then); the figure before the recording is the one that shows what else was running."
+   ]
+  },
+  {
+   "id": "2026-12-14-03-board-room-hour-the-same-live-work-finished-by-a-new-program-as-0.2.15-does-first-repeat",
+   "kind": "pipeline",
+   "name": "The same live work finished by a new program, as 0.2.15 does, first repeat",
+   "solution": "nemotron-short-second-pass",
+   "recording": "03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "71209f1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-14T00:29:00+00:00",
+   "app_version": "0.2.15",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "mic": {
+       "passes": 2,
+       "first_pass_done_before": 3644.8,
+       "second_pass_seconds": 1088.0,
+       "speakers_first_pass": 5,
+       "speakers": 5
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 3648.95,
+   "seconds": {
+    "load": 4.6,
+    "diarize": 38.1,
+    "voiceprints": 25.7,
+    "transcribe": 9.1,
+    "total": 77.8
+   },
+   "times_recording_length": 0.021,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 3648.95,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 3,
+     "checked_before_segments": 956,
+     "speakers_detected": 5,
+     "transcribed_before_seconds": 3697.6,
+     "words": 8781,
+     "segments": 1255,
+     "der_percent": {
+      "no_collar": {
+       "der": 9.56,
+       "missed": 9.14,
+       "false_alarm": 0.37,
+       "confusion": 0.06
+      },
+      "collar_0.25": {
+       "der": 9.18,
+       "missed": 9.0,
+       "false_alarm": 0.12,
+       "confusion": 0.06
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 3648.95
+    }
+   },
+   "words": {
+    "wer_percent": 3.01,
+    "errors": 269,
+    "reference_words": 8932,
+    "wrong": 184,
+    "missing": 31,
+    "extra": 54
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.17,
+    "wrong_words": 15,
+    "words": 8781,
+    "doubt_turns": 3,
+    "doubt_words": 13,
+    "wrong_words_in_doubt_turns": 13,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.02,
+     "wrong_words": 2
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-14-03-board-room-hour-the-same-live-work-finished-by-a-new-program-as-0.2.15-does-first-repeat",
+   "notes": [
+    "Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed.",
+    "Processor cores busy with other programs before the run: 0.5.",
+    "A copy of the recording and of the live work the kept worker saved, processed by `python -m app.pipeline`. From start to exit it took 79.4 s. The transcript is the same as the kept worker's, times included."
+   ]
+  },
+  {
+   "id": "2026-12-14-03-board-room-hour-the-same-live-work-finished-by-a-new-program-as-0.2.15-does-second-repeat",
+   "kind": "pipeline",
+   "name": "The same live work finished by a new program, as 0.2.15 does, second repeat",
+   "solution": "nemotron-short-second-pass",
+   "recording": "03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "71209f1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-14T00:30:29+00:00",
+   "app_version": "0.2.15",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "mic": {
+       "passes": 2,
+       "first_pass_done_before": 3644.8,
+       "second_pass_seconds": 1088.0,
+       "speakers_first_pass": 5,
+       "speakers": 5
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 3648.95,
+   "seconds": {
+    "load": 4.7,
+    "diarize": 37.5,
+    "voiceprints": 25.7,
+    "transcribe": 9.0,
+    "total": 77.2
+   },
+   "times_recording_length": 0.021,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 3648.95,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 3,
+     "checked_before_segments": 956,
+     "speakers_detected": 5,
+     "transcribed_before_seconds": 3697.6,
+     "words": 8781,
+     "segments": 1255,
+     "der_percent": {
+      "no_collar": {
+       "der": 9.56,
+       "missed": 9.14,
+       "false_alarm": 0.37,
+       "confusion": 0.06
+      },
+      "collar_0.25": {
+       "der": 9.18,
+       "missed": 9.0,
+       "false_alarm": 0.12,
+       "confusion": 0.06
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 3648.95
+    }
+   },
+   "words": {
+    "wer_percent": 3.01,
+    "errors": 269,
+    "reference_words": 8932,
+    "wrong": 184,
+    "missing": 31,
+    "extra": 54
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.17,
+    "wrong_words": 15,
+    "words": 8781,
+    "doubt_turns": 3,
+    "doubt_words": 13,
+    "wrong_words_in_doubt_turns": 13,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.02,
+     "wrong_words": 2
+    }
+   },
+   "peak_memory_gb": null,
+   "raw": "test-data/benchmark-runs/2026-12-14-03-board-room-hour-the-same-live-work-finished-by-a-new-program-as-0.2.15-does-second-repeat",
+   "notes": [
+    "Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed.",
+    "Processor cores busy with other programs before the run: 0.6.",
+    "A copy of the recording and of the live work the kept worker saved, processed by `python -m app.pipeline`. From start to exit it took 78.9 s. The transcript is the same as the kept worker's, times included."
+   ]
+  },
+  {
+   "id": "2026-12-14-stand-in-for-a-live-worker-kept-after-stop-models-in-memory-before-the-clock-starts",
+   "when": "2026-12-14T00:37:18+00:00",
+   "kind": "timing",
+   "name": "Stand-in for a live worker kept after Stop: models in memory before the clock starts",
+   "solution": "live-worker-finishes-the-meeting",
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "71209f1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "inproc.py loads the four models as the live worker does (3 threads), copies a recording and the live work saved by an earlier playback beside it, then starts the clock and runs the pipeline in the same program with those models (run(..., loaded=...)), PyTorch back on all threads. finish_saved.py gives the comparison: `python -m app.pipeline` as a new program on the same saved work. Done before the real mechanism was written, to see what it could save.",
+   "results": {
+    "01-teams-call": {
+     "new_program": {
+      "start_to_exit_seconds": 19.9,
+      "stage_seconds": {
+       "load": 0.2,
+       "diarize": 10.6,
+       "voiceprints": 2.1,
+       "transcribe": 4.8,
+       "total": 18.3
+      },
+      "cores_busy_before": 0.6,
+      "word_errors": 13,
+      "wrong_speaker_words": 0
+     },
+     "models_kept": {
+      "clock_seconds": 7.8,
+      "stage_seconds": {
+       "load": 0.2,
+       "diarize": 3.7,
+       "voiceprints": 2.1,
+       "transcribe": 1.0,
+       "total": 7.6
+      },
+      "models_loaded_again": [],
+      "cores_busy_before": 1.9,
+      "word_errors": 13,
+      "wrong_speaker_words": 0
+     }
+    },
+    "02-board-room": {
+     "new_program_other_programs_busy": {
+      "start_to_exit_seconds": 39.2,
+      "stage_seconds": {
+       "load": 0.2,
+       "diarize": 27.6,
+       "voiceprints": 2.8,
+       "transcribe": 7.2,
+       "total": 37.8
+      },
+      "cores_busy_before": 0.6,
+      "word_errors": 12,
+      "wrong_speaker_words": 0
+     },
+     "new_program": {
+      "start_to_exit_seconds": 21.7,
+      "stage_seconds": {
+       "load": 0.2,
+       "diarize": 10.6,
+       "voiceprints": 2.9,
+       "transcribe": 6.8,
+       "total": 20.4
+      },
+      "cores_busy_before": 0.9,
+      "word_errors": 12,
+      "wrong_speaker_words": 0
+     },
+     "models_kept_other_programs_busy": {
+      "clock_seconds": 11.6,
+      "stage_seconds": {
+       "load": 0.2,
+       "diarize": 3.5,
+       "voiceprints": 3.5,
+       "transcribe": 4.3,
+       "total": 11.5
+      },
+      "models_loaded_again": [],
+      "cores_busy_before": 4.0,
+      "word_errors": 12,
+      "wrong_speaker_words": 0
+     },
+     "models_kept": {
+      "clock_seconds": 11.5,
+      "stage_seconds": {
+       "load": 0.2,
+       "diarize": 3.5,
+       "voiceprints": 3.5,
+       "transcribe": 4.1,
+       "total": 11.4
+      },
+      "models_loaded_again": [],
+      "cores_busy_before": 2.8,
+      "word_errors": 12,
+      "wrong_speaker_words": 0
+     }
+    },
+    "03-board-room-hour": {
+     "new_program": {
+      "start_to_exit_seconds": 79.5,
+      "stage_seconds": {
+       "load": 4.7,
+       "diarize": 37.9,
+       "voiceprints": 25.2,
+       "transcribe": 9.9,
+       "total": 77.9
+      },
+      "cores_busy_before": 0.9,
+      "word_errors": 269,
+      "wrong_speaker_words": 15
+     },
+     "models_kept": {
+      "clock_seconds": 76.0,
+      "stage_seconds": {
+       "load": 5.6,
+       "diarize": 30.9,
+       "voiceprints": 29.0,
+       "transcribe": 9.7,
+       "total": 75.5
+      },
+      "models_loaded_again": [],
+      "cores_busy_before": 1.9,
+      "word_errors": 269,
+      "wrong_speaker_words": 15
+     },
+     "models_kept_but_speech_and_voiceprint_models_loaded_again_on_all_threads": {
+      "clock_seconds": 78.2,
+      "stage_seconds": {
+       "load": 5.5,
+       "diarize": 33.9,
+       "voiceprints": 27.3,
+       "transcribe": 10.7,
+       "total": 77.8
+      },
+      "models_loaded_again": [
+       "embedder",
+       "transcriber"
+      ],
+      "cores_busy_before": 1.0,
+      "word_errors": 269,
+      "wrong_speaker_words": 15
+     }
+    }
+   },
+   "notes": [
+    "Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed.",
+    "Live work for the two short recordings from that morning's playback (new-01, new-02); for the hour, from the 11 Dec playback, kept in test-data/benchmark-runs/2026-12-14-shorter-second-pass/saved-live-work-03-board-room-hour.",
+    "On the hour, loading the speech and voiceprint models again on all threads was no quicker than keeping the worker's 3-thread ones (78.2 s against 76.0 s), so the kept worker uses its own as they are.",
+    "The real mechanism was then built and timed: see the 'Live worker kept after Stop' entries."
+   ]
+  },
+  {
+   "id": "2026-12-14-processing-panel-with-a-live-worker-kept-after-stop-02-board-room",
+   "when": "2026-12-14T00:37:18+00:00",
+   "kind": "check",
+   "name": "Processing panel with a live worker kept after Stop: 02-board-room",
+   "solution": "live-worker-finishes-the-meeting",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "71209f1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "play_panel.py plays the recording to a live worker at meeting speed, tells it the recording has stopped, and hands it to the app's ProcessingView (no window, a new empty database), which asks it to finish and reads its log every 0.2 s. In the second run the worker is killed 2 s after being asked; the panel then starts `python -m app.pipeline` itself.",
+   "results": {
+    "worker_finishes": {
+     "stop_to_finished_seconds": 13.47,
+     "finished_by": "the live worker",
+     "succeeded": true,
+     "stage_seconds": {
+      "load": 0.2,
+      "diarize": 3.4,
+      "voiceprints": 3.8,
+      "transcribe": 4.6,
+      "total": 11.9
+     },
+     "word_errors": 12,
+     "wrong_speaker_words": 0,
+     "cores_busy_before": 1.9,
+     "steps_the_panel_showed": [
+      "1.23 s: Reading the recording…",
+      "1.45 s: Reading the recording…",
+      "1.45 s: Reading the recording…",
+      "1.45 s: Working out who spoke when (the longest step)…",
+      "1.45 s: Working out who spoke when (the longest step)…",
+      "4.91 s: Checking the voices…",
+      "4.91 s: Checking the voices…",
+      "8.58 s: Turning speech into text…",
+      "8.58 s: Turning speech into text…",
+      "13.27 s: Putting the transcript together…",
+      "13.27 s: Saving the transcript…",
+      "13.47 s: Done…"
+     ]
+    },
+    "worker_killed_2_s_after_being_asked": {
+     "stop_to_finished_seconds": 23.63,
+     "finished_by": "the usual program",
+     "succeeded": true,
+     "stage_seconds": {
+      "load": 0.1,
+      "diarize": 10.8,
+      "voiceprints": 2.7,
+      "transcribe": 6.5,
+      "total": 20.2
+     },
+     "word_errors": 12,
+     "wrong_speaker_words": 0,
+     "cores_busy_before": 2.2,
+     "steps_the_panel_showed": [
+      "1.26 s: Reading the recording…",
+      "1.48 s: Reading the recording…",
+      "1.48 s: Reading the recording…",
+      "1.48 s: Working out who spoke when (the longest step)…",
+      "1.48 s: Working out who spoke when (the longest step)…",
+      "2.53 s: Reading the recording…",
+      "2.62 s: Reading the recording…",
+      "2.67 s: Reading the recording…",
+      "2.67 s: Working out who spoke when (the longest step)…",
+      "10.08 s: Working out who spoke when (the longest step)…",
+      "13.49 s: Checking the voices…",
+      "13.74 s: Checking the voices…",
+      "16.19 s: Turning speech into text…",
+      "19.28 s: Turning speech into text…",
+      "22.7 s: Putting the transcript together…",
+      "22.71 s: Saving the transcript…",
+      "22.89 s: Done…"
+     ]
+    }
+   },
+   "notes": [
+    "Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed.",
+    "The first run was made while the hour recording was playing to another worker (about 0.7 of a core).",
+    "The clock starts before the panel is made, which the app has ready; that is about a second of each figure.",
+    "Both transcripts score the same as every other run of this recording that day (12 word errors, no word under the wrong speaker)."
    ]
   }
  ]
