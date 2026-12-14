@@ -107,10 +107,10 @@ def test_the_transcript_is_the_same_and_only_the_changed_pieces_wait_for_the_voi
 
     assert _lines(beside) == _lines(without)
     assert any(line[4] for line in _lines(beside))  # the marked segment is its own line, with a suggestion
-    assert all(thread == "MainThread" for thread, _, _ in later.calls)
+    assert all(thread.startswith("MainThread") for thread, _, _ in later.calls)  # its own, or pieces it gave out
 
     started = [(size, speech) for thread, size, speech in early.calls if thread.startswith("transcribe-early")]
-    after = [(size, speech) for thread, size, speech in early.calls if thread == "MainThread"]
+    after = [(size, speech) for thread, size, speech in early.calls if thread.startswith("MainThread")]
     # The early start took A's stretch from 9 to 17 s whole; the three pieces the check cut it into wait.
     assert (int(8.2 * MODEL_SAMPLE_RATE), True) in started
     assert sorted(size for size, speech in after if speech) == sorted(

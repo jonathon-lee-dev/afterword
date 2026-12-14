@@ -151,15 +151,22 @@ def heard(
     if engine_said is not None and key in engine_said:
         words = [Word(w.text, w.start, w.end, w.conf) for w in engine_said[key]]
     else:
-        words = transcriber.transcribe(samples[first - base : last - base], MODEL_SAMPLE_RATE, is_speech=is_speech)
-        for word in words:
-            word.start = round(word.start + start, 2)
-            word.end = round(word.end + start, 2)
+        words = engine_words(transcriber, samples, first, last, is_speech, base)
         if engine_said is not None:
             engine_said[key] = [Word(w.text, w.start, w.end, w.conf) for w in words]
     if cache is not None:
         cache.transcribed_seconds += end - start
         cache.add(start, end, is_speech, words)
+    return words
+
+
+def engine_words(transcriber, samples: np.ndarray, first: int, last: int, is_speech: bool, base: int = 0) -> list[Word]:
+    """What the engine hears between samples `first` and `last` of a track, with times counted from the track's start."""
+    start = first / MODEL_SAMPLE_RATE
+    words = transcriber.transcribe(samples[first - base : last - base], MODEL_SAMPLE_RATE, is_speech=is_speech)
+    for word in words:
+        word.start = round(word.start + start, 2)
+        word.end = round(word.end + start, 2)
     return words
 
 
