@@ -1226,27 +1226,38 @@ def test_the_app_is_set_in_its_own_typeface(window, qapp):
 
 def test_the_look_switch_changes_the_look_and_remembers_it(window, qapp):
     assert window.db.get_setting(theme.THEME_SETTING) is None  # follows the computer until one is picked
-    window._theme_buttons[theme.LIGHT].click()
+    window.set_theme(theme.DARK)
+    look = window._rail.look  # the rail's button offers the other look
+    assert look.text() == "Light"
+    look.click()
     assert theme.current() == theme.LIGHT and theme.THEMES[theme.LIGHT]["bg"] in qapp.styleSheet()
     assert window.db.get_setting(theme.THEME_SETTING) == theme.LIGHT
-    window._theme_buttons[theme.DARK].click()
+    assert look.text() == "Dark" and look.accessibleName() == "Use the dark look"
+    look.click()
     assert theme.current() == theme.DARK and theme.THEMES[theme.DARK]["bg"] in qapp.styleSheet()
-    assert window._theme_buttons[theme.DARK].isChecked() and not window._theme_buttons[theme.LIGHT].isChecked()
+    assert window.db.get_setting(theme.THEME_SETTING) == theme.DARK
 
 
 def test_a_narrow_window_shows_the_sidebar_and_the_view_in_turn(window, qapp, tmp_path):
     window.show()
     window.resize(1000, 700)
     qapp.processEvents()
-    assert window._side.isVisible() and window._content.isVisible() and not window._back_bar.isVisible()
+    assert window._side.isVisible() and window._content.isVisible() and window._rail.isVisible()
+    assert window._rail.meetings.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextUnderIcon
 
     window.resize(400, 700)
     qapp.processEvents()
-    assert window._content.isVisible() and window._back_bar.isVisible() and not window._side.isVisible()
-    window._back.click()
+    assert window._content.isVisible() and not window._side.isVisible()
+    assert window._rail.isVisible() and window._rail.compact  # pictures only: the room is the view's
+    window._rail.meetings.click()
     assert window._side.isVisible() and not window._content.isVisible()
     window.open_transcript(str(_meeting_folder(tmp_path, window.db.owner().id)))
     assert window._content.isVisible() and not window._side.isVisible()
+    window._rail.people.click()
+    assert window._stack.currentWidget() is window.people_view and window._content.isVisible()
+    window.resize(1000, 700)
+    qapp.processEvents()
+    assert not window._rail.compact
     window.hide()
 
 
@@ -1392,14 +1403,19 @@ def test_a_short_window_keeps_the_processing_panel_brief(window, qapp):
     window.resize(1000, 800)
     _settle(qapp, 2)
     assert not panel._elapsed.isHidden() and not panel._waiting.isHidden()
-    assert window._people.y() < window._settings.y()
 
-    # Short: the time taken and the queue move to the tooltip, and People and Settings share a row.
+    # Short: the time taken and the queue move to the tooltip.
     window.resize(1000, 500)
     _settle(qapp, 2)
     assert panel._elapsed.isHidden() and panel._waiting.isHidden()
     assert "Waiting: Thu 26 Nov 2026, 16:15" in panel.toolTip()
-    assert window._people.y() == window._settings.y()
+    # The smallest window still shows every button in the rail whole.
+    window.resize(360, 480)
+    _settle(qapp, 2)
+    rail = window._rail
+    for button in (rail.meetings, rail.people, rail.look, rail.settings):
+        assert button.isVisible() and button.geometry().bottom() <= rail.height()
+    assert rail.people.geometry().bottom() < rail.look.geometry().top()
     window.hide()
 
 

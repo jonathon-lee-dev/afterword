@@ -159,6 +159,7 @@ QCheckBox::indicator:checked { background: $accent; border-color: $accent; image
 
 QFrame#sidebar QListWidget { background: transparent; border: 0; outline: 0; }
 QFrame#date_popup { background: $panel; border: 1px solid $line; border-radius: 10px; }
+QFrame#calendar_pane { background: $panel; border: 0; border-right: 1px solid $line; }
 QCalendarWidget#meeting_calendar QWidget#qt_calendar_navigationbar { background: $panel; }
 QCalendarWidget#meeting_calendar QToolButton {
     background: transparent; color: $ink; border: 0; border-radius: 6px; padding: 4px 6px; font-weight: 600;
