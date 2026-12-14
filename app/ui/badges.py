@@ -24,7 +24,7 @@ ICON_SHARE = 0.62  # the icon's size, against the height of a line of the badge'
 
 # The meeting list's states, then the transcript's flags: a voice in doubt, people talking over each
 # other, and words the speech engine was unsure of.
-ICONS = ("dot", "ring", "clock", "spinner", "check", "alert", "user", "people", "help", "pencil")
+ICONS = ("dot", "ring", "clock", "spinner", "check", "alert", "server", "user", "people", "help", "pencil")
 ANIMATED_ICONS = {"dot", "spinner"}  # the two that move: give them a phase that runs from 0 to 1
 
 
@@ -160,6 +160,18 @@ def draw_icon(painter: QPainter, icon: str, centre: QPointF, size: float, ink: Q
         painter.setBrush(ink)
         dot = pen.widthF() * 0.6
         painter.drawEllipse(QPointF(centre.x(), centre.y() + r * 0.45), dot, dot)
+    elif icon == "server":  # two stacked units of a server, each with its light: waiting for the processing server
+        gap = size * 0.12
+        unit_height = (inner.height() - gap) / 2
+        for top in (inner.top(), inner.top() + unit_height + gap):
+            unit = QRectF(inner.left(), top, inner.width(), unit_height)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(unit, size * 0.1, size * 0.1)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(ink)
+            light = pen.widthF() * 0.55
+            painter.drawEllipse(QPointF(unit.left() + unit.width() * 0.28, unit.center().y()), light, light)
     elif icon == "user":  # a head and shoulders: whose voice it is
         head = r * 0.34
         painter.drawEllipse(QPointF(centre.x(), centre.y() - r * 0.42), head, head)

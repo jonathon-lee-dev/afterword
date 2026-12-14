@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app import remote
 from app.capture import CaptureError, Device
 from app.capture.live_feed import LIVE_SETTING, LiveFeed, models_ready
 from app.capture.mic import MicSource, input_devices
@@ -99,8 +100,9 @@ def speech_engine(db: Database) -> str:
 
 def live_feed(db: Database, folder: Path, mode: str, engine: str = DEFAULT_ENGINE) -> LiveFeed | None:
     """What starts on the processing while the meeting is recorded, so less is left to do afterwards.
-    None when that is switched off (the `live_processing` setting) or the speech model is not installed."""
-    if db.get_setting(LIVE_SETTING, "1") != "1" or not models_ready():
+    None when that is switched off (the `live_processing` setting), the speech model is not installed,
+    or meetings are processed on the processing server, which leaves the laptop free during the call."""
+    if db.get_setting(LIVE_SETTING, "1") != "1" or not models_ready() or remote.use_server(db):
         return None
     return LiveFeed(
         folder,

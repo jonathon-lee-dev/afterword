@@ -29,8 +29,14 @@ _CARD_WIDTH = 520
 STATES = {
     "processing": (
         "Being processed",
-        "Afterword is turning this recording into a transcript, on this laptop. "
+        # Not "on this laptop": with the processing server chosen in Settings, it is done there.
+        "Afterword is turning this recording into a transcript. "
         "You can keep working: the transcript opens here as soon as it is ready.",
+    ),
+    "server-wait": (
+        "Waiting for the processing server",
+        "The processing server cannot be reached just now. The recording is kept on this laptop, and is sent "
+        "as soon as the server answers again. Click the meeting in the list to try now.",
     ),
     "waiting": (
         "Waiting to be processed",

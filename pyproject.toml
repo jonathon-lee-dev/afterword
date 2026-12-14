@@ -28,7 +28,10 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest"]
+# The processing server (server/, docs/server-design.md). Not installed on laptops: the install scripts
+# run `uv sync --no-dev`, which leaves out every group. The Docker image installs it with --group server.
+server = ["fastapi>=0.115", "uvicorn>=0.32"]
+dev = ["pytest", "httpx", { include-group = "server" }]
 
 [tool.uv]
 # An older uv cannot read uv.lock; with this it says so instead of failing oddly. scripts/install.bat
