@@ -1,0 +1,331 @@
+import json
+import os
+from datetime import date
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication, QInputDialog  # noqa: E402
+
+from app.capture import Device  # noqa: E402
+from app.store.transcript import MeetingTranscript  # noqa: E402
+from app.ui import meeting_list  # noqa: E402
+from app.ui import record_view as record_module  # noqa: E402
+from app.ui.main_window import _DETAILS, _HEADING, MainWindow  # noqa: E402
+from app.ui.meeting_preview import safe_html, speakers, split_sections  # noqa: E402
+
+TODAY = date(2026, 12, 14)
+
+SUMMARY = """## Overview
+Went through the November figures and agreed to move the audit.
+
+## Decisions
+- The audit moves to February.
+
+## Action items
+- Send the budget template · Priya · Friday
+
+## Open questions
+None, see [the site](https://example.com) ![logo](file://server/share/logo.png)
+"""
+
+
+class _FakeSource:
+    def __init__(self, device_name=None):
+        self.device_name, self.sample_rate = device_name or "Default device", 48_000
+
+    def start(self, on_audio):
+        pass
+
+    def stop(self):
+        pass
+
+
+class _FakeSystem:
+    SystemSource = _FakeSource
+
+    @staticmethod
+    def output_devices():
+        return [Device("Speakers", True)]
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def window(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("AFTERWORD_DATA", str(tmp_path / "data"))
+    monkeypatch.setattr(record_module, "input_devices", lambda: [Device("Laptop mic", True)])
+    monkeypatch.setattr(record_module, "system_capture", _FakeSystem)
+    monkeypatch.setattr(record_module, "MicSource", _FakeSource)
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("1", True)))
+    monkeypatch.setattr(meeting_list, "today", lambda: TODAY)
+    main = MainWindow()
+    main.db.set_owner("Alex")
+    qapp.processEvents()  # its first look for waiting summaries, while its database is open
+    yield main
+    main.db.close()
+
+
+def _turn(speaker, start):
+    return {"start": start, "end": start + 1, "speaker": speaker, "track": "mic", "text": "Hello.", "flags": [], "words": []}
+
+
+def _speaker(sid, name=None):
+    return {"id": sid, "track": "mic", "person_id": None, "name": name, "auto_named": False, "flags": []}
+
+
+def _add(window, tmp_path, started, mode="board-room", status="done", transcript=True, summary_text=None, **meeting):
+    folder = tmp_path / "data" / "meetings" / started.replace(":", "")[:17]
+    folder.mkdir(parents=True)
+    (folder / "meeting.json").write_text(json.dumps({"mode": mode, **meeting}), encoding="utf-8")
+    if transcript:
+        data = {"meta": {"mode": mode}, "speakers": [_speaker("S1", "Priya Shah"), _speaker("S2"), _speaker("S3", "Tom Marsh")],
+                "turns": [_turn("S3", 0), _turn("S2", 1), _turn("S1", 2)]}
+        (folder / "transcript.json").write_text(json.dumps(data), encoding="utf-8")
+    if summary_text:
+        saved = {"text": summary_text, "model": "claude-x", "made_at": "2026-12-11T15:40:00+11:00", "transcript_sha": "", "own_prompt": False}
+        (folder / "summary.json").write_text(json.dumps(saved), encoding="utf-8")
+    meeting_id = window.db.add_meeting(folder, started, mode, status)
+    window.refresh_meetings()
+    return meeting_id, str(folder)
+
+
+def _item(window, meeting_id):
+    return next(window._list.item(i) for i in range(window._list.count()) if window._list.item(i).data(Qt.ItemDataRole.UserRole) == meeting_id)
+
+
+def _card_titles(window):
+    return [card.title.text() for _, card in window.meeting_preview._cards]
+
+
+# The summary, split and made safe
+
+
+def test_the_summary_is_split_at_its_headings():
+    assert [heading for heading, _ in split_sections(SUMMARY)] == ["Overview", "Decisions", "Action items", "Open questions"]
+    assert split_sections(SUMMARY)[1] == ("Decisions", "- The audit moves to February.")
+    assert split_sections("Just words.\n\n# **Next** #\nMore.") == [("", "Just words."), ("Next", "More.")]
+    assert split_sections("") == []
+
+
+def test_a_summary_shown_has_no_links_or_pictures():
+    html = safe_html("See [the site](https://example.com) ![logo](file://server/share/logo.png) <img src='x'>")
+    assert "the site" in html and "example.com" not in html and "server/share" not in html
+    assert "<img" not in html.lower().replace("&lt;img", "")  # typed HTML stays as words
+
+
+def test_speakers_are_the_named_voices_in_the_order_heard(tmp_path):
+    (tmp_path / "transcript.json").write_text(json.dumps({
+        "meta": {}, "speakers": [_speaker("S1", "Priya Shah"), _speaker("S2"), _speaker("S3", "Tom Marsh")],
+        "turns": [_turn("S3", 0), _turn("S2", 1), _turn("S1", 2)],
+    }), encoding="utf-8")
+    assert speakers(MeetingTranscript(tmp_path)) == (["Tom Marsh", "Priya Shah"], 1)
+
+
+# The preview in the window
+
+
+def test_a_click_shows_the_preview_and_a_double_click_opens_the_transcript(window, tmp_path):
+    meeting_id, folder = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", summary_text=SUMMARY,
+                              calendar={"subject": "Finance committee"}, duration=3120)
+    window.resize(1300, 800)
+    window._meeting_clicked(_item(window, meeting_id))
+    preview = window.meeting_preview
+    assert window._stack.currentWidget() is preview and preview.folder == folder
+    assert preview.title.text() == "Finance committee"
+    assert preview.details.text() == "Fri 11 Dec 2026, 14:33 · Board room · 52 min"
+    assert _card_titles(window) == ["Overview", "Decisions", "Action items", "Open questions"]
+    assert window._list.currentItem().data(Qt.ItemDataRole.UserRole) == meeting_id
+
+    window._meeting_double_clicked(_item(window, meeting_id))
+    assert window._stack.currentWidget() is window.transcript_view
+
+    window._meeting_clicked(_item(window, meeting_id))
+    preview.open_button.click()
+    assert window._stack.currentWidget() is window.transcript_view
+
+
+def test_decisions_and_action_items_sit_side_by_side_when_there_is_room(window, tmp_path, qapp):
+    meeting_id, _ = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", summary_text=SUMMARY)
+    window.resize(1400, 800)
+    window.show()
+    window._meeting_clicked(_item(window, meeting_id))
+    qapp.processEvents()
+    grid = window.meeting_preview._grid
+    position = {name: grid.getItemPosition(grid.indexOf(card)) for name, card in window.meeting_preview._cards}
+    assert position["decisions"][:2] == (1, 0) and position["action items"][:2] == (1, 1)
+    assert position["overview"] == (0, 0, 1, 2) and position["open questions"] == (2, 0, 1, 2)
+    window.meeting_preview.grab()
+    window.hide()
+
+
+def test_with_no_summary_the_preview_says_how_to_get_one(window, tmp_path):
+    meeting_id, _ = _add(window, tmp_path, "2026-12-11T11:25:00+11:00")
+    window._meeting_clicked(_item(window, meeting_id))
+    preview = window.meeting_preview
+    assert preview.title.text() == "Board room meeting"
+    assert _card_titles(window) == ["Summary"]
+    assert "AI service" in preview.status.text() and not preview.summarise_button.isEnabled()
+    names = [preview._people.itemAt(i).widget() for i in range(preview._people.count())]
+    assert len(names) == 3  # Tom, Priya, and a line for the voice not named yet
+
+
+def test_moving_to_another_meeting_leaves_none_of_the_last_ones_cards_on_screen(window, tmp_path, qapp):
+    from app.ui.people_view import Card
+
+    first, _ = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", summary_text=SUMMARY)
+    second, _ = _add(window, tmp_path, "2026-12-11T11:25:00+11:00")
+    window.resize(1300, 800)
+    window.show()
+    window._meeting_clicked(_item(window, first))
+    qapp.processEvents()
+    window._meeting_clicked(_item(window, second))  # straight away, before Qt deletes anything
+    # The last meeting's cards are off the page already, not only waiting to be deleted.
+    assert [card.title.text() for card in window.meeting_preview.findChildren(Card)] == ["Summary"]
+    window.hide()
+
+
+def test_a_meeting_without_a_transcript_still_asks_to_be_processed(window, tmp_path, monkeypatch):
+    from app.ui import main_window as main_module
+
+    meeting_id, _ = _add(window, tmp_path, "2026-12-11T11:25:00+11:00", status="recorded", transcript=False)
+    asked = []
+    monkeypatch.setattr(main_module, "ask_to_process", lambda *a, **k: (asked.append(True), (False, ""))[1])
+    window._meeting_clicked(_item(window, meeting_id))
+    assert asked and window._stack.currentWidget() is not window.meeting_preview
+
+
+def test_deleting_the_meeting_shown_closes_the_preview(window, tmp_path, monkeypatch):
+    from app.ui import main_window as main_module
+
+    meeting_id, _ = _add(window, tmp_path, "2026-12-11T11:25:00+11:00")
+    monkeypatch.setattr(main_module, "confirm_delete", lambda *a: (True, False))
+    monkeypatch.setattr(main_module.QFile, "moveToTrash", staticmethod(lambda path: True))
+    window._meeting_clicked(_item(window, meeting_id))
+    assert window.delete_meeting(meeting_id)
+    assert window._stack.currentWidget() is window.record_view
+
+
+# The calendar pane
+
+
+def test_the_calendar_pane_shows_in_a_wide_window_and_the_button_in_a_narrower_one(window, qapp, tmp_path):
+    window.show()
+    window.resize(1300, 800)
+    qapp.processEvents()
+    assert window._calendar_pane.isVisible() and window._dates.isHidden()
+    window.resize(1000, 800)
+    qapp.processEvents()
+    assert not window._calendar_pane.isVisible() and not window._dates.isHidden()
+
+    # Beside a transcript, which needs the width, the button stands in for it however wide the window.
+    meeting_id, folder = _add(window, tmp_path, "2026-12-11T14:33:00+11:00")
+    window.resize(1400, 800)
+    window.open_transcript(folder)
+    qapp.processEvents()
+    assert not window._calendar_pane.isVisible() and not window._dates.isHidden()
+    window._meeting_clicked(_item(window, meeting_id))
+    qapp.processEvents()
+    assert window._calendar_pane.isVisible()
+    window.hide()
+
+
+def test_the_pane_filters_by_kind_and_by_what_needs_attention(window, tmp_path):
+    _add(window, tmp_path, "2026-12-11T14:33:00+11:00")
+    _add(window, tmp_path, "2026-12-11T11:25:00+11:00", mode="own-laptop")
+    _add(window, tmp_path, "2026-12-11T10:00:00+11:00", status="recorded", transcript=False)
+    pane = window._calendar_pane
+
+    def shown():
+        return [window._list.item(i).data(_DETAILS)[0] for i in range(window._list.count()) if window._list.item(i).data(_HEADING) is None]
+
+    assert len(shown()) == 3
+    pane.kinds["own-laptop"].setChecked(False)
+    assert shown() == ["Fri 11 Dec, 14:33", "Fri 11 Dec, 10:00"]
+    pane.attention.setChecked(True)
+    assert shown() == ["Fri 11 Dec, 10:00"]
+    pane.kinds["own-laptop"].setChecked(True)
+    pane.attention.setChecked(False)
+    assert len(shown()) == 3
+
+
+def test_a_day_picked_on_the_pane_shows_that_day(window, tmp_path):
+    _add(window, tmp_path, "2026-12-11T14:33:00+11:00")
+    _add(window, tmp_path, "2026-12-09T15:09:00+11:00")
+    pane = window._calendar_pane
+    assert pane.picker.calendar.days == {date(2026, 12, 11), date(2026, 12, 9)}
+    from PySide6.QtCore import QDate
+
+    pane.picker.calendar.clicked.emit(QDate(2026, 12, 9))
+    assert window._dates_shown == (date(2026, 12, 9), date(2026, 12, 9))
+    assert pane.picker.calendar.shown == window._dates_shown
+    pane.picker.clear.click()
+    assert window._dates_shown is None
+
+
+# The rail
+
+
+def test_the_rail_lights_the_page_in_front_and_meetings_goes_back_to_the_meeting(window, tmp_path):
+    rail = window._rail
+    meeting_id, folder = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", summary_text=SUMMARY)
+    assert rail.meetings.isChecked() and not rail.people.isChecked()
+
+    window._meeting_clicked(_item(window, meeting_id))
+    rail.people.click()
+    assert window._stack.currentWidget() is window.people_view
+    assert rail.people.isChecked() and not rail.meetings.isChecked()
+    assert window._list.currentRow() == -1
+
+    rail.meetings.click()  # back to the meeting's preview, selected in the list again
+    assert window._stack.currentWidget() is window.meeting_preview and window.meeting_preview.folder == folder
+    assert rail.meetings.isChecked() and window._list.currentItem().data(Qt.ItemDataRole.UserRole) == meeting_id
+
+    window.open_transcript(folder)
+    rail.people.click()
+    rail.meetings.click()  # and to the transcript, if that was open
+    assert window._stack.currentWidget() is window.transcript_view and window._selected_id == meeting_id
+
+    rail.meetings.click()  # already there: nothing changes
+    assert window._stack.currentWidget() is window.transcript_view and rail.meetings.isChecked()
+
+
+def test_meetings_goes_to_new_recording_when_the_meeting_has_gone(window, tmp_path, monkeypatch):
+    from app.ui import main_window as main_module
+
+    meeting_id, _ = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", summary_text=SUMMARY)
+    window._meeting_clicked(_item(window, meeting_id))
+    window._rail.people.click()
+    monkeypatch.setattr(main_module, "confirm_delete", lambda *a: (True, False))
+    monkeypatch.setattr(main_module.QFile, "moveToTrash", staticmethod(lambda path: True))
+    assert window.delete_meeting(meeting_id)  # from its "⋯" menu, with People in front
+    assert window._stack.currentWidget() is window.people_view
+    window._rail.meetings.click()
+    assert window._stack.currentWidget() is window.record_view
+
+
+def test_the_rails_look_button_switches_the_look(window, qapp):
+    from app.ui import theme
+
+    window.set_theme(theme.DARK)
+    window._rail.look.click()
+
+    assert window.db.get_setting(theme.THEME_SETTING) == theme.LIGHT and window._rail.look.text() == "Dark"
+
+
+def test_the_preview_draws_in_both_looks(window, tmp_path, qapp):
+    meeting_id, _ = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", summary_text=SUMMARY)
+    window.resize(1300, 800)
+    window.show()
+    window._meeting_clicked(_item(window, meeting_id))
+    for look in ("light", "dark"):
+        window.set_theme(look)
+        qapp.processEvents()
+        window.grab()
+    assert Path(window.meeting_preview.folder).is_dir()
+    window.hide()

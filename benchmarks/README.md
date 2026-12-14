@@ -55,6 +55,7 @@ Every test worth comparing against later goes in here, whatever it measured.
 | `second-pass-during-meeting` | The live worker makes the second speaker pass during the meeting: as soon as the first pass has met everyone it has heard, from the memory of voices then, starting again whenever someone new is met, and keeping the sound from the start (up to 30 minutes) for it. Once it has caught up, the pieces to transcribe and print follow its labels. The pipeline uses it if nobody new was met after it started (nemotron.SecondPass, <track>.second.npz). | The default from version 0.2.24. Tested 14 Dec 2026 and merged the same day (pull request 74). Wait after Stop, worker kept: hour 19.8 s against 49.2 s (speaker step 0.8 s); 2-minute board room 8.0 s against 10.4 s; Teams call 4.0 s against 5.6 s. Scores unchanged (268/269, 12, 13 word errors; 15, 0, 0 wrong-speaker words). The worker uses about 1 core during an hour's meeting instead of 0.7. | From version 0.2.24, with the scripts in test-data/benchmark-runs/2026-12-14-five-more-speed-ideas/scripts: play_keep.py and snap_exp.py there. |
 | `draft-transcript-at-stop` | The live worker saves a draft of the transcript (live/draft.json) every time it saves, and at Stop: the words found so far, under the speakers of the first speaker pass. The page of a meeting being processed shows it under the progress card, updated as it changes. | The default from version 0.2.24. Tested 14 Dec 2026 and merged the same day (pull request 79). Ready 0.02 to 0.6 s after Stop. Holds 99.5 % of the hour's final words (97.4 % under the same speaker), 97.5 % of the Teams call's (99.0 %), 72 % of the 2-minute board room's (99.1 %), where the worker was 35 s behind. Making it takes 0.25 s on the hour. | From version 0.2.24, with the scripts in test-data/benchmark-runs/2026-12-14-five-more-speed-ideas/scripts: draft_check.py there. |
 | `prints-and-speech-pieces-at-once` | After Stop, each speaker's voiceprint is made in its own thread on the one voiceprint model (up to 5 at once), and speech-to-text pieces that nothing holds the words of yet go to the speech model 3 at once, ahead of the loop that takes them in order (run._speaker_prints, run._HearingAhead). The models give the same numbers whichever thread runs them, so the transcript is the same. | Tested 15 Dec 2026 overnight; merged into main. Wait after Stop with the kept worker: hour 9.2 -> 8.2 s, 2-minute board room 6.9 -> 5.4 s, Teams call 3.0 -> 2.9 s; transcripts, times, speakers and voiceprints identical. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: abprof.ps1 -Trees "<main>,<branch>" then sumprof.py. |
+| `interval-lookups` | spoken_segments, speaker_stretches, clean_intervals and flag_turns look only at the intervals near each segment (align.IntervalIndex: intervals sorted by start, with the latest end so far), instead of at every one. The arithmetic is the same, in the same order, so the output is the same. speaker_stretches also runs in the live worker during the meeting. | Tested 15 Dec 2026; merged into main. The four steps on the hour: 0.81 s -> 0.01 s. Wait after Stop with the kept worker: hour 9.6 -> 8.7 s, Teams call 3.3 -> 3.0 s, 2-minute board room within noise; transcripts identical. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: steps_bench.py, then abprof.ps1 and sumprof.py. |
 
 ## Whole pipeline
 
@@ -1624,6 +1625,29 @@ scripts/profile_kept.py (models loaded as the kept live worker has them, on the 
 - microbench 5 prints s: one by one 3.3; five at once 1.55
 - microbench 11 tail pieces s: one by one 3.3; three at once 1.93
 - Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
+
+### Interval lookups in the segment steps
+
+`2026-12-14-interval-lookups-in-the-segment-steps` · 2026-12-14 · 03-board-room-hour, 02-board-room, 01-teams-call · `interval-lookups`
+
+steps_bench.py: each step on the hour's real segments (1253 segments, 1234 speech intervals, 571 turns), best of 5, outputs compared. scripts/profile_kept.py (kept-worker stand-in on saved live work), main (with pull request 91) and the change in turns, 3 rounds; transcripts compared with times, diarization and embeddings.npz.
+
+- 01 main median s: 3.3
+- 01 main runs s: [3.2, 3.4, 3.3]
+- 01 change median s: 3.0
+- 01 change runs s: [3.1, 3.0, 2.9]
+- 02 main median s: 5.7
+- 02 main runs s: [6.0, 5.5, 5.7]
+- 02 change median s: 5.9
+- 02 change runs s: [5.9, 5.4, 6.8]
+- hour main median s: 9.6
+- hour main runs s: [10.9, 8.4, 9.6]
+- hour change median s: 8.7
+- hour change runs s: [8.7, 7.7, 9.1]
+- transcripts identical: True
+- steps on hour s: main {"spoken_segments": 0.567, "speaker_stretches": 0.105, "clean_intervals_all_speakers": 0.034, "flag_turns": 0.102}; change {"spoken_segments": 0.002, "speaker_stretches": 0.003, "clean_intervals_all_speakers": 0.002, "flag_turns": 0.002}; outputs identical True
+- Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
+- Note: 02-board-room: within noise (one 6.8 s run of the change).
 
 ### Processing server image (0.2.30) under Docker Desktop on the build PC, 2-minute Teams call, sent with the laptop's client (app.remote.RemoteRun) over HTTPS
 
