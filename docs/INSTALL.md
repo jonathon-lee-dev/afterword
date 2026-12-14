@@ -58,7 +58,7 @@ It also appears as **Afterword** in Task Manager's **Startup apps** list, where 
 5. Optional: type the attendees' names, one per line. They become one-click choices later.
 6. Click **Record**. Recording starts at once.
 7. Leave the app running during the meeting. The clock counts up, and the two level traces above it should move when people talk.
-8. Click **Stop** at the end. It asks how many people spoke: everyone in the room for a board-room meeting, or the other people on the call (not you) for a Teams call. Enter the number if you know it. Without it, the app sometimes splits one person into two or three voices. A call with one other person is also processed much faster when you say so. To be asked only when it helps, open **Settings** and tick the box under **After recording**: the question is then skipped when you typed in attendee names, and after a board-room meeting of 15 minutes or more.
+8. Click **Stop** at the end. Processing starts at once; nothing is asked. If more than 8 people spoke in the room, or a Teams call had only one other person, you can click **Process again** on the transcript afterwards and enter the number of speakers (see [Check the transcript](#check-the-transcript)).
 
 ### Teams meetings are noticed for you
 
@@ -66,7 +66,7 @@ While Afterword is running, open or in the notification area, it notices when yo
 
 - A note in the corner of the screen says **Afterword is recording this meeting** for ten seconds. It does not take the focus from Teams. Click **Stop** on it to leave this meeting unrecorded.
 - Check the meeting type, microphone and **Computer sound from** before the meeting, because the recording uses whatever is chosen at that moment.
-- When you leave the meeting, the recording stops by itself and asks how many people spoke.
+- When you leave the meeting, the recording stops by itself and processing starts.
 - A recording you started yourself with **Record** is never stopped for you.
 - To turn this off, open **Settings** and untick the box under **Teams meetings**.
 

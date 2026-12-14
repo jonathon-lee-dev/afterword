@@ -125,7 +125,7 @@ def speaker_hints(
 ) -> dict[str, int]:
     """What the diarizer is told about how many people speak on a track.
 
-    The count the user enters (F4) is the number of people in the room in
+    The count the user enters when processing again (F4) is the number of people in the room in
     board-room mode, and the number of other people on the call in own-laptop
     mode. It applies to the track those people are on. Otherwise the attendee
     names, when given, set an upper bound.

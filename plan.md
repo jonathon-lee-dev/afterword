@@ -48,7 +48,7 @@ No engine produces a verbatim, correctly attributed record of a five-person room
    - Microphone check before recording: a five-second level and noise test, with a warning when the input is too quiet or clipping.
 2. **Two tracks.** Already the design. It makes the owner's attribution exact and halves the diarizer's problem.
 3. **Tell the diarizer what is known.**
-   - Speaker count (F4). Blank still works, but the prompt says that entering it improves the result.
+   - Speaker count (F4). Since 14 Dec 2026 it is entered only under Process again, not asked on Stop (section 6).
    - Second pass with voiceprints: after clustering, compare every turn of two seconds or longer with the meeting's speakers and the saved voiceprints. Where the best match disagrees with the turn's label, flag it for review. Do not change it silently.
 4. **Flag doubt instead of hiding it.**
    - Low-confidence words, from the speech engine's token probabilities.
@@ -202,10 +202,11 @@ The pipeline runs as a child process (`python -m app.pipeline <meeting folder>`)
 - **Speaker count (F4).** On Stop in board-room mode, a small prompt asks how many people spoke. It can be left blank. As built, the prompt also appears in own-device mode, asking how many other people spoke on the call. The first real test call showed why: with no count, one remote person came back as three voices.
   - Measured on the synthetic test meetings (9 Dec 2026), each processed three ways: with the count, with attendee names only, and with neither. Word error never changed. With names only, every result was identical to the count's. With neither, the 2-minute Teams call split one remote voice in two; the 2-minute and 61-minute board-room meetings came out identical (61 minutes: 3.5% word error, 3.2% of words under the wrong speaker, 5 of 5 voices). Synthetic voices split less than real ones.
   - As built after that: a setting, off by default, asks the question only when it helps. It is then skipped when attendee names were typed in (on a call, names other than the owner's), and after a board-room meeting of 15 minutes or more. A call with no other names is always asked, because a count of 1 skips speaker separation, about 0.8 times the recording length.
+  - Removed on 14 Dec 2026, with its setting, at the user's request: nothing is asked on Stop. Nemotron, now the default speaker model, is not given the count, and the tests above were all with pyannote. Measured again with Nemotron on the three test meetings, with the count against with neither count nor names: the transcripts were identical, turn for turn, on all three (61 minutes: 3.03% word error, 15 words under the wrong speaker, 5 of 5 voices; benchmarks/README.md, 14 Dec 2026). The count can still be entered under **Process again**, where it matters in two cases: 1 on the counted track skips speaker separation there, and more than 8 sends the meeting to pyannote, as Nemotron tells at most 8 voices apart on a track.
 
 ## 7. Processing pipeline (F4, F5, F6, F10)
 
-Processing starts as soon as Stop is pressed (and after the F4 prompt in board-room mode). No other input is needed.
+Processing starts as soon as Stop is pressed. No other input is needed.
 
 | Step | Own device mode | Board room mode |
 |---|---|---|
