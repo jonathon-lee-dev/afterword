@@ -221,3 +221,28 @@ def test_two_voices_that_come_out_as_one_person_are_flagged_not_merged(folder, d
     assert [s["id"] for s in saved.speakers] == ["S1", "S2", "S3"]
     assert saved.speaker("S2")["flags"] == ["same-person"] and saved.speaker("S3")["flags"] == ["same-person"]
     assert saved.speaker("S1")["flags"] == []
+
+
+def test_a_teams_name_cannot_plant_a_strangers_voice_under_someone_known(folder, db):
+    """A participant sets their own Teams name, so calling themselves "Priya Shah" must not put their voice
+    under the Priya the app knows: it would then name them as her in later meetings."""
+    priya = db.get_or_add_person("Priya Shah")
+    db.save_voiceprint(priya.id, np.full(4, -1, "float32"), "mic")  # Priya's real voice: nothing like S2's
+    transcript = MeetingTranscript(folder)
+    assert transcript.name_from_teams([_teams("S2", "Priya Shah")], db, meeting_id=7) == ["Priya Shah"]
+    assert _reload(folder).speaker("S2")["name"] == "Priya Shah"  # still named, for the user to check
+    assert db.meeting_voices(7) == [] and len(db.voiceprints()) == 1  # but the voice is not kept under her
+    _reload(folder).name_speaker("S2", "Priya Shah", db, meeting_id=7)  # the user confirms: now it is
+    assert db.meeting_voices(7) == ["Priya Shah"]
+
+
+def test_a_teams_voice_that_sounds_like_the_person_is_kept(folder, db):
+    priya = db.get_or_add_person("Priya Shah")
+    db.save_voiceprint(priya.id, np.full(4, 0.5, "float32"), "mic")  # close to S2's voice
+    MeetingTranscript(folder).name_from_teams([_teams("S2", "Priya Shah")], db, meeting_id=7)
+    assert db.meeting_voices(7) == ["Priya Shah"]
+
+
+def test_a_guests_teams_name_is_given_but_their_voice_is_not_kept(folder, db):
+    MeetingTranscript(folder).name_from_teams([_teams("S2", "Priya Shah (Guest)")], db, meeting_id=7)
+    assert _reload(folder).speaker("S2")["name"] == "Priya Shah (Guest)" and db.meeting_voices(7) == []

@@ -84,8 +84,17 @@ class DownloadCancelled(Exception):
 
 
 def version_key(version: str) -> tuple[int, ...]:
-    """'v0.2.10' -> (0, 2, 10), so versions compare as numbers and 0.2.10 comes after 0.2.9."""
-    return tuple(int(number) for number in re.findall(r"\d+", version))
+    """'v0.2.10' -> (0, 2, 10), so versions compare as numbers and 0.2.10 comes after 0.2.9.
+    Each number is cut to 9 digits, so no tag, however long, can stop the comparison."""
+    return tuple(int(number[:9]) for number in re.findall(r"\d+", version))
+
+
+def release_page(url) -> str:
+    """The page to open for a new version: the one GitHub names, if it is this repository's own release
+    page, and otherwise the Releases page. Only a page under the repository is ever opened."""
+    if isinstance(url, str) and url.startswith(f"https://github.com/{REPOSITORY}/releases/"):
+        return url
+    return RELEASES_PAGE
 
 
 def _fetch_latest() -> dict | None:
@@ -110,14 +119,22 @@ def _fetch_latest() -> dict | None:
 
 
 def _download_of(release: dict, version: str) -> Download | None:
-    """The release's zip for `version`, if it has one with a SHA-256 checksum (GitHub's `digest`)."""
-    for asset in release.get("assets") or []:
-        if asset.get("name") != zip_name(version):
+    """The release's zip for `version`, if it has one with a SHA-256 checksum (GitHub's `digest`), from this
+    repository's own releases. The version names files on disk, so it must be plain: digits, letters, dots."""
+    if not re.fullmatch(r"[0-9][0-9A-Za-z.\-]{0,40}", version):
+        return None
+    assets = release.get("assets")
+    for asset in assets if isinstance(assets, list) else []:
+        if not isinstance(asset, dict) or asset.get("name") != zip_name(version):
             continue
-        digest = str(asset.get("digest") or "")
-        url = asset.get("browser_download_url") or ""
-        if digest.startswith("sha256:") and re.fullmatch(r"[0-9a-f]{64}", digest[7:].lower()) and url.startswith("https://"):
-            return Download(url, int(asset.get("size") or 0), digest[7:].lower())
+        digest, url, size = asset.get("digest"), asset.get("browser_download_url"), asset.get("size")
+        if (
+            isinstance(digest, str)
+            and re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest)
+            and isinstance(url, str)
+            and url.startswith(f"https://github.com/{REPOSITORY}/releases/download/")
+        ):
+            return Download(url, size if isinstance(size, int) and size > 0 else 0, digest[7:].lower())
     return None
 
 
@@ -126,11 +143,14 @@ def check(installed: str = __version__, fetch=_fetch_latest) -> UpdateCheck:
     release = fetch()
     if not release:
         return UpdateCheck(installed)
-    latest = release.get("tag_name", "").lstrip("v") or None
+    if not isinstance(release, dict):
+        raise UpdateCheckError("GitHub's answer could not be read. Try again later.")
+    tag = release.get("tag_name")
+    latest = (tag if isinstance(tag, str) else "").lstrip("v") or None
     return UpdateCheck(
         installed,
         latest,
-        release.get("html_url") or RELEASES_PAGE,
+        release_page(release.get("html_url")),
         _download_of(release, latest) if latest else None,
     )
 

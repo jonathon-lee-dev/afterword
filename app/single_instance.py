@@ -2,22 +2,38 @@
 
 With the app able to sit in the notification area, it is easy to start it again without
 noticing it is already running. Two copies would both notice the same Teams meeting,
-offer to record it twice and write to the same database. So a new copy first asks a
-running one to show its window, and closes if one answers.
+offer to record it twice and write to the same database.
+
+Which copy runs is decided by a lock file in the user's own data folder (claim()), which
+other Windows accounts cannot write to. A copy that does not get it asks the running one,
+over a local pipe that only this user can connect to, to show its window, and closes. The
+pipe's name alone does not decide: another account could take that name first, and every
+copy would then think one was already running.
 """
 
 import hashlib
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QObject
+from PySide6.QtCore import QLockFile, QObject
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 SHOW = b"show"  # started from a shortcut: bring the window forward
 TRAY = b"tray"  # started at login: nothing to show
 
+LOCK_FILE = "afterword.lock"
 _ANSWER = b"ok\n"
 _WAIT_MS = 1000
+
+
+def claim(data_dir: Path) -> QLockFile | None:
+    """The lock that makes this the running copy for the data folder, or None when another copy
+    of the app has it. Keep it for the app's life. A copy that crashed does not hold it: Qt sees
+    that its process is gone."""
+    Path(data_dir).mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(Path(data_dir) / LOCK_FILE))
+    lock.setStaleLockTime(0)  # held for as long as the app runs, so never taken to be stale by its age
+    return lock if lock.tryLock(0) else None
 
 
 def server_name(data_dir: Path) -> str:
@@ -50,6 +66,7 @@ class Listener(QObject):
         super().__init__(parent)
         self._on_request = on_request
         self._server = QLocalServer(self)
+        self._server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)  # this Windows user only
         self._server.newConnection.connect(self._connected)
         QLocalServer.removeServer(name)  # left behind by a copy that crashed (Mac only; nothing to do on Windows)
         self.listening = self._server.listen(name)

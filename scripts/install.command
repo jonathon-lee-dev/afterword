@@ -25,7 +25,9 @@ if command -v uv >/dev/null 2>&1; then
     echo " Step 1 of 3: uv is already installed."
 else
     echo " Step 1 of 3: installing uv, the tool that installs everything else..."
-    curl -LsSf https://astral.sh/uv/install.sh | sh || fail
+    # One fixed version of uv, the one Afterword is tested with (as scripts/install.bat).
+    UV_VERSION=0.13.10
+    curl -LsSf "https://astral.sh/uv/$UV_VERSION/install.sh" | sh || fail
     export PATH="$HOME/.local/bin:$PATH"
     command -v uv >/dev/null 2>&1 || fail
 fi

@@ -7,9 +7,20 @@ The pyannote speaker-separation model, which also makes the voiceprints, is gate
 Hugging Face: accept its terms on the model page, create a read token, and
 either sign in with `hf auth login` or set the token as the HF_TOKEN
 environment variable before running this.
+
+Every model is the exact one Afterword was tested with: each download is pinned to a commit
+of its repository where the downloader allows it, and every file is checked against the
+SHA-256 in scripts/model_hashes.json, after downloading and each time this runs. A file that
+does not match is deleted and setup stops, so a model changed upstream (or damaged on the way)
+never reaches the app. That matters most for the pyannote files, which PyTorch loads with
+pickle and which could run code if replaced.
+
+After moving to a new model version on purpose, record its hashes with --record-hashes.
 """
 
 import argparse
+import hashlib
+import json
 import os
 import sys
 from pathlib import Path
@@ -25,6 +36,19 @@ from app.store.paths import (  # noqa: E402
     WHISPER_DIR,
 )
 
+HASHES_FILE = Path(__file__).with_name("model_hashes.json")
+
+# The commit of each repository the models were tested at. onnx_asr (Parakeet, Silero) cannot be pinned;
+# their files are checked against the hashes instead.
+NEMOTRON_REVISION = "52a432672732425e4c19765b9fec9b5810e6f4ba"
+DIARIZATION_REVISION = "3533c8cf8e369892e6b79ff1bf80f7b0286a54ee"
+WHISPER_REVISION = "edaa852ec7e145841d8ffdb056a99866b5f0a478"
+
+# The folders under models/ whose files are checked. Files made on this computer from a model
+# (app/pipeline/onnx_models.py) and Hugging Face's download notes are not models.
+MODEL_FOLDERS = (PARAKEET_DIR, SILERO_VAD_DIR, NEMOTRON_DIR, DIARIZATION_DIR, WHISPER_DIR)
+MADE_HERE = ("segmentation/model.onnx", "embedding/backbone.onnx", "embedding/head.npz")
+
 NEMOTRON_REPO = "nvidia/Nemotron-3-Diarization"
 NEMOTRON_FILES = ("config.json", "model.safetensors", "processor_config.json")
 
@@ -36,6 +60,60 @@ DIARIZATION_FILES = (
     "plda/plda.npz",
     "plda/xvec_transform.npz",
 )
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as file:
+        while chunk := file.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def model_files(folder: str) -> list[Path]:
+    """The model's own files in one folder under models/, as setup and the install zip treat them."""
+    root = MODELS_DIR / folder
+    if not root.is_dir():
+        return []
+    found = []
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        if path.is_file() and not relative.startswith(".cache/") and ".partial" not in path.name and relative not in MADE_HERE:
+            found.append(path)
+    return found
+
+
+def known_hashes() -> dict[str, str]:
+    return json.loads(HASHES_FILE.read_text(encoding="utf-8"))
+
+
+def verify(folder: str, delete: bool = True) -> bool:
+    """Check every file of a model folder against model_hashes.json. A file that does not match, or that
+    the list does not know, is deleted (unless `delete` is False), so it can never be loaded. Returns
+    whether all were right."""
+    hashes = known_hashes()
+    good = True
+    for path in model_files(folder):
+        name = path.relative_to(MODELS_DIR).as_posix()
+        expected = hashes.get(name)
+        if expected is None or sha256(path) != expected:
+            why = "is not one of the files Afterword was tested with" if expected is None else "is not the tested file"
+            if delete:
+                path.unlink()
+                why += ": deleted. Run setup again to download it afresh"
+            print(f"  {name} {why}.", file=sys.stderr, flush=True)
+            good = False
+    return good
+
+
+def record_hashes() -> None:
+    """For a developer moving to new model versions on purpose: write model_hashes.json from models/."""
+    hashes = {}
+    for folder in MODEL_FOLDERS:
+        for path in model_files(folder):
+            hashes[path.relative_to(MODELS_DIR).as_posix()] = sha256(path)
+    HASHES_FILE.write_text(json.dumps(hashes, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"Recorded {len(hashes)} files in {HASHES_FILE}")
 
 
 def download_speech_models() -> None:
@@ -64,7 +142,7 @@ def download_nemotron_model() -> bool:
         print("  already here, nothing to download.", flush=True)
         return True
     try:
-        snapshot_download(NEMOTRON_REPO, local_dir=target, allow_patterns=list(NEMOTRON_FILES))
+        snapshot_download(NEMOTRON_REPO, revision=NEMOTRON_REVISION, local_dir=target, allow_patterns=list(NEMOTRON_FILES))
     except (HfHubHTTPError, OSError) as error:
         print(f"  could not download it ({error}). Speaker separation will run after the meeting instead.", flush=True)
         return False
@@ -82,7 +160,9 @@ def download_diarization_model() -> bool:
         print("  already here, nothing to download.", flush=True)
         return True
     try:
-        snapshot_download(DIARIZATION_REPO, local_dir=target, token=os.environ.get("HF_TOKEN") or None)
+        snapshot_download(
+            DIARIZATION_REPO, revision=DIARIZATION_REVISION, local_dir=target, token=os.environ.get("HF_TOKEN") or None
+        )
     except (GatedRepoError, HfHubHTTPError) as error:
         print(
             "\nCould not download the speaker-separation model.\n"
@@ -116,7 +196,7 @@ def download_whisper_model() -> None:
 
     target = MODELS_DIR / WHISPER_DIR
     print(f"Comparison speech model (Whisper large-v3, about 3 GB) -> {target}", flush=True)
-    download_model("large-v3", output_dir=str(target))
+    download_model("large-v3", output_dir=str(target), revision=WHISPER_REVISION)
 
 
 def main() -> int:
@@ -124,16 +204,34 @@ def main() -> int:
     parser.add_argument(
         "--whisper", action="store_true", help="also download Whisper large-v3, the comparison speech engine"
     )
+    parser.add_argument(
+        "--record-hashes", action="store_true", help="write model_hashes.json from the models here (after updating a model on purpose)"
+    )
+    parser.add_argument(
+        "--verify", action="store_true", help="only check the models here against model_hashes.json, deleting nothing"
+    )
     args = parser.parse_args()
+
+    if args.record_hashes:
+        record_hashes()
+        return 0
+    if args.verify:
+        return 0 if all([verify(folder, delete=False) for folder in MODEL_FOLDERS]) else 1
 
     MODELS_DIR.mkdir(exist_ok=True)
     download_speech_models()
+    speech_ok = verify(PARAKEET_DIR) & verify(SILERO_VAD_DIR)
     if args.whisper:
         download_whisper_model()
-    download_nemotron_model()  # optional: the pyannote model below covers for it
-    ok = download_diarization_model()
+        speech_ok &= verify(WHISPER_DIR)
+    if download_nemotron_model():  # optional: the pyannote model below covers for it
+        verify(NEMOTRON_DIR)  # a bad file is deleted, and speaker separation runs after the meeting instead
+    ok = download_diarization_model() and verify(DIARIZATION_DIR)
     if ok:
         convert_diarization_model()
+    if not speech_ok:
+        print("A speech model file did not match and was deleted. Run setup again.", file=sys.stderr)
+        return 1
     print("All models are in place." if ok else "Speech models are in place; speaker separation is not.")
     return 0 if ok else 1
 

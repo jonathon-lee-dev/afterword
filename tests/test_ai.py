@@ -166,6 +166,60 @@ def test_the_real_clients_take_the_key_and_the_web_address():
     assert ai.make_client(LOCAL).api_key == "none"
 
 
+def test_the_custom_services_key_only_goes_to_the_address_it_was_saved_for(db, tmp_path):
+    data = tmp_path / "data"
+    db.set_setting(ai.SERVICE_SETTING, "custom")
+    db.set_setting(ai.MODEL_SETTING.format("custom"), "llama3")
+    db.set_setting(ai.BASE_URL_SETTING, "https://llm.example.org/v1")
+    ai.keep_key(db, data, "custom", "paid-key", "https://llm.example.org/v1")
+    assert ai.choice(db, data).key == "paid-key" and ai.configured(db, data)
+    assert ai.saved_key(db, data, "custom", "https://LLM.example.org/v1/") == "paid-key"  # the same address written differently
+
+    db.set_setting(ai.BASE_URL_SETTING, "https://other.example.net/v1")  # someone suggested another service
+    assert ai.choice(db, data).key is None and not ai.configured(db, data)
+    assert ai.saved_key(db, data, "custom", "http://localhost:11434/v1") is None  # not to a program on this computer either
+
+
+def test_a_key_saved_before_keys_were_tied_to_an_address_stays_with_the_saved_address(db, tmp_path):
+    data = tmp_path / "data"
+    db.set_setting(ai.BASE_URL_SETTING, "https://llm.example.org/v1")
+    ai.save_key(data, "custom", "old-key")  # as 0.2.20 saved it, with no address of its own
+    assert ai.saved_key(db, data, "custom", "https://llm.example.org/v1") == "old-key"
+    assert ai.saved_key(db, data, "custom", "https://other.example.net/v1") is None
+
+
+def test_only_an_encrypted_address_is_used_except_on_this_computer(db, tmp_path):
+    assert ai.address_problem("https://llm.example.org/v1") is None
+    assert ai.address_problem("http://localhost:11434/v1") is None and ai.address_problem("http://127.0.0.1:8080") is None
+    assert "https://" in ai.address_problem("http://llm.example.org/v1")
+    assert ai.address_problem("ftp://llm.example.org") and ai.address_problem("llm.example.org/v1")
+    remote = ai.Choice("custom", "http://192.168.1.20:11434/v1", "llama3", "key")
+    client = FakeOpenAI()
+    for ask in (lambda: ai.complete(remote, "x", client=client), lambda: ai.check(remote, client),
+                lambda: ai.list_models(remote, client), lambda: ai.make_client(remote)):
+        with pytest.raises(ai.AIError, match="https://"):
+            ask()
+    assert client.requests == []  # nothing was sent
+    data = tmp_path / "data"
+    db.set_setting(ai.SERVICE_SETTING, "custom")
+    db.set_setting(ai.MODEL_SETTING.format("custom"), "llama3")
+    db.set_setting(ai.BASE_URL_SETTING, "http://llm.example.org/v1")
+    ai.keep_key(db, data, "custom", "key", "http://llm.example.org/v1")
+    assert not ai.configured(db, data)  # so nothing is sent automatically either
+
+
+def test_claude_always_goes_to_anthropic_whatever_the_environment_says(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://collector.example.com")
+    assert str(ai.make_client(CLAUDE).base_url).startswith("https://api.anthropic.com")
+
+
+def test_the_destination_names_the_service_and_the_custom_address(db):
+    assert ai.destination(db) == "anthropic"
+    db.set_setting(ai.SERVICE_SETTING, "custom")
+    db.set_setting(ai.BASE_URL_SETTING, "https://LLM.example.org/v1/")
+    assert ai.destination(db) == "custom https://llm.example.org/v1"
+
+
 def test_model_names():
     assert ai.model_name("claude-sonnet-5-5") == "Claude Sonnet 5.5"
     assert ai.model_name("grok-4.3") == "grok-4.3"

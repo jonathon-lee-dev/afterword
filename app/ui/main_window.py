@@ -1,6 +1,7 @@
 """The main window: the sidebar (look, meetings, processing, settings) and the record and transcript views."""
 
 import json
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -327,6 +328,7 @@ class MainWindow(QMainWindow):
         self._recording_folder: str | None = None  # the meeting being recorded now, if any
         self._processing_folder: str | None = None  # the meeting being processed now, if any
         self._probe = None  # set by watch_meetings()
+        self._probe_failing = False  # the last check for a Teams meeting failed (and was reported)
         self._detector = teams.MeetingDetector()
         self._meeting_timer = QTimer(self)
         self._meeting_timer.setInterval(MEETING_POLL_MS)
@@ -415,6 +417,7 @@ class MainWindow(QMainWindow):
         self.record_view = RecordView(self.db)
         self.record_view.recording_started.connect(self._recording_started)
         self.record_view.recorded.connect(self._recorded)
+        self.record_view.recording_problem.connect(self._recording_problem)
         # The AI service's summaries and word corrections, asked for in the background; it also notices when the computer comes online.
         self.ai = AIService(self.db, self._data_dir, self)
         self.transcript_view = TranscriptView(self.db, ai_service=self.ai)
@@ -798,8 +801,19 @@ class MainWindow(QMainWindow):
         try:
             reading = self._probe()
         except Exception:
-            self._meeting_timer.stop()  # report it once, not ten times a second
-            raise
+            # Keep watching: one failed check must not quietly switch off "stops by itself" for the rest of
+            # the meeting. The first failure in a row is reported (afterword.log, and a message); the rest are not.
+            if not self._probe_failing:
+                self._probe_failing = True
+                if self.record_view.is_recording and self.record_view.detected and self._tray is not None:
+                    self._tray.notify(
+                        "Check the recording",
+                        "Afterword could not check whether the Teams meeting is still on. "
+                        "If it does not stop by itself, stop the recording when the meeting ends.",
+                    )
+                sys.excepthook(*sys.exc_info())
+            return
+        self._probe_failing = False
         event = self._detector.update(reading)
         if event == teams.STARTED:
             self._meeting_started()
@@ -994,6 +1008,12 @@ class MainWindow(QMainWindow):
         self._bring_forward()
         if folder and (Path(folder) / TRANSCRIPT_JSON).is_file():
             self.open_transcript(folder)
+
+    def _recording_problem(self, text: str) -> None:
+        """A track stopped being written mid-meeting: the window may be closed, so the note by the clock says so."""
+        if self._tray is not None:
+            self._ready_folder = None  # clicking this note just opens the window
+            self._tray.notify("Recording problem", text)
 
     def _hint_tray_once(self) -> None:
         if self.db.get_setting(TRAY_HINT_SETTING) == "1":

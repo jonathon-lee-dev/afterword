@@ -136,9 +136,10 @@ class AIService(QObject):
         """A meeting finished processing. With automatic work on, it waits for it until the computer is online."""
         if not summary.is_automatic(self._db) or not self.ready():
             return
+        destination = ai.destination(self._db)
         if corrections.is_automatic(self._db):
-            _pending_file(WORDS, folder).write_text("Waiting to be checked when the computer is online.\n", encoding="utf-8")
-        summary.mark_pending(Path(folder))
+            summary.write_marker(_pending_file(WORDS, folder), "Waiting to be checked when the computer is online.", destination)
+        summary.mark_pending(Path(folder), destination)
         self.run_pending()
 
     def run_pending(self) -> None:
@@ -148,14 +149,22 @@ class AIService(QObject):
         if self.online() is False:
             return  # told again when the connection comes back
         check_words = corrections.is_automatic(self._db)
+        destination = ai.destination(self._db)
         for meeting in self._db.meetings():
             folder = meeting.folder
             if not (Path(folder) / TRANSCRIPT_JSON).is_file():
                 continue
-            if check_words and _pending_file(WORDS, folder).is_file() and not self.busy(WORDS, folder):
-                self._queue.append((WORDS, folder))
-            if summary.is_pending(Path(folder)) and not self.busy(SUMMARY, folder):
-                self._queue.append((SUMMARY, folder))
+            for kind in (WORDS, SUMMARY):
+                pending = _pending_file(kind, folder)
+                if not pending.is_file() or (kind == WORDS and not check_words) or self.busy(kind, folder):
+                    continue
+                meant_for = summary.marked_for(pending)
+                if meant_for is not None and meant_for != destination:
+                    # Waiting for a service the user has since switched away from: it is not sent to the new
+                    # one without being asked. The Summary or Check words button still sends it there.
+                    pending.unlink(missing_ok=True)
+                    continue
+                self._queue.append((kind, folder))
         self._next()
 
     def forget(self, folder: str) -> None:

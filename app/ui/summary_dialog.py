@@ -7,7 +7,7 @@ from datetime import datetime
 from html import escape
 
 from PySide6.QtCore import QMimeData
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -25,6 +25,42 @@ from app.store.transcript import MeetingTranscript
 
 from .ai_service import SUMMARY, AIService
 from .widgets import FlowLayout, fit_to_screen, note
+
+
+def show_markdown(document: QTextDocument, text: str) -> None:
+    """Show the AI service's answer as formatted text, but only as text.
+
+    What the service writes can be steered by what was said in the meeting or put in an invite's subject,
+    so its HTML is shown as it is, never followed, and links and pictures are taken out: nothing in a
+    summary can be clicked, fetch a picture from somewhere, or travel on in a copy pasted into an email.
+    A link keeps its words; a picture is dropped.
+    """
+    features = QTextDocument.MarkdownFeature
+    document.setMarkdown(text, features.MarkdownDialectGitHub | features.MarkdownNoHTML)
+    found = []
+    block = document.begin()
+    while block.isValid():
+        pieces = block.begin()
+        while not pieces.atEnd():
+            fragment = pieces.fragment()
+            look = fragment.charFormat()
+            if look.isImageFormat() or look.isAnchor():
+                found.append((fragment.position(), fragment.length(), look.isImageFormat()))
+            pieces += 1
+        block = block.next()
+    cursor = QTextCursor(document)
+    for position, length, picture in reversed(found):  # from the end, so earlier positions stay put
+        cursor.setPosition(position)
+        cursor.setPosition(position + length, QTextCursor.MoveMode.KeepAnchor)
+        if picture:
+            cursor.removeSelectedText()
+        else:
+            look = cursor.charFormat()
+            look.setAnchor(False)
+            look.setAnchorHref("")
+            look.setFontUnderline(False)
+            look.clearForeground()
+            cursor.setCharFormat(look)
 
 
 def made_when(made_at: str) -> str:
@@ -128,6 +164,7 @@ class SummaryDialog(QDialog):
         self.view = QTextBrowser()
         self.view.setAccessibleName("Summary")
         self.view.setOpenExternalLinks(False)
+        self.view.setOpenLinks(False)  # show_markdown() leaves none, and none should be followed if one slipped through
         self.view.document().setDocumentMargin(12)
 
         body = QVBoxLayout()
@@ -191,7 +228,7 @@ class SummaryDialog(QDialog):
         busy = self._service.busy(SUMMARY, self._folder)
         error = self._service.errors.get((SUMMARY, self._folder))
         if saved:
-            self.view.setMarkdown(saved.text)
+            show_markdown(self.view.document(), saved.text)
         else:
             self.view.setHtml(f"<p style='color: gray'>{escape('No summary yet.')}</p>")
         self.buttons["summarise"].setText("Summarise again" if saved else "Summarise")

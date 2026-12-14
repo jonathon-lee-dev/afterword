@@ -477,6 +477,24 @@ def test_the_row_of_faces_plays_each_persons_newest_clip(page, db, monkeypatch):
     assert not page._faces[1].isEnabled()  # nothing to play for Alex
 
 
+def test_everyone_with_an_older_meeting_voiceprint_can_be_heard_from_the_faces(page, db, tmp_path):
+    folder = tmp_path / "meeting"
+    folder.mkdir()
+    sf.write(folder / "mic.flac", _tone(20, 48_000), 48_000)
+    speakers = [{"id": sid, "track": "mic", "clip": {"start": start, "end": start + 5}, "voice_seconds": 20.0}
+                for sid, start in (("S1", 1.0), ("S2", 9.0))]
+    (folder / "transcript.json").write_text(json.dumps({"meta": {}, "speakers": speakers, "turns": []}), encoding="utf-8")
+    np.savez(folder / "embeddings.npz", S1=_print(1, 2, 3, 4), S2=_print(5, 6, 7, 8))
+    meeting = db.add_meeting(folder, "2026-12-08T14:00:00+11:00", "own-laptop", "done")
+    priya, tom = db.get_or_add_person("Priya"), db.get_or_add_person("Tom")
+    db.save_voiceprint(priya.id, _print(1, 2, 3, 4), "mic", meeting)  # as an older version saved them: no clips
+    db.save_voiceprint(tom.id, _print(5, 6, 7, 8), "mic", meeting)
+    page.refresh()  # the owner's profile is the one shown, not Priya's or Tom's
+    assert page.current_person().is_owner
+    assert {face.person.name: face.playable for face in page._faces} == {"Priya": True, "Tom": True, "Alex": False}
+    assert all(voice.has_clip for person in (priya, tom) for voice in db.person_voices(person.id))  # kept for next time
+
+
 def test_an_older_meeting_voiceprint_gets_its_clip_from_the_meeting(page, db, monkeypatch, tmp_path):
     folder = tmp_path / "meeting"
     folder.mkdir()

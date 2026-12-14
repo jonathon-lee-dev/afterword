@@ -1,6 +1,6 @@
 [project]
 name = "afterword"
-version = "0.2.21"
+version = "0.2.23"
 description = "Records a meeting on the laptop and produces a transcript of who said what, offline."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -29,6 +29,11 @@ dependencies = [
 
 [dependency-groups]
 dev = ["pytest"]
+
+[tool.uv]
+# An older uv cannot read uv.lock; with this it says so instead of failing oddly. scripts/install.bat
+# and install.command install this version when there is no uv yet.
+required-version = ">=0.13.10"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

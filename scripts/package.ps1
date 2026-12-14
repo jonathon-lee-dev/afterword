@@ -33,7 +33,9 @@ if (git status --porcelain) {
     Write-Warning "There are uncommitted changes. Only committed files go into the zip."
 }
 
-$version = (Select-String -Path pyproject.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+# The version of the commit being packed, not of the file on disk, which may hold an uncommitted bump.
+$version = ((git show HEAD:pyproject.toml) | Select-String -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+if (-not $version) { throw "No version in the committed pyproject.toml." }
 $name = "Afterword-$version"
 $tag = "v$version"
 $commit = (git rev-parse HEAD).Trim()
@@ -60,10 +62,22 @@ if (Test-Path $zip) { Remove-Item $zip -Force }
 $made = @('segmentation\model.onnx', 'embedding\backbone.onnx', 'embedding\head.npz')
 $extra = @()
 $modelRoot = (Resolve-Path $model).Path
-Get-ChildItem $modelRoot -Recurse -File | Where-Object {
+# Each model file goes in only if it is the file Afterword was tested with (scripts/model_hashes.json, as
+# setup_models.py checks): the pyannote weights are loaded with pickle, so a changed file could run code.
+$hashes = (git show HEAD:scripts/model_hashes.json) -join "`n" | ConvertFrom-Json
+$models = Get-ChildItem $modelRoot -Recurse -File | Where-Object {
     $_.FullName -notmatch '\\\.cache\\' -and $_.Name -notmatch '\.partial' -and
     $made -notcontains $_.FullName.Substring($modelRoot.Length).TrimStart('\')
-} | ForEach-Object {
+}
+foreach ($file in $models) {
+    $listed = "speaker-diarization-community-1/" + $file.FullName.Substring($modelRoot.Length).TrimStart('\').Replace('\', '/')
+    $expected = $hashes.$listed
+    if (-not $expected) { throw "$listed is not in scripts/model_hashes.json, so it is not packed." }
+    if ((Get-FileHash -Algorithm SHA256 $file.FullName).Hash.ToLower() -ne $expected) {
+        throw "$listed does not match scripts/model_hashes.json. Download it again with scripts\setup_models.py."
+    }
+}
+$models | ForEach-Object {
     $folder = $_.DirectoryName.Substring($modelRoot.Length).TrimStart('\').Replace('\', '/')
     $prefix = "$name/$model/" + $(if ($folder) { "$folder/" } else { "" })
     $extra += "--prefix=$prefix"
@@ -96,6 +110,13 @@ try {
 }
 "{0}  ({1:N0} MB)" -f $zip, ((Get-Item $zip).Length / 1MB)
 
+# Its SHA-256, published beside it, so a copy passed along can be checked against the one on GitHub
+# (docs/INSTALL.md says how).
+$checksum = "$zip.sha256"
+$hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+[IO.File]::WriteAllText($checksum, "$hash  $name.zip`n", (New-Object Text.UTF8Encoding $false))
+"SHA-256 $hash"
+
 if (-not $Publish) { return }
 
 # The release page is what someone sees after "Check for updates", so it says how to update.
@@ -124,7 +145,7 @@ Download **$name.zip** below and follow [the installation guide]($repository/blo
 $notesFile = Join-Path ([IO.Path]::GetTempPath()) "afterword-release-notes.md"
 [IO.File]::WriteAllText($notesFile, $body.Trim(), (New-Object Text.UTF8Encoding $false))
 try {
-    gh release create $tag $zip --title "Afterword $version" --notes-file $notesFile --target $commit
+    gh release create $tag $zip $checksum --title "Afterword $version" --notes-file $notesFile --target $commit
     if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
 } finally {
     Remove-Item $notesFile -ErrorAction SilentlyContinue

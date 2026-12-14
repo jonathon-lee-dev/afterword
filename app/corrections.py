@@ -8,7 +8,13 @@ accepts a suggestion on its line. The code throws out any proposal that breaks t
 - the line must exist and the words must really be in it;
 - a few words at most, so a sentence is never rewritten;
 - words the user (or the vocabulary list) already spelled are left alone;
-- a number or date is changed only where the speech engine was unsure of it.
+- a number, amount or date, in digits or in words ("fifteen", "March", "Tuesday"), is changed only
+  where the speech engine was unsure of it;
+- a "not", "no", "never" or "-n't" is added or taken away only where the speech engine was unsure of
+  the words, so a correction cannot turn a statement around.
+
+What was said in the meeting reaches the model, so a participant could try to steer it; these rules,
+applied here rather than asked of the model, are what keep a suggestion to a misheard word.
 
 An accepted correction keeps the time span and punctuation of the words it replaces, as the
 vocabulary list's corrections do (app/pipeline/vocabulary.py), and carries no confidence: the
@@ -32,6 +38,21 @@ MAX_SUGGESTIONS = 100  # in one meeting; past this the transcript needs processi
 # Punctuation before a word, the word, then a possessive ending and punctuation after it (as vocabulary.py).
 _PARTS = re.compile(r"^(\W*)(.*?)((?:['’]s)?\W*)$", re.DOTALL)
 _DIGIT = re.compile(r"\d")
+
+# Words that carry a number, an amount or a date as much as digits do, so "fifteen" to "fifty" or "March" to
+# "May" is held to the same rule as "15" to "50".
+_NUMBER_WORDS = frozenset(
+    """zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen
+    seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million
+    billion trillion dozen half quarter double triple first second third fourth fifth sixth seventh eighth ninth
+    tenth eleventh twelfth twentieth thirtieth hundredth thousandth percent cent cents dollar dollars
+    january february march april may june july august september october november december
+    jan feb mar apr jun jul aug sep sept oct nov dec
+    monday tuesday wednesday thursday friday saturday sunday today tomorrow yesterday
+    fortnight week weeks month months year years quarterly annual annually""".split()
+)
+# Words that turn a statement around; a correction may not add or take one away.
+_NEGATIONS = frozenset("not no never none nobody nothing nowhere neither nor cannot without".split())
 
 INSTRUCTIONS = """\
 You are checking a transcript made by automatic speech recognition for words it misheard. Each line \
@@ -105,6 +126,16 @@ def find(words: list[dict], wrong: str) -> tuple[int, int] | None:
         if keys[first:first + len(wanted)] == wanted:
             return first, first + len(wanted)
     return None
+
+
+def _numeric(text: str) -> bool:
+    """Digits, or a word for a number, an amount or a date."""
+    return bool(_DIGIT.search(text)) or any(key(part) in _NUMBER_WORDS for part in text.split())
+
+
+def _negations(text: str) -> int:
+    parts = [key(part).replace("’", "'") for part in text.split()]
+    return sum(part in _NEGATIONS or part.endswith("n't") for part in parts)
 
 
 def _unsure(word: dict, threshold: float) -> bool:
@@ -208,8 +239,11 @@ def valid(transcript, proposals) -> dict[int, list[dict]]:
         old = words[span[0]:span[1]]
         if any(word.get("conf") is None for word in old):
             continue  # spelled by the user or by the vocabulary list
-        if (_DIGIT.search(wrong) or _DIGIT.search(right)) and not all(_unsure(word, threshold) for word in old):
-            continue  # a number or date the speech engine was sure of
+        engine_unsure = all(_unsure(word, threshold) for word in old)
+        if (_numeric(wrong) or _numeric(right)) and not engine_unsure:
+            continue  # a number, amount or date the speech engine was sure of
+        if _negations(wrong) != _negations(right) and not engine_unsure:
+            continue  # "will not" to "will": the sense turned around, not a word misheard
         if (index, key(wrong)) in seen:
             continue
         seen.add((index, key(wrong)))

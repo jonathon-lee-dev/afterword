@@ -282,7 +282,7 @@ class SettingsDialog(QDialog):
         self._typed_keys: dict[str, str] = {}  # keys pasted for each service, saved with Save
         self._models = {key: ai.model(db, key) for key in ai.SERVICES}  # the model chosen for each service
         self._address = QLineEdit(ai.base_url(db, "custom"))
-        self._address.setPlaceholderText("For example http://localhost:11434/v1 for Ollama on this computer")
+        self._address.setPlaceholderText("https://… , or http://localhost:11434/v1 for Ollama on this computer")
         self._address.setAccessibleName("The service's web address")
         self._model = theme.DropDown()
         self._model.setEditable(True)
@@ -764,15 +764,23 @@ class SettingsDialog(QDialog):
     def _current_choice(self) -> ai.Choice:
         service = self._shown_service
         address = self._address.text().strip() if service == "custom" else ai.SERVICES[service].base_url
-        key = self._key.text().strip() or ai.load_key(app_data_dir(), service)
+        # A saved key for the custom service is only used at the address it was saved for: typing a new address
+        # does not send the old service's key there.
+        key = self._key.text().strip() or ai.saved_key(self._db, app_data_dir(), service, address)
         return ai.Choice(service, address, self._model.currentText().strip(), key)
 
-    @staticmethod
-    def _missing(chosen: ai.Choice, need_model: bool = True) -> str | None:
+    def _missing(self, chosen: ai.Choice, need_model: bool = True) -> str | None:
         """What must be filled in before the service can be asked, in words for the user."""
         if chosen.kind == ai.COMPATIBLE and not chosen.base_url:
             return "Enter the service's web address first."
+        if chosen.kind == ai.COMPATIBLE and ai.address_problem(chosen.base_url):
+            return ai.address_problem(chosen.base_url)
         if not chosen.key and ai.needs_key(chosen.service, chosen.base_url):
+            if chosen.service == "custom" and ai.has_key(app_data_dir(), "custom"):
+                return (
+                    f"The saved key is for {ai.key_address(self._db) or 'another address'}, so it is not sent to this one. "
+                    "Paste the key for this address."
+                )
             return "Paste an API key first."
         if need_model and not chosen.model:
             return "Choose a model first."
@@ -828,6 +836,8 @@ class SettingsDialog(QDialog):
 
     def _do_remove_key(self) -> None:
         ai.forget_key(app_data_dir(), self._shown_service)
+        if self._shown_service == "custom":
+            self._db.set_setting(ai.KEY_ADDRESS_SETTING, "")
         self._typed_keys.pop(self._shown_service, None)
         self._show_service("The key is removed.")
 
@@ -848,7 +858,7 @@ class SettingsDialog(QDialog):
         self._models[self._shown_service] = self._model.currentText().strip()
         for service, key in self._typed_keys.items():
             if key:
-                ai.save_key(app_data_dir(), service, key)
+                ai.keep_key(self._db, app_data_dir(), service, key, self._address.text())
         for service, model in self._models.items():
             # The suggested model is stored as "use the suggestion", so a better one in a later version reaches this user.
             self._db.set_setting(ai.MODEL_SETTING.format(service), "" if model == ai.SERVICES[service].model else model)

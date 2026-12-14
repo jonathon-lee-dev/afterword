@@ -55,9 +55,43 @@ def test_check_reads_the_latest_release():
 
 def test_a_release_without_its_zip_or_checksum_has_nothing_to_install():
     assert updates.check("0.2.6", fetch=lambda: _release(digest=None)).download is None
+    assert updates.check("0.2.6", fetch=lambda: _release(digest="sha256:short")).download is None
     assert updates.check("0.2.6", fetch=lambda: _release(name="Afterword-0.2.6.zip")).download is None
-    assert updates.check("0.2.6", fetch=lambda: _release(browser_download_url="http://example.org/a.zip")).download is None
     assert updates.check("0.2.6", fetch=lambda: {"tag_name": "v0.2.7"}).download is None
+    assert updates.check("0.2.6", fetch=lambda: {"tag_name": "v0.2.7", "assets": "not a list"}).download is None
+    assert updates.check("0.2.6", fetch=lambda: _release(size="big")).download.size == 0
+
+
+def test_only_a_zip_of_this_repository_is_ever_downloaded():
+    for url in (
+        "http://github.com/jonathon-lee-dev/afterword/releases/download/v0.2.7/Afterword-0.2.7.zip",
+        "https://evil.example/Afterword-0.2.7.zip",
+        "https://github.com/someone-else/afterword/releases/download/v0.2.7/Afterword-0.2.7.zip",
+    ):
+        assert updates.check("0.2.6", fetch=lambda: _release(browser_download_url=url)).download is None
+
+
+def test_a_version_that_is_not_plain_is_never_downloaded():
+    # The version names the downloaded file and the folder in the zip.
+    for tag in ("v../../../evil", "v0.2.7/../x", "v0.2.7 x", "v" + "9" * 50):
+        release = _release(name=f"Afterword-{tag[1:]}.zip") | {"tag_name": tag}
+        assert updates.check("0.2.6", fetch=lambda: release).download is None
+
+
+def test_only_a_page_of_this_repository_is_ever_opened():
+    elsewhere = {"tag_name": "v0.2.7", "html_url": "https://evil.example/download"}
+    assert updates.check("0.2.6", fetch=lambda: elsewhere).page == updates.RELEASES_PAGE
+    sneaky = {"tag_name": "v0.2.7", "html_url": "file:///C:/Windows/System32/calc.exe"}
+    assert updates.check("0.2.6", fetch=lambda: sneaky).page == updates.RELEASES_PAGE
+    assert updates.release_page(None) == updates.RELEASES_PAGE
+
+
+def test_a_strange_answer_cannot_stop_the_check():
+    huge = {"tag_name": "v" + "9" * 5000, "html_url": updates.RELEASES_PAGE}  # past Python's limit on digits
+    assert updates.check("0.2.6", fetch=lambda: huge).newer_available
+    with pytest.raises(updates.UpdateCheckError):
+        updates.check("0.2.6", fetch=lambda: ["not", "a", "release"])
+    assert updates.check("0.2.6", fetch=lambda: {"tag_name": 7}).latest is None
 
 
 def test_messages_for_each_outcome():

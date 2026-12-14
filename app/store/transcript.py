@@ -15,11 +15,20 @@ from app.export.docx import write_docx
 from app.export.txt import display_names, header_lines, render_txt, write_txt
 from app.graph_calendar import email_for
 from app.pipeline.flags import LOW_CONFIDENCE, SPEAKER_DOUBT, SUGGESTED_WORDS
-from app.pipeline.voiceprints import MIN_PRINT_SECONDS
+from app.pipeline.voiceprints import MATCH_THRESHOLD, MIN_PRINT_SECONDS
 
 from . import voice_clips
 from .db import Database
 from .paths import EMBEDDINGS_NPZ, EXPORT_DIR, EXPORT_DOCX, EXPORT_TXT, MEETING_JSON, TRACK_FILES, TRANSCRIPT_JSON
+
+
+# A Teams name the participant set themselves, or one from outside the organisation, carries one of these.
+_GUEST_MARKS = ("(guest)", "(external)", "(unverified)")
+
+
+def teams_name_from_outside(name: str) -> bool:
+    """A guest's or an outside participant's Teams name: they chose it, so it may be anyone's."""
+    return any(mark in name.lower() for mark in _GUEST_MARKS)
 
 
 class MeetingTranscript:
@@ -261,6 +270,11 @@ class MeetingTranscript:
         found by their email when the calendar invite has it, so the app knows
         the voice again in a meeting with no Teams transcript. Two speakers that
         come out as one person are both flagged, never merged: the user decides.
+
+        A participant chooses how their name shows in Teams, so a voice is only
+        saved under a name when that cannot plant someone else's voice under a
+        person the app already knows (_teams_voice_safe). Otherwise the speaker
+        is still named, and the voice is kept once the user confirms the name.
         """
         given = []
         for found in names:
@@ -271,7 +285,8 @@ class MeetingTranscript:
             speaker.update(person_id=person.id, name=person.name, auto_named=True, named_from="teams")
             speaker["teams"] = {"name": found.name, "seconds": found.seconds, "share": found.share}
             speaker.pop("match", None)
-            self._keep_voiceprint(speaker, db, meeting_id)
+            if self._teams_voice_safe(speaker, found.name, person.id, db):
+                self._keep_voiceprint(speaker, db, meeting_id)
             given.append(person.name)
         if given:
             counts: dict[int, int] = {}
@@ -284,6 +299,24 @@ class MeetingTranscript:
                 speaker["flags"] = flags + ["same-person"] if again else flags
             self.save()
         return given
+
+    def _teams_voice_safe(self, speaker: dict, teams_name: str, person_id: int, db: Database) -> bool:
+        """Whether a voice named only by Teams may be saved under the person: not a guest's or outsider's
+        name, and either the person has no voiceprints yet or this voice already sounds like them."""
+        if teams_name_from_outside(teams_name):
+            return False
+        prints = [item.embedding for item in db.voiceprints() if item.person_id == person_id]
+        if not prints:
+            return True
+        path = self.folder / EMBEDDINGS_NPZ
+        if not path.is_file():
+            return False
+        with np.load(path) as embeddings:
+            if speaker["id"] not in embeddings:
+                return False
+            voice = np.asarray(embeddings[speaker["id"]], dtype=np.float32)
+        threshold = float(db.get_setting("match_threshold", MATCH_THRESHOLD) or MATCH_THRESHOLD)
+        return max(float(np.dot(saved, voice)) for saved in prints) >= threshold
 
     def _keep_voiceprint(self, speaker: dict, db: Database, meeting_id: int | None) -> None:
         path = self.folder / EMBEDDINGS_NPZ

@@ -96,6 +96,24 @@ def test_a_number_may_change_where_the_engine_was_unsure_of_it(tmp_path):
     assert corrections.valid(transcript, [{"line": 3, "wrong": "40", "right": "14", "reason": "Said again later."}])
 
 
+def test_numbers_and_dates_in_words_and_negations_are_held_to_the_same_rule(tmp_path):
+    """What is said in the meeting reaches the model, so someone could try to steer it into changing a day
+    or turning a statement around. The rules, not the model, stop that."""
+    transcript = MeetingTranscript(make_meeting(tmp_path))  # line 2: "Yes, Pria will send the figures by Friday."
+    steered = [
+        {"line": 2, "wrong": "Friday", "right": "Monday", "reason": "a day the engine was sure of"},
+        {"line": 2, "wrong": "will send", "right": "will not send", "reason": "a 'not' added"},
+        {"line": 2, "wrong": "will", "right": "won't", "reason": "a '-n't' added"},
+        {"line": 2, "wrong": "figures", "right": "fifteen figures", "reason": "a number in words"},
+    ]
+    assert corrections.valid(transcript, steered) == {}
+    for word in transcript.turns[1]["words"]:
+        if corrections.key(word["w"]) in ("friday", "will"):
+            word["conf"] = 0.2  # unsure of them: then a correction may touch them
+    kept = corrections.valid(transcript, steered[:3])
+    assert [item["right"] for item in kept[1]] == ["Monday", "won't"]  # "will send": still sure of "send"
+
+
 def test_words_are_matched_whole_ignoring_case_and_punctuation():
     words = [{"w": w} for w in "Yes, Pria's figures, harbour line.".split()]
     assert corrections.find(words, "pria") == (1, 2)

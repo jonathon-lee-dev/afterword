@@ -5,6 +5,7 @@ computer, or a copy of the file on another computer, cannot read it. Elsewhere t
 made private to the user.
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -27,9 +28,12 @@ def write_private(path: Path, data: bytes) -> None:
     """Encrypt and write in one step: a half-written file never replaces a good one."""
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_suffix(".partial")
-    partial.write_bytes(protect(data))
-    if sys.platform != "win32":
-        partial.chmod(0o600)
+    partial.unlink(missing_ok=True)  # one left by a crash may have been made with other permissions
+    # Made private from the start (the mode applies outside Windows), so the secret is never readable by
+    # others, not even for the moment between writing it and changing the permissions.
+    descriptor = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    with os.fdopen(descriptor, "wb") as file:
+        file.write(protect(data))
     partial.replace(path)
 
 

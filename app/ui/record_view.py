@@ -174,11 +174,13 @@ class _CalendarWorker(QThread):
 class RecordView(QWidget):
     recording_started = Signal(str)  # meeting folder
     recorded = Signal(str)  # meeting folder, once Stop is pressed and meeting.json is written
+    recording_problem = Signal(str)  # a track stopped being written during the recording: say so at once
 
     def __init__(self, db: Database, parent: QWidget | None = None):
         super().__init__(parent)
         self._db = db
         self._recorder: Recorder | None = None
+        self._reported: set[str] = set()  # tracks whose failure during this recording has been announced
         self._folder: Path | None = None
         self._worker = None  # (folder, LiveFeed): the live worker of the meeting just recorded, until it is taken
         self._engine = DEFAULT_ENGINE
@@ -455,6 +457,7 @@ class RecordView(QWidget):
             return
 
         self._recorder, self._folder, self._detected, self._engine = recorder, folder, detected, engine
+        self._reported: set[str] = set()  # tracks whose failure has been announced
         self._started_at = datetime.now().astimezone().isoformat(timespec="seconds")
         self._db.set_setting(f"mic_device.{self.mode}", mic.device_name)
         if system is not None:
@@ -574,6 +577,14 @@ class RecordView(QWidget):
         seconds = int(recorder.elapsed())
         self._clock.setText(f"{seconds // 3600:d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}")
         notes = []
+        errors = recorder.errors()
+        for name, error in errors.items():
+            notes.append(f"Problem writing the {name} track: {error}. It is no longer being recorded.")
+        if set(errors) - self._reported:
+            self._reported |= set(errors)
+            self.recording_problem.emit(
+                f"The {' and '.join(sorted(errors))} track stopped recording: {'; '.join(errors.values())}"
+            )
         if self._detected:
             notes.append("Stops by itself when the Teams meeting ends.")
         if self._warning:
