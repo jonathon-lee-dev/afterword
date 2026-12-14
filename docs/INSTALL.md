@@ -7,7 +7,7 @@ This guide is for Windows 10 or 11. A Mac version exists but has not been tested
 ## What you need
 
 - A Windows laptop with about 7 GB of free disk space.
-- Internet for the setup only. It downloads about 4.5 GB once. After that, the app goes online only when you ask it to check for a new version, or for the optional features you switch on: Microsoft 365, and summaries and word corrections by AI.
+- Internet for the setup only. It downloads about 4.5 GB once. After that, the app goes online only when you ask it to check for a new version (and then to download it), or for the optional features you switch on: Microsoft 365, and summaries and word corrections by AI.
 - For Teams calls: a wired or USB headset. A Bluetooth headset works but sounds worse, because it switches to phone-call quality while its microphone is on.
 - For the board room: a table microphone or conference speakerphone in the middle of the table. A laptop's own microphone struggles with five people around a room.
 
@@ -222,21 +222,33 @@ Click **Settings** at the bottom left.
 - **Starting up.** Tick the box to start Afterword in the notification area each time you log in.
 - **Vocabulary.** If the app keeps writing a name or project name wrongly, add the wrong and right spellings here. It applies to the next meeting you process.
 - **Automatic naming.** How close a voice must be to a saved voiceprint before the app names it by itself. To make the app forget someone's voice, use the **People** page.
-- **Updates.** Shows which version you have. **Check for updates** asks GitHub whether there is a newer one (see below).
+- **Updates.** Shows which version you have. **Check for updates** asks GitHub whether there is a newer one, and downloads it if there is (see below).
 
 ## Update Afterword
 
-A new version does not install itself. To find out whether there is one, open **Settings** and click **Check for updates**. It asks GitHub for the latest version number. Nothing about you or your meetings is sent.
+Afterword looks for a new version only when you ask. Open **Settings**, and on the **General** page click **Check for updates**. It asks GitHub for the latest version number. Nothing about you or your meetings is sent.
 
-If a newer version is available, click **Open download page**, then:
+If a newer version is available, Afterword downloads it straight away (about 35 MB) and checks that it arrived intact. Then:
+
+1. Click **Restart to update**. Any changes you made in Settings are saved first.
+2. Afterword closes, and a small **Updating Afterword** window shows what it is doing. Leave it to finish. It usually takes a minute or two, longer if the new version needs a new speech model.
+3. Afterword opens again by itself and says it is updated.
+
+Your recordings, transcripts, saved voices and settings are kept, because they are stored apart from the app (see [Where your files are](#where-your-files-are)). The first time the new version starts, it may update how they are stored. It saves a copy of the old data first, as `app-layout-1.db` (the number varies) in the same folder.
+
+- **Restart to update** waits while a meeting is being recorded or processed: click it again once that has finished.
+- If closing Settings stops a download part-way, **Check for updates** starts it again.
+- If anything goes wrong during the update, Afterword puts the version you had back and opens it, with a message saying what happened. The details are in `update\update.log` in [your data folder](#where-your-files-are).
+
+### Updating by hand
+
+Afterword updates itself only on Windows, and only in a folder set up with `install`. If it cannot, it says why and offers **Open download page** instead. Older versions do the same. Then:
 
 1. Quit Afterword: right-click its icon by the clock and choose **Quit Afterword**. Closing the window is not enough, because the app keeps running there. If a meeting is being processed, let it finish first.
 2. Download the `Afterword-<version>.zip` on that page. Open it, then open the `Afterword-<version>` folder inside it.
 3. Select everything in that folder (Ctrl+A) and drag it into your existing `Afterword` folder. When Windows asks, choose **Replace the files in the destination**.
 4. In your `Afterword` folder, open `scripts` and double-click `install`. It takes a minute or two, longer if the new version needs a new download.
 5. Start Afterword as usual.
-
-Your recordings, transcripts, saved voices and settings are kept, because they are stored apart from the app (see [Where your files are](#where-your-files-are)). The first time the new version starts, it may update how they are stored. It saves a copy of the old data first, as `app-layout-1.db` (the number varies) in the same folder.
 
 Unzipping into a new folder instead also works, but `install` then downloads the speech models again and remakes the shortcuts for the new folder. Delete the old folder afterwards.
 
@@ -267,7 +279,8 @@ Each meeting has its own folder under `meetings`. To delete a meeting, use **Del
 | Remote people's words also appear under your name | The microphone is picking up the laptop speakers. The app removes most of this, but a headset avoids it. |
 | One person shows up as two or three voices | Click **Accept all suggestions** if the extra voices are flagged "Sounds like …?". Otherwise give them the same name, or click **Process again** and enter the number of speakers. |
 | "Processing failed" | The recording is kept. Click the meeting in the list to try again. |
-| **Check for updates** says it could not reach GitHub | Check the internet connection. On an office network, ask IT to allow `api.github.com`. You can also look at the [Releases page](https://github.com/jonathon-lee-dev/afterword/releases/latest) in a web browser. |
+| **Check for updates** says it could not reach GitHub, or the download stopped | Check the internet connection. On an office network, ask IT to allow `api.github.com`, `github.com` and `release-assets.githubusercontent.com`. You can also update by hand from the [Releases page](https://github.com/jonathon-lee-dev/afterword/releases/latest) (see [Updating by hand](#updating-by-hand)). |
+| An update did not work | Afterword put the version you had back, so it works as before. The message names a log file; send it to whoever supports the app. To update anyway, follow [Updating by hand](#updating-by-hand). |
 | A summary or word check says it could not reach the service | Check the internet connection. On an office network, ask IT to allow the service's address: `api.anthropic.com`, `api.openai.com` or `api.x.ai`. A meeting waiting for automatic work is tried again by itself. |
 | The service did not accept the key, or the credit balance is too low | Ask whoever manages your organisation's account with that service for a new key, or to add credit. Paste the new key in **Settings**. |
 | A model is not available | Click **Load models** in Settings and pick one from the list. |
