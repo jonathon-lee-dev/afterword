@@ -88,6 +88,7 @@ class Nemotron:
         from transformers.utils import logging as transformers_logging
 
         transformers_logging.disable_progress_bar()  # it would write a loading bar into the pipeline's error stream
+        self._all_threads = torch.get_num_threads()
         if threads:
             torch.set_num_threads(threads)
         self._torch = torch
@@ -101,6 +102,12 @@ class Nemotron:
             _PIECE_MODE: (config.chunk_length, config.chunk_right_context),
         }
         self.processor.set_streaming_mode(_PIECE_MODE)
+
+    def use_all_threads(self) -> None:
+        """Go back to every processor core, after starting on a few (`threads`).
+
+        The live worker does this when the recording is over and it goes on to finish the meeting."""
+        self._torch.set_num_threads(self._all_threads)
 
     def new_memory(self):
         """An empty memory of voices, with the queue sizes the model uses for a whole recording."""

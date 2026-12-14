@@ -4,6 +4,7 @@ import json
 import time
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -93,6 +94,23 @@ SAME_PERSON = "same-person"
 Progress = Callable[..., None]
 
 
+@dataclass
+class Loaded:
+    """Models a caller already has in memory, so that `run` does not load them again.
+
+    The live worker (live.py) has them all by the time the recording stops, and
+    loading them is a good part of the wait for a short meeting. Any of them may
+    be None. `engine` is the transcribe.ENGINES key of `transcriber`, which is
+    used only for a meeting recorded with that engine.
+    """
+
+    nemotron: object | None = None
+    embedder: object | None = None
+    detector: object | None = None
+    transcriber: object | None = None
+    engine: str | None = None
+
+
 class PipelineError(RuntimeError):
     """A problem with the meeting folder or its settings, with a message for the user."""
 
@@ -147,6 +165,7 @@ def run(
     diarizer: str | None = None,
     use_live: bool = True,
     fast_voiceprints: bool | None = None,
+    loaded: Loaded | None = None,
 ) -> dict:
     """Transcribe a meeting folder and write its transcript files. Returns the transcript.
 
@@ -163,8 +182,10 @@ def run(
     voiceprints are made without pyannote and reused from the meeting. Without
     them, the choices saved in the database's settings are used, and without a
     database "auto" and True. `use_live=False` ignores the work done while the
-    meeting was recorded (pieces.py) and does everything again.
+    meeting was recorded (pieces.py) and does everything again. `loaded` holds
+    models that are already in memory (see Loaded).
     """
+    loaded = loaded or Loaded()
     if diarizer is not None and diarizer not in DIARIZERS:
         raise PipelineError(f"Speaker separation must be one of {', '.join(DIARIZERS)}; got {diarizer!r}")
     corrections = list(corrections or [])
@@ -254,7 +275,7 @@ def run(
         # Read each track twice (nemotron.py). The first reading may already be
         # under way: live.py starts it while the meeting is recorded.
         progress(stage="diarize", status="loading model")
-        nemotron = Nemotron(models_dir)
+        nemotron = loaded.nemotron or Nemotron(models_dir)
         diarizer_name = nemotron.name
         diarizer_settings = {"runtime": "pytorch", "tracks": {}}
         for name in to_diarize:
@@ -287,8 +308,9 @@ def run(
     embedder = None
     if tracks:
         progress(stage="voiceprints", status="loading model")
-        embedder = Embedder(models_dir, fast=fast_voiceprints)
-        detector = SpeechDetector(models_dir) if to_diarize else None
+        # The worker's voiceprint model is the fast one, so it stands in only when that is what was chosen.
+        embedder = (loaded.embedder if fast_voiceprints else None) or Embedder(models_dir, fast=fast_voiceprints)
+        detector = (loaded.detector or SpeechDetector(models_dir)) if to_diarize else None
         for name in to_diarize:
             progress(stage="voiceprints", track=name)
             samples = tracks[name].samples
@@ -321,7 +343,8 @@ def run(
     turns_by_track: dict[str, list[Turn]] = {}
     if tracks:
         progress(stage="transcribe", status="loading model")
-        transcriber = create_transcriber(engine, models_dir, prompt_terms(attendees, corrections))
+        transcriber = loaded.transcriber if loaded.transcriber is not None and loaded.engine == engine else None
+        transcriber = transcriber or create_transcriber(engine, models_dir, prompt_terms(attendees, corrections))
         engine_name = transcriber.name
         reuse = use_live and engine in PARAKEET_ENGINES
         detector = None
@@ -336,7 +359,7 @@ def run(
                 # The owner's own track, a track known to hold one person, or one
                 # where no speaker was found. Cut at pauses and transcribed piece by piece.
                 label = _OWNER if mode == "own-laptop" and name == "mic" else "SPEAKER_00"
-                detector = detector or SpeechDetector(models_dir)
+                detector = detector or loaded.detector or SpeechDetector(models_dir)
                 samples = track.samples
                 begun = pieces.load_single(folder, name, transcriber, detector, engine_name, len(samples)) if reuse else None
                 transcript = begun or pieces.PauseCutTranscript(transcriber, detector)

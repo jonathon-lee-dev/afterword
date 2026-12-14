@@ -187,6 +187,9 @@ class Recorder:
                 source.start(writer.push)
         except CaptureError:
             self.stop()
+            if self._live is not None:
+                self._live.close()  # nothing was recorded, so there is nothing for it to finish
+                self._live = None
             raise
         self._awake.start()
 
@@ -198,12 +201,20 @@ class Recorder:
         for writer in self._writers.values():
             writer.finish()
         if self._live is not None:
-            self._live.close()
+            self._live.recording_stopped()
         return self.elapsed()
 
+    def hand_over_live(self):
+        """The live worker (a LiveFeed), still running, for whoever will ask it to finish the meeting.
+        None if there is none. Call after `stop`; the caller must finish it or close it."""
+        live, self._live = self._live, None
+        return live
+
     def finish_live(self) -> None:
-        """Wait, briefly, for the live worker to save what it found. Call after `stop`, before processing."""
+        """Let the live worker go, and wait, briefly, for it to save what it found. For after `stop`,
+        when it is not to be handed over."""
         if self._live is not None:
+            self._live.close()
             self._live.wait()
             self._live = None
 

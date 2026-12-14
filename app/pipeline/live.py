@@ -8,13 +8,19 @@ order (pieces.py): the first pass of speaker separation, and speech to text for
 every piece that later sound can no longer change. What it finds is saved in
 the meeting's `live` folder every few seconds.
 
-When the recording stops the pipe closes, and this saves and exits at once,
-part way through or not. The pipeline (run.py) then picks up whatever is in the
-folder and does the rest. If this never ran, or crashed, the pipeline does
-everything, and the transcript is the same.
+When the recording stops, the app says so (live_wire.py). This carries on with
+what it can still do, saves, and waits. Told to finish the meeting, it runs the
+pipeline (run.py) itself, at full speed, with the models it already has in
+memory: loading them again in a new program is most of the wait for a short
+meeting. Its progress goes to its output, as the pipeline's own does.
 
-It runs at low priority on a few processor cores, so the call being recorded
-keeps the computer. Like the pipeline, it has no access to the network.
+If the pipe closes instead, this saves and exits at once, part way through or
+not, and so it does if it is left waiting too long. The pipeline is then run on
+its own, picks up whatever is in the folder and does the rest. If this never
+ran, or crashed, the pipeline does everything, and the transcript is the same.
+
+While the meeting is recorded it runs at low priority on a few processor cores,
+so the call keeps the computer. Like the pipeline, it has no access to the network.
 """
 
 import argparse
@@ -35,7 +41,7 @@ from .offline import block_network
 from .pieces import STRETCH_PADDING_SECONDS as STRETCH_PADDING
 from .voiceprints import MIN_CHECK_SECONDS
 from .transcribe import DEFAULT_ENGINE, PARAKEET_ENGINES
-from .run import MODES, diarized_tracks
+from .run import MODES, Loaded, PipelineError, diarized_tracks, run
 
 # What has been found is written to the meeting folder at least this often.
 SAVE_EVERY_SECONDS = 15.0
@@ -46,6 +52,12 @@ MAX_KEPT_SECONDS = 900.0
 # A worker this far behind the recording (a slow or busy computer) stops, so the
 # sound waiting for it does not fill the memory. The pipeline does the rest.
 MAX_BEHIND_SECONDS = 600.0
+
+# After the recording stops, the worker keeps its models in memory this long for
+# the app to say "finish the meeting". The app says it within seconds, unless the
+# question about how many people spoke is left unanswered; then the worker goes,
+# and the meeting is processed by the pipeline on its own.
+WAIT_TO_FINISH_SECONDS = 300.0
 
 
 def default_threads() -> int:
@@ -220,31 +232,37 @@ class SpeakersTrack:
 
 
 class _Inbox:
-    """Blocks of sound read from the pipe by one thread and taken by another."""
+    """Blocks of sound and messages read from the pipe by one thread and taken by another."""
 
     def __init__(self):
         self._blocks: list[tuple[int, np.ndarray]] = []
+        self._commands: list[dict] = []
         self._closed = False
         self._condition = threading.Condition()
 
     def read_from(self, stream) -> None:
         try:
-            for block in live_wire.read_blocks(stream):
+            for track, body in live_wire.read_messages(stream):
                 with self._condition:
-                    self._blocks.append(block)
+                    if track == live_wire.COMMAND:
+                        self._commands.append(body)
+                    else:
+                        self._blocks.append((track, body))
                     self._condition.notify()
         finally:
             with self._condition:
                 self._closed = True
                 self._condition.notify()
 
-    def take(self, wait: float = 0.0) -> tuple[list[tuple[int, np.ndarray]], bool]:
-        """Everything that has arrived, and whether the pipe has closed. Waits up to `wait` seconds for something."""
+    def take(self, wait: float = 0.0) -> tuple[list[tuple[int, np.ndarray]], list[dict], bool]:
+        """The sound and the messages that have arrived, and whether the pipe has closed.
+        Waits up to `wait` seconds for something."""
         with self._condition:
-            if wait and not self._blocks and not self._closed:
+            if wait and not self._blocks and not self._commands and not self._closed:
                 self._condition.wait(wait)
             blocks, self._blocks = self._blocks, []
-            return blocks, self._closed
+            commands, self._commands = self._commands, []
+            return blocks, commands, self._closed
 
 
 def follow(
@@ -258,13 +276,17 @@ def follow(
     engine: str = DEFAULT_ENGINE,
     diarizer: str = "auto",
     voiceprints: bool = True,
-) -> None:
-    """Process the sound arriving on `stream` until it closes. `rates` gives each track's sample rate,
-    in the order the blocks number them.
+    wait_to_finish: float = WAIT_TO_FINISH_SECONDS,
+) -> tuple[dict | None, Loaded]:
+    """Process the sound arriving on `stream` until it closes, or until the app asks for the meeting to be
+    finished. `rates` gives each track's sample rate, in the order the blocks number them.
 
     `diarizer` is the pipeline's choice (run.DIARIZERS). With "pyannote", tracks with several speakers
     are left for after the meeting, as pyannote reads a whole recording at once. `voiceprints=False`
-    leaves the voiceprints for after the meeting too."""
+    leaves the voiceprints for after the meeting too.
+
+    Returns the app's "finish" message, or None if the pipe closed or the wait for it ran out, and the
+    models that are in memory (see `finish`)."""
     import soxr
 
     from .nemotron import Nemotron, available
@@ -293,8 +315,10 @@ def follow(
             tracks[name] = SingleTrack(name, transcriber, detector)
         elif nemotron is not None:
             tracks[name] = SpeakersTrack(name, nemotron, transcriber, embedder)
+    loaded = Loaded(nemotron=nemotron, embedder=embedder, detector=detector, transcriber=transcriber, engine=engine)
     if not tracks:
         del transcriber, detector  # nothing to do during this meeting: give the memory back
+        loaded = Loaded()
     resamplers = {
         name: soxr.ResampleStream(rates[name], MODEL_SAMPLE_RATE, 1, dtype="float32", quality="VHQ") for name in tracks
     }
@@ -310,10 +334,20 @@ def follow(
 
     saved = time.monotonic()
     idle = False
+    finish = None
+    recording_over = False
+    waiting_since = None
     while True:
-        blocks, closed = inbox.take(wait=0.5 if idle else 0.0)
+        blocks, commands, closed = inbox.take(wait=0.5 if idle else 0.0)
+        for command in commands:
+            if command.get("do") == "finish":
+                finish = command
+            elif command.get("do") == "stop":
+                recording_over = True
+        if finish is not None:
+            break  # the rest is done at full speed (`finish`), from what is saved here
         if closed:
-            break  # the recording has stopped: the pipeline takes over from what is saved
+            break  # not wanted any more: the pipeline takes over from what is saved
         for index, samples in blocks:
             name = names[index] if index < len(names) else None
             if name in tracks:
@@ -328,9 +362,47 @@ def follow(
         if any(track.behind_seconds > MAX_BEHIND_SECONDS for track in tracks.values()):
             report(stage="too far behind")
             break
+        if recording_over and idle:
+            # Nothing more can be done until the app says to finish the meeting. Save, and wait for that.
+            if waiting_since is None:
+                for track in tracks.values():
+                    track.save(folder)
+                saved = waiting_since = time.monotonic()
+                report(stage="waiting", **{name: track.report() for name, track in tracks.items()})
+            elif time.monotonic() - waiting_since > wait_to_finish:
+                report(stage="waited too long")
+                break
     for track in tracks.values():
         track.save(folder)
     report(stage="stopped", **{name: track.report() for name, track in tracks.items()})
+    return finish, loaded
+
+
+def finish(folder: Path, command: dict, models_dir: Path, loaded: Loaded, report=lambda **_: None) -> int:
+    """Process the meeting in this program, as `python -m app.pipeline` would, with the models already in
+    memory. `command` is the app's "finish" message; its "db" is the app's database, as --db is there.
+
+    Returns the exit code. The reports are the pipeline's own, so the app shows them the same way."""
+    from app.store.paths import EXPORT_DIR, EXPORT_DOCX, EXPORT_TXT, TRANSCRIPT_JSON
+
+    from .transcribe import ModelMissingError
+
+    normal_priority()
+    if loaded.nemotron is not None:
+        loaded.nemotron.use_all_threads()
+    db = command.get("db")
+    try:
+        run(folder, models_dir=models_dir, db_path=Path(db) if db else None, progress=report, loaded=loaded)
+    except (PipelineError, ModelMissingError) as error:
+        report(stage="error", message=str(error))
+        return 1
+    report(
+        stage="done",
+        transcript=str(folder / TRANSCRIPT_JSON),
+        text=str(folder / EXPORT_DIR / EXPORT_TXT),
+        word=str(folder / EXPORT_DIR / EXPORT_DOCX),
+    )
+    return 0
 
 
 def _embedder(models_dir: Path, threads: int):
@@ -351,17 +423,28 @@ def _embedder(models_dir: Path, threads: int):
 
 def lower_priority() -> None:
     """Let every other program go first: this work can wait, the call cannot."""
+    _set_priority(0x00004000, 10)  # below normal
+
+
+def normal_priority() -> None:
+    """The recording is over: take the usual share of the computer, as the pipeline does.
+
+    Only Windows lets a program raise its own priority again. Elsewhere it stays low,
+    which costs nothing unless another program wants the processor."""
+    _set_priority(0x00000020, None)
+
+
+def _set_priority(windows_class: int, nice: int | None) -> None:
     try:
         if sys.platform == "win32":
             import ctypes
 
-            below_normal = 0x00004000
             kernel32 = ctypes.windll.kernel32
             kernel32.GetCurrentProcess.restype = ctypes.c_void_p
             kernel32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-            kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), below_normal)
-        else:
-            os.nice(10)
+            kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), windows_class)
+        elif nice is not None:
+            os.nice(nice)
     except (OSError, AttributeError):
         pass
 
@@ -403,14 +486,16 @@ def main(argv: list[str] | None = None) -> int:
     from .transcribe import ModelMissingError
 
     try:
-        follow(
+        command, loaded = follow(
             args.folder, args.mode, dict(args.track), sys.stdin.buffer, args.models, args.threads,
             report=_emit, engine=args.engine, diarizer=args.diarizer, voiceprints=not args.no_voiceprints,
         )
     except ModelMissingError as error:
         _emit(stage="error", message=str(error))
         return 1
-    return 0
+    if command is None:
+        return 0
+    return finish(args.folder, command, args.models, loaded, report=_emit)
 
 
 if __name__ == "__main__":

@@ -1,15 +1,22 @@
 import io
+import json
+import os
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import numpy as np
+import pytest
 import soundfile as sf
 
+from app.capture import CaptureError
 from app.capture.live_feed import LiveFeed
 from app.capture.recorder import Recorder, TrackWriter
-from app.pipeline import live_wire, pieces
+from app.pipeline import live as live_module
+from app.pipeline import live_wire, nemotron, pieces, transcribe
 from app.pipeline.live import SingleTrack, Tail, _Inbox
+from app.pipeline.run import Loaded, PipelineError
 from app.pipeline.types import Word
 
 RATE = 16_000
@@ -27,15 +34,37 @@ def test_blocks_survive_the_pipe_and_a_block_cut_short_is_dropped():
     assert blocks[1][1].dtype == np.float32 and np.allclose(blocks[1][1], 0.25)
 
 
+def test_messages_travel_between_the_blocks_of_sound():
+    sound = np.ones(4, dtype=np.float32)
+    unreadable = live_wire.pack_command({})[:1] + (3).to_bytes(4, "little") + b"{no"
+    stream = io.BytesIO(
+        live_wire.pack(0, sound)
+        + live_wire.pack_command({"do": "stop"})
+        + unreadable
+        + live_wire.pack(1, sound)
+        + live_wire.pack_command({"do": "finish", "db": "C:\\data\\afterword.db"})
+    )
+
+    messages = list(live_wire.read_messages(stream))
+
+    assert [track for track, _ in messages] == [0, live_wire.COMMAND, 1, live_wire.COMMAND]
+    assert messages[1][1] == {"do": "stop"}
+    assert messages[3][1] == {"do": "finish", "db": "C:\\data\\afterword.db"}
+    stream.seek(0)
+    assert [track for track, _ in live_wire.read_blocks(stream)] == [0, 1]  # the sound alone
+
+
 def test_inbox_hands_over_what_arrived_and_says_when_the_pipe_closed():
     inbox = _Inbox()
-    blocks, closed = inbox.take()
-    assert blocks == [] and not closed
+    blocks, commands, closed = inbox.take()
+    assert blocks == [] and commands == [] and not closed
 
-    stream = io.BytesIO(live_wire.pack(1, np.ones(3, dtype=np.float32)))
+    stream = io.BytesIO(live_wire.pack(1, np.ones(3, dtype=np.float32)) + live_wire.pack_command({"do": "stop"}))
     inbox.read_from(stream)  # reads to the end of the stream, as the reading thread does
-    blocks, closed = inbox.take()
+    blocks, commands, closed = inbox.take()
     assert [(track, list(samples)) for track, samples in blocks] == [(1, [1.0, 1.0, 1.0])] and closed
+    assert commands == [{"do": "stop"}]
+    assert inbox.take() == ([], [], True)  # handed over once
 
 
 def test_tail_keeps_only_what_is_still_needed():
@@ -139,6 +168,9 @@ class _Live:
     def tap(self, track):
         return self.heard.setdefault(track, []).append
 
+    def recording_stopped(self):
+        self.events.append("stopped")
+
     def close(self):
         self.events.append("close")
 
@@ -154,13 +186,40 @@ def test_recorder_feeds_the_live_worker_and_stops_it_with_the_recording(tmp_path
     mic.on_audio(np.full(4410, 0.1, dtype=np.float32))
     system.on_audio(np.full((4800, 2), 0.2, dtype=np.float32))
     recorder.stop()
+    assert live.events == ["stopped"]  # told, and left with its models in memory
     recorder.finish_live()
     recorder.finish_live()  # asking twice is harmless
 
     assert live.rates == {"mic": 44_100, "system": 48_000}
     assert sum(len(block) for block in live.heard["mic"]) == sf.info(tmp_path / "meeting" / "mic.flac").frames
     assert sum(len(block) for block in live.heard["system"]) == sf.info(tmp_path / "meeting" / "system.flac").frames
-    assert live.events == ["close", "wait"]
+    assert live.events == ["stopped", "close", "wait"]
+
+
+def test_recorder_hands_the_live_worker_over_to_finish_the_meeting(tmp_path):
+    live = _Live()
+    recorder = Recorder(tmp_path / "meeting", _Source(48_000), None, live=live)
+    recorder.start()
+    recorder.stop()
+
+    assert recorder.hand_over_live() is live
+    assert recorder.hand_over_live() is None  # it is handed over once
+    recorder.finish_live()  # and is no longer the recorder's to close
+    assert live.events == ["stopped"]
+
+
+def test_a_recording_that_cannot_start_lets_the_live_worker_go(tmp_path):
+    class Broken(_Source):
+        def start(self, on_audio):
+            raise CaptureError("The microphone could not be opened.")
+
+    live = _Live()
+    recorder = Recorder(tmp_path / "meeting", Broken(48_000), None, live=live)
+    with pytest.raises(CaptureError):
+        recorder.start()
+
+    assert live.events == ["stopped", "close"]
+    assert recorder.hand_over_live() is None
 
 
 def test_recording_goes_ahead_when_the_live_worker_will_not_start(tmp_path):
@@ -235,5 +294,234 @@ def test_feed_reports_a_worker_that_cannot_be_started(tmp_path):
 
     feed = Missing(tmp_path, "own-laptop")
     assert not feed.start({"mic": 48_000})
+    feed.recording_stopped()
+    assert not feed.finish(tmp_path / "app.db")  # nobody to ask
     feed.close()
     feed.wait()  # nothing to wait for
+
+
+# A worker that writes down what it is told, and "finishes the meeting" when asked, as the real one does.
+_OBEY = """
+import json, sys
+from app.pipeline import live_wire
+samples = 0
+for track, body in live_wire.read_messages(sys.stdin.buffer):
+    if track != live_wire.COMMAND:
+        samples += len(body)
+        continue
+    print(json.dumps({"told": body, "samples": samples}), flush=True)
+    if body.get("do") == "finish":
+        print(json.dumps({"stage": "done"}), flush=True)
+        sys.exit(0)
+print(json.dumps({"stage": "stopped"}), flush=True)
+"""
+
+
+class _ObeyFeed(LiveFeed):
+    def _command(self, rates):
+        return [sys.executable, "-c", _OBEY]
+
+
+def _log(feed) -> list[dict]:
+    return [json.loads(line) for line in feed.log_path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_feed_keeps_the_worker_after_the_recording_and_asks_it_to_finish_the_meeting(tmp_path):
+    feed = _ObeyFeed(tmp_path, "own-laptop")
+    assert feed.start({"mic": 48_000})
+    mic = feed.tap("mic")
+    mic(np.zeros(480, dtype=np.float32))
+    feed.recording_stopped()
+    mic(np.zeros(480, dtype=np.float32))  # sound after the end is ignored
+    time.sleep(0.5)
+    assert feed.running  # it waits to be asked
+
+    assert feed.finish(tmp_path / "app.db")
+    feed.wait()
+
+    assert not feed.running
+    assert _log(feed) == [
+        {"told": {"do": "stop"}, "samples": 480},
+        {"told": {"do": "finish", "db": str(tmp_path / "app.db")}, "samples": 480},
+        {"stage": "done"},
+    ]
+    assert not feed.finish(tmp_path / "app.db")  # it can be asked once
+
+
+def test_a_feed_that_is_closed_lets_the_worker_go_without_finishing(tmp_path):
+    feed = _ObeyFeed(tmp_path, "own-laptop")
+    assert feed.start({"mic": 48_000})
+    feed.recording_stopped()
+    feed.close()
+    feed.wait()
+
+    assert not feed.running
+    assert _log(feed) == [{"told": {"do": "stop"}, "samples": 0}, {"stage": "stopped"}]
+    assert not feed.finish(None)
+
+
+def test_a_worker_that_has_gone_cannot_be_asked_to_finish_and_one_at_work_can_be_stopped(tmp_path):
+    class Dying(LiveFeed):
+        def _command(self, rates):
+            return [sys.executable, "-c", "import sys; sys.exit(3)"]
+
+    gone = Dying(tmp_path / "gone", "own-laptop")
+    assert gone.start({"mic": 48_000})
+    gone.wait()
+    gone.recording_stopped()
+    assert not gone.finish(None)
+
+    working = _ObeyFeed(tmp_path / "working", "own-laptop")
+    assert working.start({"mic": 48_000})
+    working.recording_stopped()
+    working.kill()  # the app is quitting
+    working.wait()
+    assert not working.running and not working.finish(None)
+
+
+class _FakeTrack:
+    """Stands in for a track of the worker: it has `work` pieces of work to do after the sound stops."""
+
+    work_left = 0
+    saves = 0
+    behind_seconds = 0.0
+
+    def __init__(self, name, *models):
+        self.name, self.received = name, 0
+
+    def receive(self, samples):
+        self.received += len(samples)
+
+    def work(self):
+        if type(self).work_left > 0:
+            type(self).work_left -= 1
+            return True
+        return False
+
+    def save(self, folder):
+        type(self).saves += 1
+
+    def report(self):
+        return {"received": self.received}
+
+
+@pytest.fixture
+def models(monkeypatch):
+    """The worker with stand-ins for its models and its tracks."""
+    made = {"transcriber": SimpleNamespace(name="fake"), "detector": object(), "nemotron": object(), "embedder": object()}
+    monkeypatch.setattr(transcribe, "create_transcriber", lambda engine, models_dir, threads=None: made["transcriber"])
+    monkeypatch.setattr(transcribe, "SpeechDetector", lambda models_dir: made["detector"])
+    monkeypatch.setattr(nemotron, "Nemotron", lambda models_dir, threads: made["nemotron"])
+    monkeypatch.setattr(nemotron, "available", lambda models_dir: True)
+    monkeypatch.setattr(live_module, "_embedder", lambda models_dir, threads: made["embedder"])
+    monkeypatch.setattr(live_module, "SpeakersTrack", _FakeTrack)
+    monkeypatch.setattr(live_module, "SingleTrack", _FakeTrack)
+    monkeypatch.setattr(_FakeTrack, "work_left", 0)
+    monkeypatch.setattr(_FakeTrack, "saves", 0)
+    return made
+
+
+class _Pipe:
+    """A pipe to the worker that stays open until the test closes it, as the app's does."""
+
+    def __init__(self):
+        read, write = os.pipe()
+        self.stream, self._write = os.fdopen(read, "rb"), os.fdopen(write, "wb", buffering=0)
+
+    def send(self, data: bytes) -> None:
+        self._write.write(data)
+
+    def close(self) -> None:
+        self._write.close()
+
+
+def _follow(tmp_path, stream, **choices):
+    reports = []
+    result = live_module.follow(
+        tmp_path, "board-room", {"mic": 16_000}, stream, tmp_path, 1, lambda **r: reports.append(r), **choices
+    )
+    return result, [r["stage"] for r in reports], reports
+
+
+def test_the_worker_saves_and_goes_when_the_pipe_closes(tmp_path, models):
+    stream = io.BytesIO(live_wire.pack(0, np.ones(1600, dtype=np.float32)))
+
+    (command, loaded), stages, reports = _follow(tmp_path, stream)
+
+    assert command is None
+    assert stages[0] == "ready" and stages[-1] == "stopped"
+    assert _FakeTrack.saves >= 1
+
+
+def test_the_worker_waits_after_the_recording_for_the_word_to_finish_the_meeting(tmp_path, models):
+    pipe = _Pipe()
+    # A little sound only: nothing reads the pipe yet, and a pipe holds a few thousand bytes.
+    pipe.send(live_wire.pack(0, np.ones(160, dtype=np.float32)) + live_wire.pack_command({"do": "stop"}))
+    asked = {"do": "finish", "db": str(tmp_path / "app.db")}
+    _FakeTrack.work_left = 3  # what is left of the recording is done first
+    threading.Timer(1.0, lambda: (pipe.send(live_wire.pack_command(asked)), pipe.close())).start()
+
+    (command, loaded), stages, reports = _follow(tmp_path, pipe.stream)
+
+    assert command == asked
+    assert stages == ["ready", "waiting", "stopped"]  # it waited, with its work saved, and was asked in time
+    assert "mic" in reports[1] and _FakeTrack.saves >= 1
+    assert _FakeTrack.work_left == 0
+    assert loaded == Loaded(
+        models["nemotron"], models["embedder"], models["detector"], models["transcriber"], transcribe.DEFAULT_ENGINE
+    )
+
+
+def test_the_worker_does_not_wait_for_ever(tmp_path, models):
+    pipe = _Pipe()
+    pipe.send(live_wire.pack_command({"do": "stop"}))
+
+    (command, loaded), stages, reports = _follow(tmp_path, pipe.stream, wait_to_finish=0.2)
+    pipe.close()
+
+    assert command is None
+    assert stages == ["ready", "waiting", "waited too long", "stopped"]
+
+
+def test_asked_to_finish_while_still_catching_up_the_worker_stops_and_saves_first(tmp_path, models):
+    _FakeTrack.work_left = 1_000_000  # far behind the recording
+    stream = io.BytesIO(live_wire.pack_command({"do": "stop"}) + live_wire.pack_command({"do": "finish", "db": None}))
+
+    (command, loaded), stages, reports = _follow(tmp_path, stream)
+
+    assert command == {"do": "finish", "db": None}
+    assert stages == ["ready", "stopped"] and _FakeTrack.saves == 1
+    assert _FakeTrack.work_left > 999_000  # the pipeline does the rest, at full speed
+
+
+def test_the_worker_finishes_the_meeting_with_the_models_it_has(tmp_path, models, monkeypatch):
+    calls, reports = [], []
+
+    class Model:
+        def use_all_threads(self):
+            calls.append("all threads")
+
+    def run(folder, **given):
+        calls.append((folder, given["db_path"], given["loaded"], given["models_dir"]))
+        given["progress"](stage="transcribe", track="mic")
+        return {}
+
+    monkeypatch.setattr(live_module, "run", run)
+    monkeypatch.setattr(live_module, "normal_priority", lambda: calls.append("normal priority"))
+    loaded = Loaded(nemotron=Model())
+    database = tmp_path / "app.db"
+
+    code = live_module.finish(tmp_path, {"do": "finish", "db": str(database)}, tmp_path / "models", loaded, lambda **r: reports.append(r))
+
+    assert code == 0
+    assert calls == ["normal priority", "all threads", (tmp_path, database, loaded, tmp_path / "models")]
+    assert [r["stage"] for r in reports] == ["transcribe", "done"]  # the pipeline's own reports, for the app to show
+    assert reports[-1]["transcript"] == str(tmp_path / "transcript.json")
+
+    def fails(folder, **given):
+        raise PipelineError("No recording found")
+
+    monkeypatch.setattr(live_module, "run", fails)
+    reports.clear()
+    assert live_module.finish(tmp_path, {"do": "finish"}, tmp_path, Loaded(), lambda **r: reports.append(r)) == 1
+    assert reports == [{"stage": "error", "message": "No recording found"}]

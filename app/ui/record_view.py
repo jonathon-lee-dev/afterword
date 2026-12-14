@@ -199,6 +199,7 @@ class RecordView(QWidget):
         self._db = db
         self._recorder: Recorder | None = None
         self._folder: Path | None = None
+        self._worker = None  # (folder, LiveFeed): the live worker of the meeting just recorded, until it is taken
         self._engine = DEFAULT_ENGINE
         self._calendar_worker: _CalendarWorker | None = None
         self._calendar_meeting = None  # graph_calendar.CalendarMeeting for the recording, if one was found
@@ -506,9 +507,11 @@ class RecordView(QWidget):
             title, label = COUNT_PROMPTS[self.mode]
             text, ok = QInputDialog.getText(self, title, label)
             speaker_count = parse_speaker_count(text) if ok else None
-        # The live worker was told to stop when the recording did; by now it has usually saved and gone.
-        self._recorder.finish_live()
         self._write_meeting(speaker_count, round(duration, 1))
+        # The live worker was told when the recording stopped. It waits, with its models in memory,
+        # for whoever processes the meeting to take it (`take_worker`) and have it finish the job.
+        live = self._recorder.hand_over_live()
+        self._worker = (str(self._folder), live) if live is not None else None
         folder, self._recorder = self._folder, None
         self._set_controls_enabled(True)
         self._show_state(recording=False)
@@ -517,6 +520,20 @@ class RecordView(QWidget):
         self._clock.setText(_CLOCK_AT_REST)
         self._status.setText("; ".join(f"Problem writing the {name} track: {e}" for name, e in errors.items()) or "Ready.")
         self.recorded.emit(str(folder))
+        # Nobody took the worker: the meeting is waiting its turn, or the app is quitting. It saves what
+        # it found and goes, and the meeting is processed from that, as it always was before.
+        leftover = self.take_worker(str(folder))
+        if leftover is not None:
+            leftover.close()
+            leftover.wait()
+
+    def take_worker(self, folder: str):
+        """The live worker of the meeting just recorded in `folder`, still running, or None.
+        Whoever takes it must have it finish the meeting, or close it."""
+        if self._worker is None or self._worker[0] != str(folder):
+            return None
+        (_, live), self._worker = self._worker, None
+        return live
 
     def _should_ask_count(self, seconds: float) -> bool:
         """Every time, unless the user chose to be asked only when it helps (Settings)."""

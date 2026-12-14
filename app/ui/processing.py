@@ -3,6 +3,11 @@
 A separate process keeps the window responsive, means a crash in a model
 cannot take the app down, and frees the models' memory when processing ends.
 
+A meeting that has just been recorded has such a process already: its live
+worker (app/pipeline/live.py), with the models in memory. It is asked to finish
+the meeting, and its progress is read from its log. If it has gone, or goes
+part way, the pipeline is started in the usual way and does the rest.
+
 The progress sits in a panel in the sidebar, so it stays in view while another
 meeting is being recorded or reviewed. The panel is hidden when nothing is running.
 """
@@ -24,6 +29,9 @@ from .widgets import BusyBar
 # board-room meeting takes 15 minutes, a quarter of its length. No laptop has been timed yet, so
 # the estimate allows twice that.
 PROCESSING_PER_RECORDED_SECOND = 0.5
+
+# How often a live worker's log is read for its next step, in milliseconds.
+WORKER_POLL_MS = 200
 
 STAGE_TEXT = {
     "load": "Reading the recording",
@@ -111,6 +119,10 @@ class ProcessingView(QFrame):
         super().__init__(parent)
         self.setObjectName("card")
         self._process: QProcess | None = None
+        self._worker = None  # the LiveFeed whose worker is finishing the meeting, in place of a process
+        self._log_position = 0
+        self._done = False
+        self._db_path: Path | None = None
         self._folder = ""
         self._error = ""
         self._buffer = b""
@@ -151,10 +163,13 @@ class ProcessingView(QFrame):
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._tick)
+        self._worker_timer = QTimer(self)
+        self._worker_timer.setInterval(WORKER_POLL_MS)
+        self._worker_timer.timeout.connect(self._poll_worker)
 
     @property
     def is_running(self) -> bool:
-        return self._process is not None
+        return self._process is not None or self._worker is not None
 
     @property
     def began(self) -> float:
@@ -171,8 +186,11 @@ class ProcessingView(QFrame):
         self._waiting.setVisible(bool(titles))
         self._rule.setVisible(bool(titles))
 
-    def start(self, folder: str, db_path: Path, title: str = "") -> None:
+    def start(self, folder: str, db_path: Path, title: str = "", worker=None) -> None:
+        """Process the meeting in `folder`. `worker` is its live worker (a LiveFeed), if it has just
+        been recorded and the worker is still there: it finishes the meeting, which is quicker."""
         self._folder, self._error, self._buffer = folder, "", b""
+        self._db_path, self._done = db_path, False
         self._began = time.monotonic()
         self._recording_seconds = recording_seconds(folder)
         self._title.setText(title)
@@ -180,7 +198,56 @@ class ProcessingView(QFrame):
         self._stage.setText("Starting…")
         self._tick()
         self.show()
+        self._timer.start()
+        if worker is None or not self._start_worker(worker):
+            self._start_process()
 
+    def _start_worker(self, worker) -> bool:
+        """Ask the live worker to finish the meeting. False if it is not there to ask."""
+        try:
+            position = worker.log_path.stat().st_size  # what it reported during the meeting is not progress
+        except OSError:
+            position = 0
+        if not worker.finish(self._db_path):
+            worker.close()
+            worker.wait()  # it may be saving what it found: the pipeline must not start before that is done
+            return False
+        self._worker, self._log_position = worker, position
+        self._worker_timer.start()
+        return True
+
+    def _poll_worker(self) -> None:
+        worker = self._worker
+        if worker is None:
+            return
+        running = worker.running  # looked at before the log, so that its last lines are not missed
+        try:
+            with open(worker.log_path, "rb") as log:
+                log.seek(self._log_position)
+                found = log.read()
+        except OSError:
+            found = b""
+        self._log_position += len(found)
+        self._take(found)
+        if self._done or self._error:
+            self._worker_finished()
+        elif not running:
+            # It went without finishing the meeting. The pipeline does it, from what the worker saved.
+            self._worker = None
+            self._worker_timer.stop()
+            self._buffer = b""
+            self._start_process()
+
+    def _worker_finished(self) -> None:
+        self._worker = None  # it exits by itself once it has reported
+        self._worker_timer.stop()
+        self._timer.stop()
+        self.hide()
+        ok = self._done and not self._error
+        self.finished.emit(self._folder, ok, "" if ok else (self._error or "Processing stopped unexpectedly."))
+
+    def _start_process(self) -> None:
+        folder, db_path = self._folder, self._db_path
         process = QProcess(self)
         environment = QProcessEnvironment.systemEnvironment()
         environment.insert("PYTHONUTF8", "1")
@@ -192,7 +259,6 @@ class ProcessingView(QFrame):
         process.finished.connect(self._finished)
         process.errorOccurred.connect(self._failed_to_start)
         self._process = process
-        self._timer.start()
         process.start()
 
     def _tick(self) -> None:
@@ -203,13 +269,18 @@ class ProcessingView(QFrame):
         self._elapsed.setText(text)
 
     def _read(self) -> None:
-        self._buffer += bytes(self._process.readAllStandardOutput())
+        self._take(bytes(self._process.readAllStandardOutput()))
+
+    def _take(self, output: bytes) -> None:
+        """Show the steps reported in `output`, the pipeline's or a live worker's."""
+        self._buffer += output
         *lines, self._buffer = self._buffer.split(b"\n")
         for line in lines:
             text, error = describe(line.decode("utf-8", errors="replace"))
             if error:
                 self._error = error
             elif text:
+                self._done = self._done or text == STAGE_TEXT["done"]
                 self._stage.setText(text + "…")
                 self.progress.emit(self._stage.text())
 
@@ -221,6 +292,12 @@ class ProcessingView(QFrame):
     def cancel(self) -> None:
         """Stop processing now, because the app is quitting. Nothing is reported: the meeting
         shows as interrupted next time, with its recording kept."""
+        worker, self._worker = self._worker, None
+        if worker is not None:
+            self._worker_timer.stop()
+            self._timer.stop()
+            worker.kill()
+            self.hide()
         process, self._process = self._process, None
         if process is None:
             return

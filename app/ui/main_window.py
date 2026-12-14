@@ -822,8 +822,11 @@ class MainWindow(QMainWindow):
         self._processing_folder = folder
         self.refresh_meetings()
         self._show_waiting()
-        # The progress shows in the sidebar; the view in front stays where it is.
-        self.processing_view.start(folder, self._db_path, meeting_when(meeting) if meeting else "")
+        # The progress shows in the sidebar; the view in front stays where it is. A meeting that has
+        # just been recorded is finished by its live worker, which has the models in memory already.
+        self.processing_view.start(
+            folder, self._db_path, meeting_when(meeting) if meeting else "", self.record_view.take_worker(folder)
+        )
         if self._showing_pending(folder):  # it was waiting its turn on screen: now it has begun
             self.pending_view.set_state(*self._pending_state(folder))
 
