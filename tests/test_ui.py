@@ -1240,7 +1240,7 @@ def test_people_opens_the_people_page_with_a_voice_named_in_a_transcript(window,
     assert window._stack.currentWidget() is page and window._list.currentRow() == -1
     assert [page._list.item(i).text() for i in range(page._list.count())] == ["Alex (you)\nNo voiceprint yet", "Priya\n1 voiceprint"]
     page.select_person(window.db.person_named("Priya").id)
-    assert page._voices.item(0).text().startswith("Named in a meeting")  # this test's meeting is not in the list
+    assert page._voice_rows[0].accessibleName().startswith("Named in a meeting")  # this test's meeting is not in the list
 
     # A voice sample is not recorded while a meeting is.
     shown = []

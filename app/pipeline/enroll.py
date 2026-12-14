@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
+from app.store import voice_clips
 from app.store.paths import MODELS_DIR
 
 from .audio import MODEL_SAMPLE_RATE, load_track
@@ -43,8 +44,14 @@ def sample_print(embedder, samples: np.ndarray, speech: list[tuple[float, float]
     return found
 
 
-def voiceprint_of(path: Path, models_dir: Path = MODELS_DIR, progress=lambda **_: None) -> SpeakerPrint:
-    """Read a sound file and make the voiceprint of the person talking in it."""
+def voiceprint_of(
+    path: Path, models_dir: Path = MODELS_DIR, progress=lambda **_: None, clip_to: Path | None = None
+) -> SpeakerPrint:
+    """Read a sound file and make the voiceprint of the person talking in it.
+
+    With `clip_to`, the few seconds of it with the most speech are written there as well
+    (app/store/voice_clips.py), so the voiceprint can be played back.
+    """
     progress(stage="load")
     try:
         track = load_track(path, "sample")
@@ -54,7 +61,20 @@ def voiceprint_of(path: Path, models_dir: Path = MODELS_DIR, progress=lambda **_
         raise SampleError("The recording is silent. Check that the microphone is not muted.")
     progress(stage="voiceprint")
     speech = SpeechDetector(models_dir).speech(track.samples, MODEL_SAMPLE_RATE)
-    return sample_print(Embedder(models_dir), track.samples, speech)
+    found = sample_print(Embedder(models_dir), track.samples, speech)
+    if clip_to is not None:
+        write_clip(Path(clip_to), track.samples, speech)
+    return found
+
+
+def write_clip(path: Path, samples: np.ndarray, speech: list[tuple[float, float]]) -> None:
+    stretch = voice_clips.best_stretch(speech)
+    if stretch is None:
+        return
+    start, end = (int(t * MODEL_SAMPLE_RATE) for t in stretch)
+    clip = voice_clips.encode(samples[start:end], MODEL_SAMPLE_RATE)
+    if clip:
+        path.write_bytes(clip)
 
 
 def _emit(**fields) -> None:
@@ -67,12 +87,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("file", type=Path, help="a sound file holding one person's voice")
     parser.add_argument("--models", type=Path, default=MODELS_DIR, help="folder holding the models")
+    parser.add_argument("--clip", type=Path, help="write a few seconds of the speech here, to play back")
     args = parser.parse_args(argv)
 
     block_network()  # this process has no business on the network (F10, N1)
 
     try:
-        found = voiceprint_of(args.file, args.models, progress=_emit)
+        found = voiceprint_of(args.file, args.models, progress=_emit, clip_to=args.clip)
     except (SampleError, ModelMissingError) as error:
         _emit(stage="error", message=str(error))
         return 1

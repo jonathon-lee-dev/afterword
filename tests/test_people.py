@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 
@@ -13,13 +14,19 @@ from app.capture import CaptureError, Device
 from app.capture.sample import VoiceSample, write_sample
 from app.pipeline import enroll
 from app.pipeline.enroll import MIN_SAMPLE_SECONDS, SampleError, sample_print, voiceprint_of
+from app.store import voice_clips
 from app.store.db import FROM_FILE, FROM_SAMPLE, Database, SavedVoice
+from app.store.transcript import MeetingTranscript
 from app.ui import people_view as people_module
-from app.ui.people_view import PeopleView, person_label, read_result, voice_label
+from app.ui.people_view import PeopleView, kept_caption, last_heard, person_label, read_result, tile_text, voice_label
 
 
 def _print(*values):
     return np.array(values, dtype="float32")
+
+
+def _tone(seconds, rate=16_000):
+    return (0.3 * np.sin(2 * np.pi * 220 * np.arange(int(seconds * rate)) / rate)).astype("float32")
 
 
 # The voiceprint step (app/pipeline/enroll.py)
@@ -73,6 +80,59 @@ def test_the_voiceprint_steps_output_is_read_back():
     assert read_result("a warning from a library\n") == (None, 0.0, "")
 
 
+def test_the_voiceprint_step_writes_the_clip_of_its_speech(tmp_path):
+    samples = _tone(20)
+    enroll.write_clip(tmp_path / "clip.flac", samples, [(2.0, 6.0), (7.0, 9.0)])
+    assert abs(voice_clips.duration((tmp_path / "clip.flac").read_bytes()) - 7.0) < 0.01
+    enroll.write_clip(tmp_path / "none.flac", samples, [])
+    assert not (tmp_path / "none.flac").exists()
+
+
+# The clip kept with a voiceprint (app/store/voice_clips.py)
+
+
+def test_a_clip_is_at_most_eight_seconds_of_16_khz_mono(tmp_path):
+    clip = voice_clips.encode(np.stack([_tone(12, 48_000)] * 2, axis=1), 48_000)
+    samples, rate = voice_clips.decode(clip)
+    assert rate == 16_000 and samples.ndim == 1 and abs(voice_clips.duration(clip) - 8.0) < 0.01
+    assert len(clip) < 200_000 and voice_clips.encode(np.zeros(0, "float32"), 16_000) is None
+    levels = voice_clips.levels(clip, 20)
+    assert len(levels) == 20 and all(0.5 < level <= 1.0 for level in levels)
+    assert voice_clips.as_wav(clip)[:4] == b"RIFF"
+
+    track = tmp_path / "system.flac"
+    sf.write(track, _tone(20, 48_000), 48_000)
+    assert abs(voice_clips.duration(voice_clips.cut(track, 5.0, 30.0)) - 8.0) < 0.01  # never more than eight seconds
+    assert abs(voice_clips.duration(voice_clips.cut(track, 5.0, 7.5)) - 2.5) < 0.01
+    assert voice_clips.cut(tmp_path / "gone.flac", 0, 8) is None
+
+
+def test_the_clip_is_the_stretch_with_the_most_speech():
+    assert voice_clips.best_stretch([]) is None
+    # Two seconds at the start, then a long run of speech: the clip starts where the run does, and ends at its last word.
+    assert voice_clips.best_stretch([(0.0, 2.0), (5.0, 9.0), (9.5, 12.0), (20.0, 30.0)]) == (20.0, 28.0)
+    assert voice_clips.best_stretch([(1.0, 3.0), (4.0, 6.0)]) == (1.0, 6.0)
+
+
+def test_naming_a_voice_in_a_meeting_keeps_its_clip(tmp_path):
+    db = Database(tmp_path / "data" / "app.db")
+    folder = tmp_path / "meeting"
+    folder.mkdir()
+    sf.write(folder / "system.flac", _tone(30, 48_000), 48_000)
+    speaker = {"id": "S1", "track": "system", "person_id": None, "name": None, "clip": {"start": 4.0, "end": 9.0},
+               "voice_seconds": 20.0, "flags": []}
+    (folder / "transcript.json").write_text(json.dumps({"meta": {}, "speakers": [speaker], "turns": []}), encoding="utf-8")
+    np.savez(folder / "embeddings.npz", S1=_print(1, 2, 3, 4))
+    transcript = MeetingTranscript(folder)
+    transcript.name_speaker("S1", "Priya", db, meeting_id=None)
+    (voice,) = db.person_voices(db.person_named("Priya").id)
+    assert voice.has_clip and abs(voice_clips.duration(db.voice_clip(voice.id)) - 5.0) < 0.01
+    # For one saved before clips were kept, the meeting's speaker is found by the voiceprint itself.
+    assert transcript.clip_for_voiceprint(_print(1, 2, 3, 4)) is not None
+    assert transcript.clip_for_voiceprint(_print(9, 9, 9, 9)) is None
+    db.close()
+
+
 # Recording a sample (app/capture/sample.py)
 
 
@@ -110,21 +170,40 @@ def test_a_voice_sample_is_kept_in_memory_as_mono_and_written_losslessly(tmp_pat
 
 
 class _FakeJob(QObject):
-    """Stands in for the voiceprint process: answers at once with `result`."""
+    """Stands in for the voiceprint process: answers at once with `result`, and writes a clip as the real one does."""
 
     done = Signal(object, float, str)
     result = (_print(1, 0, 0, 0), 12.0, "")
     files: list[tuple[Path, bool]] = []  # each file it was given, and whether it existed then
 
-    def __init__(self, path, parent=None):
+    def __init__(self, path, parent=None, clip=None):
         super().__init__(parent)
         _FakeJob.files.append((Path(path), Path(path).is_file()))
+        self._clip = clip
 
     def start(self):
+        if self._clip is not None and self.result[0] is not None:
+            Path(self._clip).write_bytes(voice_clips.encode(_tone(3.0), 16_000))
         self.done.emit(*self.result)
 
     def cancel(self):
         pass
+
+
+class _FakePlayer:
+    """Stands in for the page's player: remembers what it was asked to play, and stops at once."""
+
+    def __init__(self, page):
+        self.page, self.playing, self.played = page, None, []
+
+    def play(self, voice_id, clip):
+        self.playing = voice_id
+        self.played.append((voice_id, len(clip)))
+
+    def stop(self):
+        playing, self.playing = self.playing, None
+        if playing is not None:
+            self.page._mark_playing(playing, False)
 
 
 @pytest.fixture(scope="session")
@@ -176,13 +255,38 @@ def test_labels_say_who_and_where_a_voice_came_from(db):
     assert voice_label(SavedVoice(4, "mic", made, None)).startswith("Named in a meeting, ")  # the meeting was deleted
 
 
+def test_a_voiceprint_tile_says_what_it_is_and_how_long_its_clip_is():
+    made = "2026-12-09T01:30:00+00:00"
+    assert tile_text(SavedVoice(1, FROM_SAMPLE, made, None), 8.2)[:2] == ("VOICE SAMPLE", "Recorded here")
+    assert tile_text(SavedVoice(1, FROM_SAMPLE, made, None), 8.2)[2].endswith(" · 8 s")
+    assert tile_text(SavedVoice(2, FROM_FILE, made, None), None)[2].endswith(" · No clip kept")
+    assert tile_text(SavedVoice(3, "system", made, "2026-12-08T14:00:00+11:00"), 6.0) == (
+        "MEETING", "Tue 08 Dec 2026, 14:00", "Computer sound · 6 s"
+    )
+    assert tile_text(SavedVoice(4, "mic", made, None), 6.0)[1] == "A meeting since deleted"
+    # Last named in a meeting: the newest meeting's date; samples and recordings do not count.
+    assert last_heard([SavedVoice(1, FROM_SAMPLE, made, None)]) == ""
+    voices = [SavedVoice(3, "system", made, "2026-12-08T14:00:00+11:00"), SavedVoice(4, "mic", "2026-12-01T01:00:00+00:00", None)]
+    assert last_heard(voices) == "08 Dec 2026"
+    assert kept_caption([]) == "None yet"
+    assert kept_caption(voices) == "2 of the 10 it keeps · last named in a meeting 08 Dec 2026"
+    assert kept_caption([SavedVoice(1, FROM_SAMPLE, made, None)]) == "1 of the 10 it keeps"
+
+
 def test_the_page_lists_people_and_adds_one(page, db, monkeypatch):
     assert [page._list.item(i).text() for i in range(page._list.count())] == ["Alex (you)\nNo voiceprint yet"]
     assert page.current_person().name == "Alex" and not page._delete_person.isEnabled()  # the owner stays
     assert "No voiceprint yet" in page._voice_status.text() and page._voices.isHidden()
+    assert page._profile.name.text() == "Alex" and page._profile.you.isVisibleTo(page)
+    assert page._profile.status.text() == "Not recognised yet" and page._profile.strip.filled() == 0
+    assert page._voices_card.title.text() == "Your voiceprints" and page._sample_card.title.text() == "Teach Afterword your voice"
+    assert page._sample_card.subtitle.text().startswith("Read this aloud") and page._delete_voices.text() == "Delete all your voiceprints"
+    assert page._faces_card.isHidden()  # nobody else to hear yet
 
     priya = _add(page, monkeypatch, " Priya ")
     assert priya.name == "Priya" and page._name.text() == "Priya" and page._delete_person.isEnabled()
+    assert not page._profile.you.isVisibleTo(page) and page._voices_card.title.text() == "Priya's voiceprints"
+    assert page._sample_card.subtitle.text().startswith("Ask them to read") and page._delete_voices.text() == "Delete all their voiceprints"
     assert _add(page, monkeypatch, "priya").id == priya.id and len(db.people()) == 2  # picked, not added twice
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *args, **kwargs: ("Tom", False)))
     page.add_person()
@@ -198,7 +302,7 @@ def test_with_nobody_known_the_page_says_how_to_start(qapp, tmp_path, monkeypatc
     database.close()
 
 
-def test_a_voice_sample_becomes_a_voiceprint_and_the_recording_is_not_kept(page, db, monkeypatch, tmp_path):
+def test_a_voice_sample_becomes_a_voiceprint_and_only_a_clip_of_the_recording_is_kept(page, db, monkeypatch, tmp_path):
     priya = _add(page, monkeypatch, "Priya")
     page._mic.setCurrentIndex(1)
     page.toggle_sample()
@@ -212,8 +316,12 @@ def test_a_voice_sample_becomes_a_voiceprint_and_the_recording_is_not_kept(page,
     assert (saved.person_id, saved.track_type) == (priya.id, FROM_SAMPLE) and np.array_equal(saved.embedding, _print(1, 0, 0, 0))
     assert page._record.text() == "Record a sample" and page._trace.isHidden() and page._list.isEnabled()
     assert page._sample_status.text() == "Saved a voiceprint from 12 seconds of speech."
-    assert page._voices.count() == 1 and page._voices.item(0).text().startswith("Voice sample recorded here")
+    assert [tile.title() for tile in page._voice_rows] == ["Recorded here"] and page._voice_rows[0].playable
+    assert page._voice_rows[0].accessibleName().startswith("Voice sample recorded here")
+    assert abs(voice_clips.duration(db.voice_clip(saved.id)) - 3.0) < 0.01  # the clip the job wrote, kept with it
+    assert list((tmp_path / "data").glob("voice-*")) == []  # the sample and the clip file are both gone
     assert page._list.currentItem().text() == "Priya\n1 voiceprint"
+    assert page._profile.status.text() == "Recognised by voice" and page._profile.strip.filled() == 1
     assert db.get_setting("sample_device") == "Table mic"  # remembered for the next sample
 
 
@@ -279,6 +387,30 @@ def test_a_sample_that_sounds_like_someone_else_says_so(page, db, monkeypatch):
     assert len(db.voiceprints()) == 2  # saved all the same: the user decides which to keep
 
 
+def test_the_edit_button_turns_the_profile_into_the_form(page, db, monkeypatch):
+    priya = _add(page, monkeypatch, "Priya")
+    card = page._profile
+    assert not card.editing and not page._edit.isHidden() and card.name.text() == "Priya"
+    page._edit.click()
+    assert card.editing and page._edit.isHidden() and page._name.text() == "Priya"
+    page._name.setText("Priya Nair")
+    card.cancel.click()  # nothing is saved, and the card reads as a profile again
+    assert not card.editing and db.person(priya.id).name == "Priya" and page._name.text() == "Priya"
+
+    page._edit.click()
+    page._name.setText("Priya Nair")
+    page._save_name.click()
+    assert db.person(priya.id).name == "Priya Nair" and not card.editing and card.name.text() == "Priya Nair"
+
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text: None))
+    page._edit.click()
+    page._name.setText("Alex")  # already taken: the form stays open to fix it
+    page._save_name.click()
+    assert card.editing and db.person(priya.id).name == "Priya Nair"
+    page.select_person(db.owner().id)
+    assert not card.editing  # picking someone else closes it
+
+
 def test_names_change_voices_are_deleted_and_people_removed(page, db, monkeypatch):
     shown = []
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text: shown.append(title)))
@@ -294,9 +426,9 @@ def test_names_change_voices_are_deleted_and_people_removed(page, db, monkeypatc
     page.save_name()
     assert db.person(priya.id).name == "Priya Nair" and page._list.currentItem().text() == "Priya Nair\n2 voiceprints"
 
-    assert not page._delete_voice.isEnabled()  # nothing picked yet
-    page._voices.setCurrentRow(0)  # the newest: the sample
-    page.delete_selected_voice()
+    newest = page._voice_rows[0]  # the sample
+    assert newest.title() == "Recorded here" and newest.delete_button.isEnabled()
+    newest.delete_button.click()
     assert [v.track_type for v in db.voiceprints()] == ["system"]
     page.delete_all_voices()
     assert db.voiceprints() == [] and not page._delete_voices.isEnabled()
@@ -307,21 +439,115 @@ def test_names_change_voices_are_deleted_and_people_removed(page, db, monkeypatc
     assert [p.name for p in db.people()] == ["Alex"]
 
 
-def test_in_a_narrow_window_the_list_sits_above_the_person(page):
+def test_a_voiceprint_plays_its_clip_and_stops(page, db, monkeypatch):
+    player = _FakePlayer(page)
+    monkeypatch.setattr(page, "_player", player)
+    priya = _add(page, monkeypatch, "Priya")
+    db.save_voiceprint(priya.id, _print(1, 0), FROM_SAMPLE, clip=voice_clips.encode(_tone(2.0), 16_000))
+    db.save_voiceprint(priya.id, _print(0, 1), FROM_SAMPLE)  # an old one, saved before clips were kept
+    page.refresh()
+    old, new = page._voice_rows  # newest first: the old one was saved second here
+    assert new.playable and new.play_button.isEnabled() and new.wave._levels
+    assert not old.playable and not old.play_button.isEnabled() and "before Afterword kept one" in old.play_button.toolTip()
+
+    new.play_button.click()
+    assert player.played == [(new.voice.id, len(db.voice_clip(new.voice.id)))] and new.playing
+    assert new.play_button.accessibleName() == "Stop" and new.wave._played == 0.0
+    page._played(new.voice.id, 0.5)
+    assert new.wave._played == 0.5
+    new.play_button.click()  # pressed again: it stops
+    assert not new.playing and new.wave._played is None and len(player.played) == 1
+
+
+def test_the_row_of_faces_plays_each_persons_newest_clip(page, db, monkeypatch):
+    player = _FakePlayer(page)
+    monkeypatch.setattr(page, "_player", player)
+    priya = db.get_or_add_person("Priya")
+    db.save_voiceprint(priya.id, _print(1, 0), FROM_SAMPLE, clip=voice_clips.encode(_tone(2.0), 16_000))
+    db.save_voiceprint(priya.id, _print(0, 1), "mic", clip=voice_clips.encode(_tone(3.0), 16_000))
+    db.get_or_add_person("Tom")
+    page.refresh()
+    assert [(face.person.name, face.playable) for face in page._faces] == [("Priya", True), ("Alex", False), ("Tom", False)]
+    face = page._faces[0]
+    face.click()
+    newest = db.person_voices(priya.id)[0]
+    assert player.played == [(newest.id, len(db.voice_clip(newest.id)))] and face.playing
+    face.click()  # pressed again: it stops
+    assert not face.playing and player.playing is None
+    assert not page._faces[1].isEnabled()  # nothing to play for Alex
+
+
+def test_an_older_meeting_voiceprint_gets_its_clip_from_the_meeting(page, db, monkeypatch, tmp_path):
+    folder = tmp_path / "meeting"
+    folder.mkdir()
+    sf.write(folder / "mic.flac", _tone(20, 48_000), 48_000)
+    speaker = {"id": "S1", "track": "mic", "clip": {"start": 1.0, "end": 7.0}, "voice_seconds": 20.0}
+    (folder / "transcript.json").write_text(json.dumps({"meta": {}, "speakers": [speaker], "turns": []}), encoding="utf-8")
+    np.savez(folder / "embeddings.npz", S1=_print(1, 2, 3, 4))
+    meeting = db.add_meeting(folder, "2026-12-08T14:00:00+11:00", "own-laptop", "done")
+    priya = db.get_or_add_person("Priya")
+    db.save_voiceprint(priya.id, _print(1, 2, 3, 4), "mic", meeting)  # as an older version saved it: no clip
+    db.save_voiceprint(priya.id, _print(5, 5, 5, 5), "mic", meeting)  # not a speaker of that meeting
+    page.refresh(select=priya.id)
+    unknown, known = page._voice_rows
+    assert known.playable and abs(voice_clips.duration(db.voice_clip(known.voice.id)) - 6.0) < 0.01
+    assert db.voice_clip(unknown.voice.id) is None and unknown.voice.id in page._no_clip_found
+    assert page._profile.kept.text() == "2 of the 10 it keeps · last named in a meeting 08 Dec 2026"
+
+
+def test_the_list_can_be_searched_by_name_or_email(page, db, monkeypatch):
+    _add(page, monkeypatch, "Priya")
+    tom = _add(page, monkeypatch, "Tom")
+    db.set_email(tom.id, "tom.lee@example.org")
+    page.refresh()
+    rows = range(page._list.count())
+    shown = lambda: [page._list.item(i).data(people_module._NAME_ROLE) for i in rows if not page._list.item(i).isHidden()]  # noqa: E731
+    assert shown() == ["Alex", "Priya", "Tom"] and page._known.text() == "3 PEOPLE"
+    page._search.setText("PRI")
+    assert shown() == ["Priya"]
+    page._search.setText("example.org")
+    assert shown() == ["Tom"]
+    page._search.clear()
+    assert len(shown()) == 3
+
+
+def test_tiles_sit_up_to_three_a_row(page, db, monkeypatch, qapp):
+    priya = _add(page, monkeypatch, "Priya")
+    for i in range(4):
+        db.save_voiceprint(priya.id, _print(i, 1), FROM_SAMPLE, clip=voice_clips.encode(_tone(1.0), 16_000))
+    page.resize(1400, 800)
+    page.refresh()
+    qapp.processEvents()
+    places = [page._tiles.getItemPosition(page._tiles.indexOf(tile))[:2] for tile in page._voice_rows]
+    assert places == [(0, 0), (0, 1), (0, 2), (1, 0)]
+
+
+def test_in_a_narrow_window_the_list_sits_above_and_the_cards_stack(page):
+    page.resize(1200, 700)
     assert page._body.direction() == QBoxLayout.Direction.LeftToRight
+    assert page._columns.direction() == QBoxLayout.Direction.LeftToRight
+    assert page._side_layout.indexOf(page._manage_card) == 1  # under the profile
+    page.resize(900, 700)
+    assert page._body.direction() == QBoxLayout.Direction.LeftToRight
+    assert page._columns.direction() == QBoxLayout.Direction.TopToBottom
+    assert page._side_layout.indexOf(page._manage_card) == -1  # last, after the voices
+    assert page._main_layout.indexOf(page._manage_card) == page._main_layout.count() - 2
     page.resize(480, 700)
     assert page._body.direction() == QBoxLayout.Direction.TopToBottom
     assert page.minimumSizeHint().width() <= 480  # nothing in it forces the window wide
+    page.resize(1200, 700)
+    assert page._side_layout.indexOf(page._manage_card) == 1
 
 
 def test_a_persons_email_is_shown_saved_checked_and_cleared(page, db, monkeypatch):
     shown = []
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text: shown.append((title, text))))
     priya = _add(page, monkeypatch, "Priya")
-    assert page._email.text() == ""
+    assert page._email.text() == "" and page._profile.email.text() == "No work email yet"
     page._email.setText(" Priya.Shah@Example.org ")
     page.save_name()
     assert db.person(priya.id).email == "priya.shah@example.org" and page._email.text() == "priya.shah@example.org"
+    assert page._profile.email.text() == "priya.shah@example.org"
 
     page._email.setText("not an address")
     page.save_name()

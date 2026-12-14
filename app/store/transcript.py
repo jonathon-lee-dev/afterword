@@ -17,6 +17,7 @@ from app.graph_calendar import email_for
 from app.pipeline.flags import LOW_CONFIDENCE, SPEAKER_DOUBT, SUGGESTED_WORDS
 from app.pipeline.voiceprints import MIN_PRINT_SECONDS
 
+from . import voice_clips
 from .db import Database
 from .paths import EMBEDDINGS_NPZ, EXPORT_DIR, EXPORT_DOCX, EXPORT_TXT, MEETING_JSON, TRACK_FILES, TRANSCRIPT_JSON
 
@@ -290,7 +291,26 @@ class MeetingTranscript:
             return
         with np.load(path) as embeddings:
             if speaker["id"] in embeddings:
-                db.save_voiceprint(speaker["person_id"], embeddings[speaker["id"]], speaker["track"], meeting_id)
+                clip = self.speaker_clip(speaker)
+                db.save_voiceprint(speaker["person_id"], embeddings[speaker["id"]], speaker["track"], meeting_id, clip)
+
+    def speaker_clip(self, speaker: dict) -> bytes | None:
+        """A few seconds of the speaker's voice: the stretch the transcript plays when naming them."""
+        clip = speaker.get("clip")
+        if not clip or speaker.get("track") not in TRACK_FILES:
+            return None
+        return voice_clips.cut(self.track_file(speaker["track"]), clip["start"], clip["end"])
+
+    def clip_for_voiceprint(self, embedding: np.ndarray) -> bytes | None:
+        """The clip of the speaker whose voiceprint this is: for one saved before clips were kept with them."""
+        path = self.folder / EMBEDDINGS_NPZ
+        if not path.is_file():
+            return None
+        with np.load(path) as embeddings:
+            for speaker in self.speakers:
+                if speaker["id"] in embeddings and np.array_equal(np.asarray(embeddings[speaker["id"]], np.float32), embedding):
+                    return self.speaker_clip(speaker)
+        return None
 
     # Export
 
