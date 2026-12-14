@@ -82,10 +82,14 @@ class SystemSource:
             raise CaptureError(f"Could not record the sound of \"{self.device_name}\": {error}") from error
 
     def stop(self) -> None:
-        if self._stream is not None:
-            self._stream.stop_stream()
-            self._stream.close()
-            self._stream = None
-        if self._audio is not None:
-            self._audio.terminate()
-            self._audio = None
+        stream, self._stream = self._stream, None
+        audio, self._audio = self._audio, None
+        try:
+            if stream is not None:
+                try:
+                    stream.stop_stream()
+                finally:
+                    stream.close()  # even if stopping failed (the device gone), so it stops delivering sound
+        finally:
+            if audio is not None:
+                audio.terminate()

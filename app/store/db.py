@@ -133,16 +133,68 @@ def _person(row) -> "Person | None":
     return Person(row[0], row[1], bool(row[2]), row[3]) if row else None
 
 
+COPY_DAYS = 30  # how long the copy saved before an upgrade is kept (see _upgrade)
+_WIPED = "deleted_data_wiped"  # set once the space left by data deleted before secure_delete was on is cleared
+
+
 class Database:
     def __init__(self, path: Path):
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._path = Path(path)
+        self._path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(str(path))
         self._db.execute("PRAGMA foreign_keys = ON")
+        # Deleted rows are overwritten, not just marked free, so a forgotten voiceprint cannot be read back
+        # from the file.
+        self._db.execute("PRAGMA secure_delete = ON")
         try:
-            self._upgrade(Path(path))
+            self._upgrade(self._path)
         except BaseException:
             self._db.close()
             raise
+        self._drop_copies(older_than_days=COPY_DAYS)
+        self._wipe_old_deletions()
+
+    def _copies(self) -> list[Path]:
+        return sorted(self._path.parent.glob(f"{self._path.stem}-layout-*{self._path.suffix}"))
+
+    def _drop_copies(self, older_than_days: float = 0) -> None:
+        """Remove the copies saved before upgrades: once they are old enough that the upgrade plainly worked,
+        and at once when a voice is forgotten, since they still hold every voiceprint."""
+        cutoff = datetime.now().timestamp() - older_than_days * 86_400
+        for copy in self._copies():
+            try:
+                if copy.stat().st_mtime <= cutoff:
+                    copy.unlink()
+            except OSError:
+                pass  # in use or already gone: tried again next time
+
+    def _wipe_old_deletions(self) -> None:
+        """Clear, once, the space that data deleted before secure_delete was switched on still sits in."""
+        if self.get_setting(_WIPED) is not None:
+            return
+        try:
+            self._db.execute("VACUUM")
+        except sqlite3.Error:
+            return  # another process has the database open: done another time
+        self.set_setting(_WIPED, _now())
+
+    def _meeting_folders(self, meeting_id: int | None = None) -> list[Path]:
+        if meeting_id is None:
+            rows = self._db.execute("SELECT folder FROM meetings")
+        else:
+            rows = self._db.execute("SELECT folder FROM meetings WHERE id = ?", (meeting_id,))
+        return [Path(folder) for (folder,) in rows]
+
+    def _forget_voice_files(self, person_id: int | None = None, voice: tuple[np.ndarray, int | None] | None = None) -> None:
+        """After voiceprints are deleted: the same voices go from the meetings' files and the upgrade copies (forget.py)."""
+        from . import forget
+
+        if person_id is not None:
+            forget.forget_person(self._meeting_folders(), person_id)
+        if voice is not None and voice[1] is not None:
+            for folder in self._meeting_folders(voice[1]):
+                forget.forget_print(folder, voice[0])
+        self._drop_copies()
 
     def _upgrade(self, path: Path) -> None:
         """Bring the database to this version's layout (see _UPGRADES)."""
@@ -274,6 +326,7 @@ class Database:
             )
             forgotten = self._db.execute("DELETE FROM voiceprints WHERE person_id = ?", (person_id,)).rowcount
             self._db.execute("DELETE FROM people WHERE id = ?", (person_id,))
+        self._forget_voice_files(person_id=person_id)
         return forgotten
 
     # Voiceprints
@@ -323,9 +376,11 @@ class Database:
             )
 
     def delete_voiceprints(self, person_id: int) -> int:
-        """Forget a person's voice (plan.md section 10). Returns how many were deleted."""
+        """Forget a person's voice (plan.md section 10), in the meetings' files too. Returns how many were deleted."""
         with self._db:
-            return self._db.execute("DELETE FROM voiceprints WHERE person_id = ?", (person_id,)).rowcount
+            forgotten = self._db.execute("DELETE FROM voiceprints WHERE person_id = ?", (person_id,)).rowcount
+        self._forget_voice_files(person_id=person_id)
+        return forgotten
 
     def person_voices(self, person_id: int) -> list[SavedVoice]:
         """A person's voiceprints with where each came from, newest first."""
@@ -350,8 +405,12 @@ class Database:
         return np.frombuffer(row[0], dtype=np.float32).copy() if row else None
 
     def delete_voiceprint(self, voiceprint_id: int) -> None:
+        """Delete one voiceprint, and the same voice in the files of the meeting it was learned from."""
+        row = self._db.execute("SELECT embedding, meeting_id FROM voiceprints WHERE id = ?", (voiceprint_id,)).fetchone()
         with self._db:
             self._db.execute("DELETE FROM voiceprints WHERE id = ?", (voiceprint_id,))
+        if row is not None:
+            self._forget_voice_files(voice=(np.frombuffer(row[0], dtype=np.float32), row[1]))
 
     # Meetings
 
@@ -396,6 +455,8 @@ class Database:
                 forgotten = 0
                 self._db.execute("UPDATE voiceprints SET meeting_id = NULL WHERE meeting_id = ?", (meeting_id,))
             self._db.execute("DELETE FROM meetings WHERE id = ?", (meeting_id,))
+        if forgotten:
+            self._drop_copies()  # they still hold the voices just forgotten
         return forgotten
 
     # Vocabulary

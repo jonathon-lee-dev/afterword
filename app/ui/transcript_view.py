@@ -49,7 +49,7 @@ from app.pipeline.flags import CROSSTALK, LOW_CONFIDENCE, SPEAKER_DOUBT, SUGGEST
 from app.store.db import Database
 from app.store.transcript import MeetingTranscript
 
-from . import teams_naming, theme
+from . import plain_tip, teams_naming, theme
 from .badges import badge_width, draw_badge
 from .export_dialog import ExportDialog
 from .record_view import MODE_LABELS
@@ -961,7 +961,7 @@ class TranscriptView(QWidget):
             button.setProperty("small", "true")
             button.setProperty("kind", kind)
             if tip:
-                button.setToolTip(tip)
+                button.setToolTip(plain_tip(tip))  # the AI service's words: never read as HTML
             button.clicked.connect(lambda _=False, run=action: self._answer(row, run))
             buttons.append(button)
         return _LineAnswers(buttons)

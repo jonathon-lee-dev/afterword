@@ -22,7 +22,7 @@ from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 
 from app.store.paths import APP_EXE, MEETING_JSON, PROCESSING_EXE, REPO_ROOT, TRACK_FILES
 
-from . import theme
+from . import plain_tip, theme
 from .widgets import BusyBar
 
 # Processing time for each second recorded. On the build PC (plan.md, the risks table) a 61-minute
@@ -203,7 +203,7 @@ class ProcessingView(QFrame):
         self._waiting.setVisible(waiting and not self._compact)
         self._rule.setVisible(waiting and not self._compact)
         extras = [self._elapsed.text(), self._waiting.text()] if self._compact else []
-        self.setToolTip("\n\n".join([text for text in extras if text] + [_REASSURANCE]))
+        self.setToolTip(plain_tip("\n\n".join([text for text in extras if text] + [_REASSURANCE])))  # titles may be invite subjects
 
     def start(self, folder: str, db_path: Path, title: str = "", worker=None) -> None:
         """Process the meeting in `folder`. `worker` is its live worker (a LiveFeed), if it has just

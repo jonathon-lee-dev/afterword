@@ -59,7 +59,9 @@ def main(argv: list[str] | None = None) -> int:
     application = QApplication(argv)
     application.setApplicationName("Afterword")
     name = single_instance.server_name(app_data_dir())
-    if single_instance.hand_over(name, single_instance.TRAY if hidden else single_instance.SHOW):
+    running = single_instance.claim(app_data_dir())  # noqa: F841 (held for the app's life)
+    if running is None:
+        single_instance.hand_over(name, single_instance.TRAY if hidden else single_instance.SHOW)
         return 0  # already running; it shows its window if asked to
     use_own_icon(application)
     window = MainWindow()

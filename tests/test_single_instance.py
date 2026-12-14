@@ -53,6 +53,27 @@ def test_a_second_copy_hands_its_request_to_the_first(qapp, tmp_path):
         qapp.processEvents()
 
 
+def test_the_lock_in_the_data_folder_decides_which_copy_runs(tmp_path):
+    """Not the pipe: another Windows account could take its name first and make every copy think one was
+    running. It cannot write in this user's data folder."""
+    first = single_instance.claim(tmp_path)
+    assert first is not None and (tmp_path / single_instance.LOCK_FILE).exists()
+    assert single_instance.claim(tmp_path) is None  # a second copy
+    first.unlock()
+    assert single_instance.claim(tmp_path) is not None  # the first has gone
+
+
+def test_the_pipe_takes_requests_from_this_user_only(qapp, tmp_path):
+    from PySide6.QtNetwork import QLocalServer
+
+    listener = single_instance.Listener(single_instance.server_name(tmp_path), lambda _: None)
+    try:
+        assert listener._server.socketOptions() == QLocalServer.SocketOption.UserAccessOption
+    finally:
+        listener._server.close()
+        listener.deleteLater()
+
+
 def test_each_data_folder_has_its_own_name(tmp_path):
     names = {single_instance.server_name(tmp_path / "a"), single_instance.server_name(tmp_path / "b")}
     assert len(names) == 2

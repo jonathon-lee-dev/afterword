@@ -59,7 +59,14 @@ DEFAULT_SERVICE = "anthropic"
 # Settings (the settings table)
 SERVICE_SETTING = "ai_service"  # a key of SERVICES
 BASE_URL_SETTING = "ai_base_url"  # the web address of the "custom" service
+# The address the "custom" service's key was saved for. The key is only ever sent there, so a key for one
+# service is not handed to the next address typed in. Missing (a key saved before this was kept): the
+# address saved at the time, BASE_URL_SETTING.
+KEY_ADDRESS_SETTING = "ai_custom_key_address"
 MODEL_SETTING = "ai_model_{}"  # the model chosen for each service, by its key
+
+ANTHROPIC_URL = "https://api.anthropic.com"  # given to the SDK, so an ANTHROPIC_BASE_URL in the environment cannot send the key elsewhere
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")  # this computer
 
 # Names for the models people are likely to see; any other model shows as its ID.
 MODEL_NAMES = {
@@ -134,25 +141,80 @@ def model(db, service: str) -> str:
 
 def choice(db, data_dir: Path, service: str | None = None) -> Choice:
     service = service or service_key(db)
-    return Choice(service, base_url(db, service), model(db, service), load_key(data_dir, service))
+    address = base_url(db, service)
+    return Choice(service, address, model(db, service), saved_key(db, data_dir, service, address))
+
+
+def destination(db) -> str:
+    """Where requests go now: the service, and for "custom" its address. Work left waiting for the
+    connection is marked with it, so it is never sent to a service chosen after it was made."""
+    service = service_key(db)
+    return f"{service} {same_address_form(base_url(db, service))}" if service == "custom" else service
+
+
+def is_local(address: str) -> bool:
+    return (urlparse(address).hostname or "").lower() in LOCAL_HOSTS
 
 
 def needs_key(service: str, address: str = "") -> bool:
     """A local service (on this computer) may need no key; every other one does."""
     if service != "custom":
         return True
-    return (urlparse(address).hostname or "") not in ("localhost", "127.0.0.1", "::1")
+    return not is_local(address)
+
+
+def address_problem(address: str) -> str | None:
+    """Why the custom service's address cannot be used, in words for the user; None when it can.
+    The transcript and the key travel to it, so only an encrypted (https) address will do, except
+    for a service on this computer, whose requests never leave it."""
+    parts = urlparse(address.strip())
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return "The web address must start with https:// (or http:// for a service on this computer)."
+    if parts.scheme == "http" and not is_local(address):
+        return (
+            "The web address must start with https://, so the transcript and the key are encrypted on their "
+            "way. http:// is only for a service on this computer, such as http://localhost:11434/v1."
+        )
+    return None
+
+
+def same_address_form(address: str) -> str:
+    """An address written one way, so the same address typed with a different case or a trailing slash matches."""
+    parts = urlparse(address.strip())
+    return f"{parts.scheme.lower()}://{parts.netloc.lower()}{parts.path.rstrip('/')}" if parts.netloc else address.strip()
+
+
+def key_address(db) -> str:
+    """The address the custom service's saved key belongs to."""
+    saved = db.get_setting(KEY_ADDRESS_SETTING, None)
+    return (saved if saved is not None else base_url(db, "custom")) or ""
+
+
+def saved_key(db, data_dir: Path, service: str, address: str) -> str | None:
+    """The service's saved key, if it may be sent to `address`: the custom service's key only goes to
+    the address it was saved for."""
+    key = load_key(data_dir, service)
+    if key and service == "custom" and same_address_form(key_address(db)) != same_address_form(address):
+        return None
+    return key
+
+
+def keep_key(db, data_dir: Path, service: str, key: str, address: str = "") -> None:
+    """Save a key typed under Settings; the custom service's key with the address it is for."""
+    save_key(data_dir, service, key)
+    if service == "custom":
+        db.set_setting(KEY_ADDRESS_SETTING, address.strip())
 
 
 def configured(db, data_dir: Path) -> bool:
     """A service, model and (where it needs one) a key are set."""
     service = service_key(db)
     address = base_url(db, service)
-    if SERVICES[service].kind == COMPATIBLE and not address:
+    if SERVICES[service].kind == COMPATIBLE and (not address or address_problem(address)):
         return False
     if not model(db, service):
         return False
-    return has_key(data_dir, service) or not needs_key(service, address)
+    return saved_key(db, data_dir, service, address) is not None or not needs_key(service, address)
 
 
 # ---------------------------------------------------------------- keys
@@ -187,7 +249,8 @@ def make_client(chosen: Choice):
     if chosen.kind == ANTHROPIC:
         import anthropic
 
-        return anthropic.Anthropic(api_key=chosen.key or "", timeout=TIMEOUT_SECONDS, max_retries=2)
+        return anthropic.Anthropic(api_key=chosen.key or "", base_url=ANTHROPIC_URL, timeout=TIMEOUT_SECONDS, max_retries=2)
+    _check_address(chosen)
     import openai
 
     # A local service may need no key, but the SDK insists on one: any text will do there.
@@ -220,6 +283,7 @@ def complete(chosen: Choice, content: str, schema: dict | None = None, client=No
     With `schema`, the answer is JSON matching it. Raises AIError. Goes online: run it off the window's thread."""
     if chosen.kind == COMPATIBLE and not chosen.base_url:
         raise AIError("No web address is set for the AI service. Add one under Settings.")
+    _check_address(chosen)
     if not chosen.key and needs_key(chosen.service, chosen.base_url):
         raise AIError(f"No API key is saved for {SERVICES[chosen.service].label}. Add one under Settings.")
     if not chosen.model:
@@ -307,6 +371,7 @@ _NOT_FOR_TEXT = ("embedding", "tts", "whisper", "dall-e", "image", "audio", "rea
 
 def check(chosen: Choice, client=None) -> None:
     """Check that the key works and can use the chosen model, without spending anything. Raises AIError."""
+    _check_address(chosen)
     sdk = _sdk(chosen)
     client = client or make_client(chosen)
     try:
@@ -319,6 +384,7 @@ def check(chosen: Choice, client=None) -> None:
 
 def list_models(chosen: Choice, client=None) -> list[str]:
     """The text models the key can use, newest first where the service says. Raises AIError."""
+    _check_address(chosen)
     sdk = _sdk(chosen)
     client = client or make_client(chosen)
     try:
@@ -328,6 +394,14 @@ def list_models(chosen: Choice, client=None) -> list[str]:
     except sdk.APIError as error:
         raise _error(error, sdk, chosen) from error
     return [model for model in found if not any(word in model.lower() for word in _NOT_FOR_TEXT)]
+
+
+def _check_address(chosen: Choice) -> None:
+    """Nothing is sent to an address the transcript and key should not travel to (address_problem)."""
+    if chosen.kind == COMPATIBLE:
+        problem = address_problem(chosen.base_url)
+        if problem:
+            raise AIError(problem)
 
 
 def _sdk(chosen: Choice):

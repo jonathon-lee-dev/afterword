@@ -13,7 +13,9 @@ This guide is for Windows 10 or 11. A Mac version exists but has not been tested
 
 ## Set it up (once)
 
-1. Download the newest `Afterword-<version>.zip` from the [Releases page](https://github.com/jonathon-lee-dev/afterword/releases/latest), unless someone has given you the zip. Unzip it to a folder you will keep, for example `Documents\Afterword`. Do not run it from inside the zip.
+1. Download the newest `Afterword-<version>.zip` from the [Releases page](https://github.com/jonathon-lee-dev/afterword/releases/latest), unless someone has given you the zip. Unzip it to a folder you will keep inside your own user folder, for example `Documents\Afterword`. Do not run it from inside the zip, and do not put it straight on `C:\` or in a shared folder: other people who use the computer could change the app's files there.
+
+   A zip passed on to you can be checked against the one on the Releases page: beside each zip there is a `.sha256` file holding its fingerprint. In PowerShell, `Get-FileHash Afterword-<version>.zip` must show the same letters and numbers (upper or lower case does not matter).
 2. Open the `Afterword` folder, then the `scripts` folder, and double-click `install`.
 3. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**.
 4. A black window shows the progress. It takes 10 to 30 minutes, depending on your connection. Leave it open until it says **Setup is finished**, then press any key to close it. Setup also puts an **Afterword** shortcut on your desktop and in the Start menu.
@@ -82,6 +84,8 @@ Afterword works without this. Signing in to Microsoft 365 adds three things, the
 
 **People on a Teams call named from Teams' own transcript.** Teams knows who was speaking on a call. If you tick the box for it in **Settings**, Afterword reads the transcript Teams made of a meeting you recorded and uses only its names and times: it names the voices on the call, and saves their voiceprints so the same people are recognised later, including in a meeting held in a room. This needs transcription switched on in the Teams meeting, and it happens when processing finishes; **Get names from Teams** beside the transcript asks again if Teams was not ready. People sharing one device on the call are left for you to name, because Teams has one name for all of them. A name you typed or confirmed yourself is never changed.
 
+Because people choose how their name shows in Teams, a voice is saved under a Teams name by itself only when that cannot put a stranger's voice under someone the app already knows: the name is not marked as a guest or from outside the organisation, and the person either has no voiceprints yet or already sounds like the voice. Otherwise the voice is still named, and its voiceprint is saved once you confirm the name.
+
 Only your own calendar and meetings are read. Nothing about the recording is sent. If Microsoft 365 cannot be reached, recording and processing go ahead as usual.
 
 To set it up, your IT team registers Afterword once for the organisation:
@@ -123,7 +127,7 @@ There are two ways to give someone a voiceprint:
 
 **Use a recording…** makes the voiceprint from a sound file of that person talking alone. One source is Teams: a person who recorded a voice profile there can export the recording from **Settings**, then **Recognition**, in Teams.
 
-On the same page you can change a person's name, delete one voiceprint or all of them, or delete the person. Transcripts already made are not changed. Voiceprints are stored on this laptop only. Record or use someone's voice only with their agreement.
+On the same page you can change a person's name, delete one voiceprint or all of them, or delete the person. Deleting a voice removes it everywhere the app keeps it: the saved voiceprints, the voice data kept with each past meeting, and the copy of the data saved before an update. Transcripts already made keep the name and lines. Voiceprints are stored on this laptop only. Record or use someone's voice only with their agreement.
 
 A sample recorded on a laptop microphone matches less well when the same person is later heard through Teams or a table microphone. If someone is not named automatically, name them once in the transcript; that adds a voiceprint from the meeting itself.
 
@@ -161,7 +165,7 @@ Open **Settings**. Under **AI summaries and corrections (optional)**:
    - **Claude (Anthropic)**: a key from [platform.claude.com](https://platform.claude.com), under **API keys**.
    - **OpenAI**: a key from [platform.openai.com](https://platform.openai.com).
    - **Grok (xAI)**: a key from [console.x.ai](https://console.x.ai).
-   - **Other OpenAI-compatible service**: any service that accepts OpenAI's request format. Enter its **Web address** too. For Ollama running on this computer, that is `http://localhost:11434/v1`, and no key is needed.
+   - **Other OpenAI-compatible service**: any service that accepts OpenAI's request format. Enter its **Web address** too. It must start with `https://`, so the transcript and key are encrypted on the way; `http://` is accepted only for a service on this computer. For Ollama running on this computer, that is `http://localhost:11434/v1`, and no key is needed. A key saved for this service is only ever sent to the web address it was saved with: after changing the address, paste the key for the new one.
 3. The **Model** starts with a suggestion for each service. **Load models** fills the drop-down with the models your key can use, so you can pick another.
 4. Paste the API key. **Test key** checks the key and the model without spending anything. Each service's key is saved separately, encrypted for your Windows account, and never shown again; **Remove key** deletes the key of the service shown.
 5. Tick **Suggest corrections to misheard names and words** if you want them.
@@ -172,7 +176,7 @@ Anthropic, OpenAI and xAI each say they do not train their models on what is sen
 
 ### Summaries
 
-A **Summary** button appears above each transcript. It shows the meeting's summary, or **Summarise** to make one. **Summarise again** makes a new one, for example after you have named the voices or accepted corrections, and **Copy** copies it, formatted, for an email or the minutes. If you have corrected the transcript since the summary was made, or corrections are still waiting, the summary says so. Check a summary against the transcript before you send it on.
+A **Summary** button appears above each transcript. It shows the meeting's summary, or **Summarise** to make one. **Summarise again** makes a new one, for example after you have named the voices or accepted corrections, and **Copy** copies it, formatted, for an email or the minutes. The summary is shown as text only: any links or pictures the service writes are taken out, so nothing in it can be clicked or fetched. If you have corrected the transcript since the summary was made, or corrections are still waiting, the summary says so. Check a summary against the transcript before you send it on.
 
 **The prompt** is what the AI is asked to do after it reads the transcript. Afterword comes with one that asks for the headings above, in Australian English, using only what is in the transcript. Edit it under **Settings**, or with **Edit prompt…** in the summary. **Reset to default** puts back the one Afterword comes with. The new prompt is used for every summary from then on, whichever service you use.
 
@@ -186,8 +190,11 @@ To keep the record safe, Afterword throws out any suggestion that:
 
 - would change more than a few words, so a sentence is never rewritten;
 - is for words you, or the vocabulary list, already spelled;
-- would change a number or date the speech engine was sure of;
+- would change a number, amount or date the speech engine was sure of, written in figures or in words ("fifteen", "March", "Tuesday");
+- would add or take away a "not", "no", "never" or "-n't" the speech engine was sure of, turning a statement around;
 - is for words that are not actually in the line.
+
+What was said in the meeting is what the service reads, so someone in the meeting could try to steer its suggestions. These rules are applied by Afterword itself, whatever the service answers.
 
 An accepted correction keeps the timing of the line, so **Play line** still works. If a name keeps being misheard, add it to the vocabulary list (Settings) so later meetings get it right on the laptop.
 
@@ -200,6 +207,7 @@ Afterword does not check the connection itself. Windows already keeps track of i
 - On a Wi-Fi network that first shows a sign-in page, such as a hotel's, Windows reports that, and the app waits until you have signed in.
 - If the service still cannot be reached (an office firewall, say), the meeting keeps waiting. It is tried again every 10 minutes, whenever the connection changes, and each time Afterword starts.
 - Only meetings processed while the box is ticked are done automatically. Older ones are done when you click **Check words** or **Summarise**.
+- A meeting waits for the service that was chosen when it finished. If you switch to another service before it is sent, it is not sent anywhere by itself; click **Check words** or **Summarise** to send it to the new one.
 
 ## Delete a meeting
 
@@ -236,7 +244,7 @@ If a newer version is available, click **Open download page**, then:
 4. In your `Afterword` folder, open `scripts` and double-click `install`. It takes a minute or two, longer if the new version needs a new download.
 5. Start Afterword as usual.
 
-Your recordings, transcripts, saved voices and settings are kept, because they are stored apart from the app (see [Where your files are](#where-your-files-are)). The first time the new version starts, it may update how they are stored. It saves a copy of the old data first, as `app-layout-1.db` (the number varies) in the same folder.
+Your recordings, transcripts, saved voices and settings are kept, because they are stored apart from the app (see [Where your files are](#where-your-files-are)). The first time the new version starts, it may update how they are stored. It saves a copy of the old data first, as `app-layout-1.db` (the number varies) in the same folder. The copy is deleted after 30 days, or as soon as you delete someone's voice, since it holds the voiceprints too.
 
 Unzipping into a new folder instead also works, but `install` then downloads the speech models again and remakes the shortcuts for the new folder. Delete the old folder afterwards.
 

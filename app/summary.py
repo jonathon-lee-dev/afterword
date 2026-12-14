@@ -187,8 +187,25 @@ def is_stale(summary: Summary, text: str) -> bool:
 # ---------------------------------------------------------------- meetings waiting for a summary
 
 
-def mark_pending(folder: Path) -> None:
-    (Path(folder) / PENDING_FILE).write_text("Waiting to be summarised when the computer is online.\n", encoding="utf-8")
+PENDING_FOR = "For: "  # the line in a waiting marker naming where the work is to go (ai.destination)
+
+
+def write_marker(path: Path, words: str, destination: str = "") -> None:
+    """A file saying a meeting is waiting for the AI service, and which service it was meant for."""
+    Path(path).write_text(words + "\n" + (f"{PENDING_FOR}{destination}\n" if destination else ""), encoding="utf-8")
+
+
+def marked_for(path: Path) -> str | None:
+    """The service a waiting marker was written for; None when it does not say (written before markers did)."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    return next((line[len(PENDING_FOR):].strip() for line in lines if line.startswith(PENDING_FOR)), None)
+
+
+def mark_pending(folder: Path, destination: str = "") -> None:
+    write_marker(Path(folder) / PENDING_FILE, "Waiting to be summarised when the computer is online.", destination)
 
 
 def is_pending(folder: Path) -> bool:

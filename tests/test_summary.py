@@ -188,6 +188,34 @@ def test_automatic_summaries_wait_while_offline_and_go_ahead_once_online(qapp, d
     assert summary.saved(folder).text == ANSWER and not summary.is_pending(folder)
 
 
+def test_a_meeting_waiting_for_one_service_is_not_sent_to_another_chosen_since(qapp, db, data, tmp_path):
+    switch_on(db, data, automatic=True)
+    folder = make_meeting(tmp_path)
+    db.add_meeting(folder, None, "own-laptop", "done")
+    client = FakeOpenAI(answer=ANSWER)
+    service = service_for(db, data, client)
+    service.online = lambda: False
+    service.transcript_ready(str(folder))
+    assert summary.marked_for(folder / summary.PENDING_FILE) == "anthropic"
+
+    switch_on(db, data, automatic=True, service="openai")  # the user moves to another company meanwhile
+    service.online = lambda: True
+    service.run_pending()
+    assert not client.requests and not summary.is_pending(folder)  # not sent; the Summary button still can
+    service.request(SUMMARY, str(folder))
+    assert summary.saved(folder).text == ANSWER
+
+
+def test_a_meeting_marked_before_markers_named_a_service_still_goes(qapp, db, data, tmp_path):
+    switch_on(db, data, automatic=True)
+    folder = make_meeting(tmp_path)
+    db.add_meeting(folder, None, "own-laptop", "done")
+    (folder / summary.PENDING_FILE).write_text("Waiting to be summarised when the computer is online.\n", encoding="utf-8")
+    service = service_for(db, data, FakeClaude(answer=ANSWER))
+    service.run_pending()
+    assert summary.saved(folder).text == ANSWER
+
+
 def test_a_connection_failure_keeps_the_meeting_waiting_and_tries_again_later(qapp, db, data, tmp_path):
     switch_on(db, data, automatic=True)
     folder = make_meeting(tmp_path)
