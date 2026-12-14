@@ -2,6 +2,9 @@
 
 import os
 import tempfile
+import threading
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -94,6 +97,14 @@ def kept_before_repair(path: Path) -> Path:
     return Path(path).with_name(f"{Path(path).stem}.before-repair{Path(path).suffix}")
 
 
+# A track is read this much at a time, so an hour of audio is never held at full rate.
+_BLOCK_SECONDS = 30
+
+# Decoding the file is most of the time it takes to read a long track (2.3 of 3.0 s
+# for an hour on the test PC), and blocks of it can be decoded side by side.
+READ_THREADS = 4
+
+
 @dataclass
 class Track:
     name: str
@@ -106,7 +117,7 @@ class Track:
         return self.peak_dbfs < SILENCE_PEAK_DBFS
 
 
-def load_track(path: Path, name: str, repair_unfinished: bool = False) -> Track:
+def load_track(path: Path, name: str, repair_unfinished: bool = False, threads: int = READ_THREADS) -> Track:
     """Read a recording block by block, so an hour of audio is never held at full rate.
 
     A FLAC file without its length (a recording cut short by a crash, or a file from a streaming encoder)
@@ -120,26 +131,113 @@ def load_track(path: Path, name: str, repair_unfinished: bool = False) -> Track:
         with tempfile.TemporaryDirectory(prefix="afterword-") as folder:
             copy = Path(folder) / "track.flac"
             repair(path, into=copy)
-            return _read_track(copy, name)
-    return _read_track(path, name)
+            return _read_track(copy, name, threads)
+    return _read_track(path, name, threads)
 
 
-def _read_track(path: Path, name: str) -> Track:
+def _read_track(path: Path, name: str, threads: int = READ_THREADS) -> Track:
+    """Read the file block by block. The blocks are decoded by `threads` threads at once and resampled in
+    order, so the samples are the same as reading the file from start to end. Digital silence at the start
+    of a track is not resampled until something follows it; a track silent throughout is not resampled
+    at all."""
     info = sf.info(path)
-    resampler = soxr.ResampleStream(info.samplerate, MODEL_SAMPLE_RATE, 1, dtype="float32", quality="VHQ")
+    rate = info.samplerate
+    block_size = rate * _BLOCK_SECONDS
+    resampler = soxr.ResampleStream(rate, MODEL_SAMPLE_RATE, 1, dtype="float32", quality="VHQ")
     peak = 0.0
     out = []
+    silent_blocks: list[int] = []  # sizes of the blocks of digital silence not yet given to the resampler
+    heard = False
+    for mono, last in _blocks(path, info.frames, block_size, threads):
+        if len(mono):
+            peak = max(peak, float(np.abs(mono).max()))
+        if not heard and not mono.any():
+            silent_blocks.append(len(mono))
+            if not last:
+                continue
+            break  # nothing but digital silence
+        heard = True
+        for size in silent_blocks:
+            out.append(resampler.resample_chunk(np.zeros(size, dtype=np.float32), last=False))
+        silent_blocks = []
+        out.append(resampler.resample_chunk(mono, last=last))
+    if not heard:
+        # What the resampler gives for silence: as many zeros as the rate change makes, rounded half up.
+        frames = sum(silent_blocks)
+        samples = np.zeros((2 * frames * MODEL_SAMPLE_RATE + rate) // (2 * rate), dtype=np.float32)
+    else:
+        samples = np.concatenate(out) if out else np.zeros(0, dtype="float32")
+    peak_dbfs = 20 * np.log10(peak) if peak > 0 else float("-inf")
+    return Track(name, samples, info.frames / rate, float(peak_dbfs))
+
+
+def _blocks(path: Path, frames: int, block_size: int, threads: int):
+    """The file's blocks of `block_size` frames, in order, as mono, each with whether it is the last.
+
+    The last block is shorter than the others, and empty when the frames divide
+    exactly, as when the file is read straight through. A few blocks are decoded
+    ahead, each thread with its own copy of the file open.
+    """
+    count = frames // block_size + 1
+    if threads <= 1 or count <= 2:
+        yield from _read_through(path, block_size)
+        return
+    local = threading.local()
+    opened: list[sf.SoundFile] = []
+    lock = threading.Lock()
+
+    def read(index: int) -> np.ndarray:
+        if not hasattr(local, "file"):
+            local.file = sf.SoundFile(path)
+            with lock:
+                opened.append(local.file)
+        local.file.seek(index * block_size)
+        block = local.file.read(block_size, dtype="float32", always_2d=True)
+        return block.mean(axis=1) if block.shape[1] > 1 else block[:, 0]
+
+    try:
+        with ThreadPoolExecutor(threads, thread_name_prefix="read-track") as pool:
+            waiting: deque = deque()
+            submitted = 0
+            for index in range(count):
+                while submitted < count and submitted < index + 2 * threads:
+                    waiting.append(pool.submit(read, submitted))
+                    submitted += 1
+                mono = waiting.popleft().result()
+                last = index == count - 1
+                expected = block_size if not last else frames - index * block_size
+                if len(mono) != expected:
+                    # The file holds fewer frames than its header says. Read it straight through, as before.
+                    for future in waiting:
+                        future.cancel()
+                    raise _Short
+                yield mono, last
+    except _Short:
+        pass
+    else:
+        return
+    finally:
+        for file in opened:
+            file.close()
+    yield from _skip(_read_through(path, block_size), index)
+
+
+class _Short(Exception):
+    pass
+
+
+def _skip(blocks, count: int):
+    """`blocks` without its first `count`."""
+    for index, item in enumerate(blocks):
+        if index >= count:
+            yield item
+
+
+def _read_through(path: Path, block_size: int):
     with sf.SoundFile(path) as f:
-        block_size = info.samplerate * 30
         while True:
             block = f.read(block_size, dtype="float32", always_2d=True)
             last = len(block) < block_size
-            mono = block.mean(axis=1) if block.shape[1] > 1 else block[:, 0]
-            if len(mono):
-                peak = max(peak, float(np.abs(mono).max()))
-            out.append(resampler.resample_chunk(mono, last=last))
+            yield (block.mean(axis=1) if block.shape[1] > 1 else block[:, 0]), last
             if last:
                 break
-    samples = np.concatenate(out) if out else np.zeros(0, dtype="float32")
-    peak_dbfs = 20 * np.log10(peak) if peak > 0 else float("-inf")
-    return Track(name, samples, info.frames / info.samplerate, float(peak_dbfs))

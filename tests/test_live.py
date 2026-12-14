@@ -17,7 +17,7 @@ from app.pipeline import live as live_module
 from app.pipeline import live_wire, nemotron, pieces, transcribe
 from app.pipeline.live import SingleTrack, Tail, _Inbox
 from app.pipeline.run import Loaded, PipelineError
-from app.pipeline.types import Word
+from app.pipeline.types import Turn, Word
 
 RATE = 16_000
 
@@ -404,6 +404,9 @@ class _FakeTrack:
     def report(self):
         return {"received": self.received}
 
+    def draft(self, label):
+        return [Turn(1.0, 2.0, label, self.name, [Word("so", 1.0, 1.5), Word("far", 1.5, 2.0)])]
+
 
 @pytest.fixture
 def models(monkeypatch):
@@ -525,3 +528,35 @@ def test_the_worker_finishes_the_meeting_with_the_models_it_has(tmp_path, models
     reports.clear()
     assert live_module.finish(tmp_path, {"do": "finish"}, tmp_path, Loaded(), lambda **r: reports.append(r)) == 1
     assert reports == [{"stage": "error", "message": "No recording found"}]
+
+
+def test_the_worker_leaves_a_draft_of_the_transcript_when_the_recording_stops(tmp_path, models):
+    stream = io.BytesIO(live_wire.pack_command({"do": "stop"}) + live_wire.pack_command({"do": "finish", "db": None}))
+    _follow(tmp_path, stream)
+    assert pieces.load_draft(tmp_path) == [{"start": 1.0, "end": 2.0, "track": "mic", "speaker": "SPEAKER_00", "text": "so far"}]
+
+
+def test_a_several_speaker_track_drafts_its_words_under_the_first_passes_speakers():
+    track = live_module.SpeakersTrack.__new__(live_module.SpeakersTrack)
+    track.name = "mic"
+    track._cache = pieces.ClipCache("fake")
+    track._cache.add(0.0, 3.1, True, [Word("Hello", 0.2, 0.6), Word("all.", 0.7, 1.0)])
+    track._cache.add(3.0, 6.1, True, [Word("Hi", 3.3, 3.5), Word("there.", 3.6, 4.0)])
+    track._cache.add(6.0, 7.0, False, [])
+    logits = np.full((700, 8), -5.0, dtype=np.float32)
+    logits[0:300, 0] = 5.0
+    logits[310:610, 1] = 5.0
+    track._pass = SimpleNamespace(logits=lambda: logits)
+    track._segments_from_logits = nemotron.segments_from_logits
+
+    turns = track.draft()
+    assert [(t.speaker, t.text, t.start) for t in turns] == [("SPEAKER_00", "Hello all.", 0.2), ("SPEAKER_01", "Hi there.", 3.3)]
+
+
+def test_a_saved_draft_is_refused_when_it_is_not_one_this_version_wrote(tmp_path):
+    assert pieces.load_draft(tmp_path) is None
+    (tmp_path / "live").mkdir()
+    (tmp_path / "live" / "draft.json").write_text('{"version": 99, "turns": []}', encoding="utf-8")
+    assert pieces.load_draft(tmp_path) is None
+    (tmp_path / "live" / "draft.json").write_text("not json", encoding="utf-8")
+    assert pieces.load_draft(tmp_path) is None
