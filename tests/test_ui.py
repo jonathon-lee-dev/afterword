@@ -1751,11 +1751,12 @@ def test_this_laptop_takes_over_when_the_processing_server_cannot_be_reached(win
     _no_server_there(window, remote.LAPTOP)
     monkeypatch.setattr(processing_module, "models_ready", lambda: True)
     started = []
-    monkeypatch.setattr(ProcessingView, "_start_process", lambda self: started.append(self._folder))
+    monkeypatch.setattr(ProcessingView, "_start_process", lambda self: started.append((self._folder, self.steps.current)))
     folder = _recorded_meeting(window, tmp_path)
     window.process(folder)
+    window.processing_view.steps.take({"stage": "transcribe"})  # as if the server had got that far
     _wait_for(qapp, lambda: started)
-    assert started == [folder]
+    assert started == [(folder, -1)]  # the laptop's steps start again from the first
     assert "Processed on this laptop instead" in window.processing_view.toolTip()
 
 

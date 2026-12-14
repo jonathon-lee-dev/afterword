@@ -387,6 +387,7 @@ class ProcessingView(QFrame):
             self._stage.setText("Processing on this laptop…")
             self.progress.emit(self._stage.text())
             self._buffer = b""
+            self.steps.reset()  # the laptop starts from the first step, whatever the server reported
             self._start_process()
         elif run.unreachable:
             # No answer at all: it is sent once the server answers again (Settings: wait, or no models here).
