@@ -13,6 +13,9 @@ Two kinds of work do not need the whole recording:
 - **The voiceprint check.** Each speaker segment of a second or more is compared
   with the meeting's voices (voiceprints.check_segments). Its voiceprint
   depends only on the segment's audio, so it is kept the same way (`PrintCache`).
+- **Finding the speech.** The speech detector reads a track in order too
+  (transcribe.SpeechPass), so its reading follows the recording
+  (`save_speech_pass`, `load_speech_pass`).
 
 live.py does this work during the recording and leaves it in the meeting's
 `live` folder. run.py picks it up and does the rest. With nothing in that
@@ -399,6 +402,28 @@ def load_speaker_pass(folder: Path, track: str, nemotron, total_samples: int):
     except (OSError, ValueError):
         return None
     if restored is None or restored.finished or restored.needs_from > total_samples:
+        return None
+    return restored
+
+
+def save_speech_pass(folder: Path, track: str, speech_pass) -> None:
+    state = speech_pass.state()
+    _write(live_dir(folder) / f"{track}.speech.npz", lambda file: np.savez(file, **state))
+
+
+def load_speech_pass(folder: Path, track: str, detector, total_samples: int):
+    """The speech detector's reading begun during the meeting, or None if there is none that fits this track."""
+    from .transcribe import SpeechPass
+
+    path = live_dir(folder) / f"{track}.speech.npz"
+    if not path.is_file():
+        return None
+    try:
+        with np.load(path) as state:
+            restored = SpeechPass.restore(detector, state)
+    except (OSError, ValueError):
+        return None
+    if restored is None or round(restored.scored_seconds * MODEL_SAMPLE_RATE) > total_samples:
         return None
     return restored
 

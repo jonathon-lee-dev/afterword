@@ -47,6 +47,8 @@ Every test worth comparing against later goes in here, whatever it measured.
 | `nemotron-two-pass-in-app-fast-voiceprints` | As nemotron-two-pass-in-app, with voiceprints made without loading pyannote (ONNX backbone plus the last layer saved beside it), and, with live work, the voiceprint check's segment prints made by the live worker during the meeting. | Built 10 Dec 2026 on local branch nemotron-and-live (commit bdb4b59). | `python scripts/bench.py <folder copy> --no-live` on that branch; play_live.py for the live version |
 | `nemotron-short-second-pass` | As nemotron-two-pass-in-app-fast-voiceprints, with the second speaker pass stopped early. The first pass has met a speaker once it has heard 2 seconds of them; the second pass reads on until two 27-second pieces in a row, both starting after the first pass had met everyone, match the first pass to within half a second, and the first pass's labels are used from there on (second_pass in app/pipeline/nemotron.py). If they never match it reads to the end, as before. | The default from version 0.2.15. Tested 14 Dec 2026 (its runs are stamped 13 Dec, the date in UTC) and merged the same day (pull request 53). On the hour recording the second pass reads 18 of 61 minutes and the wait after Stop falls from 145 s to 77 s; wrongly labelled words 15 instead of 26. No change on the two 2-minute recordings. | From version 0.2.15: `python scripts/bench.py <folder copy> --no-live`. finish_saved.py in test-data/benchmark-runs/2026-12-14-shorter-second-pass/scripts finishes the hour from the during-meeting work saved beside it, without replaying it. To go back to the full second pass, set MATCHING_PIECES in app/pipeline/nemotron.py higher than any recording has pieces. |
 | `live-worker-finishes-the-meeting` | As nemotron-short-second-pass, and the live worker is not closed when the recording stops. It is told, finishes what it can, saves, and waits up to 5 minutes with its models in memory; when the app asks, it runs the pipeline itself at normal priority with those models (`finish` in app/pipeline/live.py, `Loaded` in app/pipeline/run.py), so nothing is loaded twice. The processing panel reads its progress from the worker's log and starts the usual program if the worker has gone or goes part way. | The default from version 0.2.16. Tested 14 Dec 2026 (some runs are stamped 13 Dec, the date in UTC) and merged the same day (pull request 56). Wait after Stop, kept worker against a new program on the same live work: Teams call 8.7 s against 19.2 s; 2-minute board room 11.6 s against 21.1 s; hour board room 70.6 s against 79 s. Transcripts identical, times included. The worker's memory (3.5 to 4.1 GB) is held until it has finished instead of being freed and loaded again. | From version 0.2.16, with PYTHONPATH on the code: `python play_keep.py <test-data folder> <work folder>`, from test-data/benchmark-runs/2026-12-14-keep-worker-after-stop/scripts. It plays the recording at meeting speed (61 minutes for the hour), has the worker finish it, then runs a new program on the same live work. play_panel.py beside it does the same through the app's processing panel. |
+| `speech-found-during-the-meeting` | As live-worker-finishes-the-meeting, and the speech detector's reading of each several-speaker track is made during the meeting. The detector (Silero) only looks backwards, so the live worker scores its 32 ms frames as the sound arrives, five seconds at a time, and saves the scores and the model's memory (transcribe.SpeechPass, <track>.speech.npz in the live folder); after Stop the pipeline scores what is left and gets the same stretches of speech as a reading of the whole track. The detector also runs on one processor thread instead of all of them. | Trial, 14 Dec 2026, on branch faster-voiceprint-step, with a pull request opened the same day. Wait after Stop with the kept worker, against 0.2.16 the same day: hour board room 49.2 s against 70.6 s; 2-minute board room 10.4 s against 11.6 s; Teams call 5.6 s against 8.7 s (about 1 s of that is this change; the rest is a quieter PC). Transcripts identical to a run without it, times included. | On branch faster-voiceprint-step (or main once it is merged), with PYTHONPATH on that tree: `python play_keep.py <test-data folder> <work folder>`, from test-data/benchmark-runs/2026-12-14-ideas-3-and-4/scripts. It plays the recording at meeting speed (61 minutes for the hour), has the worker finish it, then runs a new program on the same live work. profile_vp.py beside it gives the step-by-step timing of one run. |
+| `nemotron-transformer-in-onnx-runtime` | The speaker model's 31 transformer layers run in ONNX Runtime instead of PyTorch, from a file exported from the model; the model's memory of voices and everything else stay as they are. | Tried 14 Dec 2026 and not adopted. Transcripts identical on the three recordings, and no time saved after Stop: on the hour the speaker step took 31.6 s against 28.5 s, and the whole wait 72.1 s against 69.1 s. It would need a 396 MB file made on each computer. An 8-bit copy is 14% quicker per piece and changes the model's output; not taken further. | With PYTHONPATH on main at ffe7813: `python nemo_onnx.py <folder>` exports and times the transformer; `python inproc_onnx.py <saved live folder> <test-data folder> <work folder> --onnx <folder>/tower.onnx` runs a meeting with it. Both in test-data/benchmark-runs/2026-12-14-ideas-3-and-4/scripts. |
 
 ## Whole pipeline
 
@@ -90,6 +92,8 @@ Synthetic Teams call, 2.1 minutes (123.2 s), two tracks: Alex on the microphone,
 | 2026-12-13 | Nemotron in the app: everything after the meeting (--no-live), shorter second pass | 0.2.14 | `nemotron-short-second-pass` | Parakeet v2 | 33.7 | 0.274 | 13.4 | 2.7 | 16.8 |  | 3.95 | 0.0 | 0.0 | 1.76 | `2026-12-13-01-teams-call-nemotron-in-the-app-everything-after-the-meeting-no-live-shorter-second-pass` |
 | 2026-12-13 | Meeting finished by its live worker, kept after Stop | 0.2.15 | `live-worker-finishes-the-meeting` | Parakeet v2 | 8.4 | 0.068 | 4.4 | 2.2 | 1.0 | 3.63 | 3.95 | 0.0 | 0.0 | 1.76 | `2026-12-13-01-teams-call-meeting-finished-by-its-live-worker-kept-after-stop` |
 | 2026-12-13 | The same live work finished by a new program, as 0.2.15 does | 0.2.15 | `nemotron-short-second-pass` | Parakeet v2 | 17.5 | 0.142 | 10.9 | 1.9 | 4.0 |  | 3.95 | 0.0 | 0.0 | 1.76 | `2026-12-13-01-teams-call-the-same-live-work-finished-by-a-new-program-as-0.2.15-does` |
+| 2026-12-14 | Meeting finished by its live worker, speech found during the meeting | 0.2.16 | `speech-found-during-the-meeting` | Parakeet v2 | 5.5 | 0.045 | 3.1 | 1.0 | 0.7 | 3.62 | 3.95 | 0.0 | 0.0 | 1.76 | `2026-12-14-01-teams-call-meeting-finished-by-its-live-worker-speech-found-during-the-meeting` |
+| 2026-12-14 | The same live work, speech reading included, finished by a new program | 0.2.16 | `speech-found-during-the-meeting` | Parakeet v2 | 14.3 | 0.116 | 8.9 | 1.1 | 3.7 |  | 3.95 | 0.0 | 0.0 | 1.76 | `2026-12-14-01-teams-call-the-same-live-work-speech-reading-included-finished-by-a-new-program` |
 
 ### 01-teams-call-bleed-12db
 
@@ -144,6 +148,8 @@ Synthetic board-room meeting, 1.9 minutes (112.1 s), five voices on one micropho
 | 2026-12-13 | The same live work finished by a new program, as 0.2.15 does, first run | 0.2.15 | `nemotron-short-second-pass` | Parakeet v2 | 23.3 | 0.208 | 13.7 | 2.9 | 6.5 |  | 3.79 | 0.0 | 0.0 | 4.27 | `2026-12-13-02-board-room-the-same-live-work-finished-by-a-new-program-as-0.2.15-does-first-run` |
 | 2026-12-14 | Meeting finished by its live worker, kept after Stop, second run, quiet PC | 0.2.15 | `live-worker-finishes-the-meeting` | Parakeet v2 | 11.1 | 0.099 | 3.4 | 3.3 | 4.3 | 3.42 | 3.79 | 0.0 | 0.0 | 4.27 | `2026-12-14-02-board-room-meeting-finished-by-its-live-worker-kept-after-stop-second-run-quiet-pc` |
 | 2026-12-14 | The same live work finished by a new program, as 0.2.15 does, second run, quiet PC | 0.2.15 | `nemotron-short-second-pass` | Parakeet v2 | 19.8 | 0.177 | 10.7 | 2.7 | 6.2 |  | 3.79 | 0.0 | 0.0 | 4.27 | `2026-12-14-02-board-room-the-same-live-work-finished-by-a-new-program-as-0.2.15-does-second-run-quiet-pc` |
+| 2026-12-14 | Meeting finished by its live worker, speech found during the meeting | 0.2.16 | `speech-found-during-the-meeting` | Parakeet v2 | 10.1 | 0.09 | 3.4 | 2.6 | 3.9 | 3.42 | 3.79 | 0.0 | 0.0 | 4.27 | `2026-12-14-02-board-room-meeting-finished-by-its-live-worker-speech-found-during-the-meeting` |
+| 2026-12-14 | The same live work, speech reading included, finished by a new program | 0.2.16 | `speech-found-during-the-meeting` | Parakeet v2 | 19.1 | 0.17 | 10.6 | 2.1 | 6.3 |  | 3.79 | 0.0 | 0.0 | 4.27 | `2026-12-14-02-board-room-the-same-live-work-speech-reading-included-finished-by-a-new-program` |
 
 ### 03-board-room-hour
 
@@ -173,6 +179,8 @@ Synthetic board-room meeting, 61 minutes (3,649 s), the same five voices on one 
 | 2026-12-14 | The same live work finished by a new program, as 0.2.15 does | 0.2.15 | `nemotron-short-second-pass` | Parakeet v2 | 91.9 | 0.025 | 55.9 | 22.5 | 8.6 |  | 3.01 | 0.17 | 0.02 | 9.56 | `2026-12-14-03-board-room-hour-the-same-live-work-finished-by-a-new-program-as-0.2.15-does` |
 | 2026-12-14 | The same live work finished by a new program, as 0.2.15 does, first repeat | 0.2.15 | `nemotron-short-second-pass` | Parakeet v2 | 77.8 | 0.021 | 38.1 | 25.7 | 9.1 |  | 3.01 | 0.17 | 0.02 | 9.56 | `2026-12-14-03-board-room-hour-the-same-live-work-finished-by-a-new-program-as-0.2.15-does-first-repeat` |
 | 2026-12-14 | The same live work finished by a new program, as 0.2.15 does, second repeat | 0.2.15 | `nemotron-short-second-pass` | Parakeet v2 | 77.2 | 0.021 | 37.5 | 25.7 | 9.0 |  | 3.01 | 0.17 | 0.02 | 9.56 | `2026-12-14-03-board-room-hour-the-same-live-work-finished-by-a-new-program-as-0.2.15-does-second-repeat` |
+| 2026-12-14 | Meeting finished by its live worker, speech found during the meeting | 0.2.16 | `speech-found-during-the-meeting` | Parakeet v2 | 48.5 | 0.013 | 29.7 | 5.4 | 8.4 | 4.53 | 3.01 | 0.17 | 0.02 | 9.56 | `2026-12-14-03-board-room-hour-meeting-finished-by-its-live-worker-speech-found-during-the-meeting` |
+| 2026-12-14 | The same live work, speech reading included, finished by a new program | 0.2.16 | `speech-found-during-the-meeting` | Parakeet v2 | 56.9 | 0.016 | 38.0 | 4.2 | 9.6 |  | 3.01 | 0.17 | 0.02 | 9.56 | `2026-12-14-03-board-room-hour-the-same-live-work-speech-reading-included-finished-by-a-new-program` |
 
 ### 2026-12-11_112511
 
@@ -899,6 +907,181 @@ inproc.py loads the four models as the live worker does (3 threads), copies a re
 - Note: On the hour, loading the speech and voiceprint models again on all threads was no quicker than keeping the worker's 3-thread ones (78.2 s against 76.0 s), so the kept worker uses its own as they are.
 - Note: The real mechanism was then built and timed: see the 'Live worker kept after Stop' entries.
 
+### Speech detector on one processor thread against the library's default: 03-board-room-hour microphone
+
+`2026-12-14-speech-detector-on-one-processor-thread-against-the-library-s-default-03-board-room-hour-microphone` · 2026-12-14 · 03-board-room-hour · `speech-found-during-the-meeting`
+
+vad_threads.py: onnx_asr's Silero detector over the whole 61-minute track, the session made with the library's default options and with intra_op_num_threads 1 and 2, two runs each way.
+
+- default threads seconds: [21.26, 21.18]
+- default threads processor seconds: [106.0, 105.4]
+- one thread seconds: [19.54, 19.51]
+- one thread processor seconds: [19.4, 19.5]
+- two threads seconds: [22.06]
+- two threads processor seconds: [44.0]
+- stretches of speech found: 1234
+- same stretches: True
+- Note: The hour recording was being played to a live worker at the time (about 0.7 of a core).
+- Note: The model is run once for every 32 ms of sound, 114,000 times for the hour. With the default, the other threads spend five times the processor time waiting between those calls. One thread is now what the app uses.
+
+### Where the time after Stop goes, step by step: 03-board-room-hour on 0.2.16
+
+`2026-12-14-where-the-time-after-stop-goes-step-by-step-03-board-room-hour-on-0.2.16` · 2026-12-14 · 03-board-room-hour · `live-worker-finishes-the-meeting`
+
+profile_vp.py copies the recording and the live work saved by that morning's playback (0.2.16 code), then runs the pipeline in one program with a stopwatch on the functions each stage calls. A new program, so the models' loading is in the figures; the kept worker does not pay that.
+
+- start to end seconds: 77.0
+- stage seconds: load 4.7; diarize 36.7; voiceprints 25.3; transcribe 9.5; total 76.5
+- steps: ["29.67 s, 1 call: speaker model, both passes", "21.38 s, 1 call: speech detector over the track (3648.9 s of sound)", "7.04 s, 1 call: load speaker model", "6.25 s, 1 call: speech to text by speaker stretch", "4.71 s, 2 calls: read and resample a track", "2.93 s, 1 call: load speech-to-text model", "2.89 s, 20 calls: voiceprint model (every call) (195.1 s of sound)", "2.24 s, 5 calls: one voiceprint per speaker", "0.7 s, 1 call: check each segment against the speakers", "0.59 s, 1 call: drop segments without speech", "0.28 s, 1 call: flag turns", "0.16 s, 2 calls: write json", "0.15 s, 1 call: join segments into stretches", "0.13 s, 1 call: load voiceprint model", "0.1 s, 1 call: load speech detector", "0.03 s, 1 call: read words found during the meeting", "0.03 s, 1 call: read the first speaker pass", "0.02 s, 1 call: read voiceprints made during the meeting", "0.0 s, 1 call: merge"]
+- tracks: mic {"duration": 3648.95, "non_speech_segments_dropped": 0, "speaker_doubt_segments": 3, "checked_before_segments": 956, "transcribed_before_seconds": 3697.6}; system {"duration": 3648.95}
+- Note: Code: main at ffe7813 (0.2.16).
+- Note: The 'voiceprints' stage is 25.3 s, and 21.4 s of it is the speech detector (Silero) reading the whole hour again to drop speaker segments that hold no speech. The voiceprint model itself runs for 2.9 s: 956 of the segment checks were already made during the meeting.
+- Note: Also seen: reading and resampling the two sound files takes 4.7 s, one after the other. Both at once took 3.4 to 3.6 s with the same samples (load_together.py); not changed.
+
+### Speech detector read in pieces against the whole track: same stretches?
+
+`2026-12-14-speech-detector-read-in-pieces-against-the-whole-track-same-stretches` · 2026-12-14 · `speech-found-during-the-meeting`
+
+check_speech.py: for each track, SpeechDetector.speech on the whole track; then a SpeechPass fed blocks of uneven size up to 97% of the track, saved, restored and finished with the whole track, as the live worker and the pipeline do between them. The two lists of stretches are compared for equality.
+
+- 01-teams-call: mic 14 stretches, same; system 22 stretches, same
+- 02-board-room: mic 30 stretches, same; system 0 stretches, same
+- 03-board-room-hour: mic 1234 stretches, same; system 0 stretches, same
+- hour whole track seconds: 20.93
+- hour in pieces during seconds: 20.83
+- hour seconds to finish the last 3 percent: 0.66
+- Note: Code: local branch faster-voiceprint-step, a worktree on main at ffe7813 (0.2.16), not committed.
+- Note: Run before the detector was put on one thread; the unit tests repeat the comparison with it.
+
+### Speech found during the meeting, live worker kept after Stop: 01-teams-call
+
+`2026-12-14-speech-found-during-the-meeting-live-worker-kept-after-stop-01-teams-call` · 2026-12-14 · 01-teams-call · `speech-found-during-the-meeting`
+
+play_keep.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, tells the worker the recording has stopped, asks it to finish the meeting and times Stop to its 'done'. It then copies the recording and the live work that worker saved to a clean folder, runs `python -m app.pipeline` on it (the same new code, started fresh), and compares the two transcripts.
+
+- recording seconds: 123.2
+- played at speed: 1.0
+- stop to done seconds kept worker: 5.63
+- start to exit seconds new program: 15.6
+- seconds saved: 10.0
+- stage seconds kept worker: load 0.2; diarize 3.1; voiceprints 1.0; transcribe 0.7; total 5.5
+- stage seconds new program: load 0.2; diarize 8.9; voiceprints 1.1; transcribe 3.7; total 14.3
+- worker gone seconds after done: 0.97
+- worker exit code: 0
+- worker share of one core during meeting: 0.651
+- worker peak memory gb: 3.62
+- sound dropped: False
+- cores busy with other programs at stop: 0.4
+- worker report at stop: stage waiting; mic {"transcribed": 119.0, "words": 122}; system {"speech_found": 118.4, "speakers_scored": 108.8, "transcribed": 103.3, "pieces": 30, "voiceprints": 14}
+- word errors kept worker: 13
+- word errors new program: 13
+- wrong speaker words kept worker: 0
+- wrong speaker words new program: 0
+- same transcript: turns [32, 32]; words [320, 320]; same speakers and text True; same with times True; turns that differ 0; same diarization True
+- Note: Code: local branch faster-voiceprint-step, a worktree on main at ffe7813 (0.2.16), not committed.
+- Note: Processor cores busy with other programs: 0.7 before the recording, 0.3 before the new program's run.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: Baseline, 0.2.16 that morning: 8.7 s after Stop with the kept worker (stages: speakers 4.4 s, voiceprints 2.2 s, speech to text 1.0 s). That run was on a busier PC, so only the voiceprint step's 2.2 s to 1.0 s is this change; 0.2.16 run in one program on a quiet PC the same afternoon took 6.6 s (voiceprints 1.8 s).
+- Note: cores_busy_with_other_programs_at_stop is every program on the PC over the second before Stop, the worker itself included (it is still working through the last of the recording then); the figure before the recording is the one that shows what else was running.
+
+### Speech found during the meeting, live worker kept after Stop: 02-board-room
+
+`2026-12-14-speech-found-during-the-meeting-live-worker-kept-after-stop-02-board-room` · 2026-12-14 · 02-board-room · `speech-found-during-the-meeting`
+
+play_keep.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, tells the worker the recording has stopped, asks it to finish the meeting and times Stop to its 'done'. It then copies the recording and the live work that worker saved to a clean folder, runs `python -m app.pipeline` on it (the same new code, started fresh), and compares the two transcripts.
+
+- recording seconds: 112.1
+- played at speed: 1.0
+- stop to done seconds kept worker: 10.4
+- start to exit seconds new program: 20.4
+- seconds saved: 10.0
+- stage seconds kept worker: load 0.2; diarize 3.4; voiceprints 2.6; transcribe 3.9; total 10.1
+- stage seconds new program: load 0.2; diarize 10.6; voiceprints 2.1; transcribe 6.3; total 19.1
+- worker gone seconds after done: 1.02
+- worker exit code: 0
+- worker share of one core during meeting: 0.62
+- worker peak memory gb: 3.42
+- sound dropped: False
+- cores busy with other programs at stop: 3.7
+- worker report at stop: stage stopped; mic {"speech_found": 112.0, "speakers_scored": 108.8, "transcribed": 78.1, "pieces": 32, "voiceprints": 20}; system {"speech_found": 110.3, "speakers_scored": 0.0, "transcribed": 0.0, "pieces": 0, "voiceprints": 0}
+- word errors kept worker: 12
+- word errors new program: 12
+- wrong speaker words kept worker: 0
+- wrong speaker words new program: 0
+- same transcript: turns [27, 27]; words [311, 311]; same speakers and text True; same with times True; turns that differ 0; same diarization True
+- Note: Code: local branch faster-voiceprint-step, a worktree on main at ffe7813 (0.2.16), not committed.
+- Note: Processor cores busy with other programs: 1.5 before the recording, 0.6 before the new program's run.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: Baseline, 0.2.16 that morning: 11.6 s after Stop with the kept worker.
+- Note: A first playback with the detector on the library's default threads and woken for every block of sound finished in 10.2 s too, but the worker used 2.1 cores during the meeting instead of 0.5 to 0.6. This is the run after the detector was put on one thread and given five seconds of sound at a time: 0.62 of a core.
+- Note: cores_busy_with_other_programs_at_stop is every program on the PC over the second before Stop, the worker itself included (it is still working through the last of the recording then); the figure before the recording is the one that shows what else was running.
+
+### Speaker model's transformer in ONNX Runtime against PyTorch: one piece
+
+`2026-12-14-speaker-model-s-transformer-in-onnx-runtime-against-pytorch-one-piece` · 2026-12-14 · `nemotron-transformer-in-onnx-runtime`
+
+nemo_onnx.py times the parts of Nemotron.score on a 27-second piece, exports the transformer, and times it in PyTorch and ONNX Runtime on random input of the lengths the app meets (median of 5 after a warm-up). nemo_int8.py does the same for an 8-bit copy (onnxruntime quantize_dynamic on the matrix multiplications).
+
+- one score call seconds pytorch: 0.764
+- of which transformer seconds: 0.742
+- of which features seconds: 0.013
+- seconds by frames given: 380 (first piece) {"pytorch_6_threads": 0.385, "onnx_6_threads": 0.34, "pytorch_3_threads": 0.692, "onnx_3_threads": 0.542}; 520 {"pytorch_6_threads": 0.588, "onnx_6_threads": 0.494, "pytorch_3_threads": 0.917, "onnx_3_threads": 0.808}; 684 (every piece once the memory is full) {"pytorch_6_threads": 0.695, "onnx_6_threads": 0.711, "pytorch_3_threads": 1.641, "onnx_3_threads": 1.103}
+- largest difference in output: 4e-05
+- eight bit file mb: 104
+- eight bit seconds by frames given: 380 {"float_6_threads": 0.369, "eight_bit_6_threads": 0.315, "float_3_threads": 0.556, "eight_bit_3_threads": 0.44}; 684 {"float_6_threads": 0.704, "eight_bit_6_threads": 0.606, "float_3_threads": 0.934, "eight_bit_3_threads": 0.875}
+- eight bit typical difference in output: 0.15 to 0.18, where values are typically 2.7 to 2.9
+- Note: Code: main at ffe7813 (0.2.16), unchanged; the ONNX session is put in place by the test script.
+- Note: The hour recording was being played to a live worker at the time (about 0.7 of a core), so these are rough; the whole-pipeline runs were made on a quiet PC.
+- Note: 97% of a piece's time is the transformer. After Stop (6 threads) nearly every piece of a long meeting is 684 frames, where ONNX Runtime is no quicker. On the 3 threads the live worker uses it is 12 to 33% quicker, which would lighten the worker during the meeting but not shorten the wait.
+- Note: The 8-bit copy is 14% quicker at 684 frames and changes the output by about 5%; its accuracy was not tested.
+
+### Speaker model's transformer in ONNX Runtime against PyTorch: the pipeline after Stop on the three recordings
+
+`2026-12-14-speaker-model-s-transformer-in-onnx-runtime-against-pytorch-the-pipeline-after-stop-on-the-three-recordings` · 2026-12-14 · `nemotron-transformer-in-onnx-runtime`
+
+inproc_onnx.py stands in for a live worker kept after Stop: the four models are loaded before the clock starts, the recording and the live work saved by that morning's playback are copied, and the pipeline runs in the same program. With --onnx the model's 31 transformer layers, projection and upsampler (model.model, given inputs_embeds) run in ONNX Runtime 1.32 on 6 threads from a 396 MB file exported with torch.onnx.export (opset 17); the feature stacking, the classifier and the model's memory of voices stay in PyTorch 2.15.
+
+- 01-teams-call: pytorch {"clock_seconds": 6.6, "stage_seconds": {"load": 0.2, "diarize": 3.2, "voiceprints": 1.8, "transcribe": 0.8, "total": 6.5}, "cores_busy_before": 0.5, "word_errors": 13, "wrong_speaker_words": 0, "speaker_error_percent": {"system": 1.76}}; onnx runtime {"clock_seconds": 6.6, "stage_seconds": {"load": 0.2, "diarize": 3.1, "voiceprints": 1.9, "transcribe": 0.8, "total": 6.4}, "cores_busy_before": 2.4, "onnx_calls": 5, "pytorch_calls": 0, "seconds_inside_onnx": 2.9, "word_errors": 13, "wrong_speaker_words": 0, "speaker_error_percent": {"system": 1.76}}; same transcript {"turns": [32, 32], "words": [320, 320], "same_speakers_and_text": true, "same_with_times": true, "turns_that_differ": 0, "same_diarization": true}
+- 02-board-room: pytorch {"clock_seconds": 9.1, "stage_seconds": {"load": 0.2, "diarize": 3.2, "voiceprints": 2.8, "transcribe": 2.9, "total": 9.0}, "cores_busy_before": 0.6, "word_errors": 12, "wrong_speaker_words": 0, "speaker_error_percent": {"mic": 4.27}}; onnx runtime {"clock_seconds": 9.0, "stage_seconds": {"load": 0.2, "diarize": 3.0, "voiceprints": 2.8, "transcribe": 2.8, "total": 8.8}, "cores_busy_before": 1.3, "onnx_calls": 5, "pytorch_calls": 0, "seconds_inside_onnx": 2.9, "word_errors": 12, "wrong_speaker_words": 0, "speaker_error_percent": {"mic": 4.27}}; same transcript {"turns": [27, 27], "words": [311, 311], "same_speakers_and_text": true, "same_with_times": true, "turns_that_differ": 0, "same_diarization": true}
+- 03-board-room-hour: pytorch {"clock_seconds": 69.1, "stage_seconds": {"load": 4.6, "diarize": 28.5, "voiceprints": 27.2, "transcribe": 8.2, "total": 68.6}, "cores_busy_before": 0.8, "word_errors": 269, "wrong_speaker_words": 15, "speaker_error_percent": {"mic": 9.56}}; onnx runtime {"clock_seconds": 72.1, "stage_seconds": {"load": 5.0, "diarize": 31.6, "voiceprints": 26.6, "transcribe": 8.2, "total": 71.6}, "cores_busy_before": 0.4, "onnx_calls": 41, "pytorch_calls": 0, "seconds_inside_onnx": 30.2, "word_errors": 269, "wrong_speaker_words": 15, "speaker_error_percent": {"mic": 9.56}}; same transcript {"turns": [571, 571], "words": [8781, 8781], "same_speakers_and_text": true, "same_with_times": true, "turns_that_differ": 0, "same_diarization": true}
+- Note: Code: main at ffe7813 (0.2.16), unchanged; the ONNX session is put in place by the test script.
+- Note: The six runs were made one after the other with nothing else running; cores_busy_before is the second before each run and can still show the run before it finishing.
+- Note: The live work is the copy saved by that morning's playbacks on 0.2.16, so the second speaker pass is 5 pieces on the short recordings and 41 on the hour. Same transcripts, same speaker error, no time saved.
+
+### Speech found during the meeting, live worker kept after Stop: 03-board-room-hour
+
+`2026-12-14-speech-found-during-the-meeting-live-worker-kept-after-stop-03-board-room-hour` · 2026-12-14 · 03-board-room-hour · `speech-found-during-the-meeting`
+
+play_keep.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, tells the worker the recording has stopped, asks it to finish the meeting and times Stop to its 'done'. It then copies the recording and the live work that worker saved to a clean folder, runs `python -m app.pipeline` on it (the same new code, started fresh), and compares the two transcripts.
+
+- recording seconds: 3648.9
+- played at speed: 1.0
+- stop to done seconds kept worker: 49.2
+- start to exit seconds new program: 58.5
+- seconds saved: 9.3
+- stage seconds kept worker: load 4.6; diarize 29.7; voiceprints 5.4; transcribe 8.4; total 48.5
+- stage seconds new program: load 4.8; diarize 38.0; voiceprints 4.2; transcribe 9.6; total 56.9
+- worker gone seconds after done: 1.2
+- worker exit code: 0
+- worker share of one core during meeting: 0.681
+- worker peak memory gb: 4.53
+- sound dropped: False
+- cores busy with other programs at stop: 4.0
+- worker report at stop: stage stopped; mic {"speech_found": 3648.9, "speakers_scored": 3644.8, "transcribed": 3745.4, "pieces": 1074, "voiceprints": 967}; system {"speech_found": 3647.3, "speakers_scored": 0.0, "transcribed": 0.0, "pieces": 0, "voiceprints": 0}
+- word errors kept worker: 269
+- word errors new program: 269
+- wrong speaker words kept worker: 15
+- wrong speaker words new program: 15
+- same transcript: turns [571, 571]; words [8781, 8781]; same speakers and text True; same with times True; turns that differ 0; same diarization True
+- Note: Code: local branch faster-voiceprint-step, a worktree on main at ffe7813 (0.2.16), not committed.
+- Note: Processor cores busy with other programs: 0.7 before the recording, 2.3 before the new program's run.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: Baseline, 0.2.16 that morning: 70.6 s after Stop with the kept worker (voiceprints stage 26.6 s; here 5.4 s).
+- Note: The unit tests (7 minutes), the ONNX export and timings of idea 3, and two short pipeline runs ran alongside during the first 20 minutes of the playback; nothing else ran in the last 40 minutes or at Stop.
+- Note: The worker's peak memory was 4.5 GB, against 4.0 GB in that morning's hour run. The cause was not looked for; the two 2-minute recordings peak at 3.5 GB as before.
+- Note: The 'new program' comparison here is the same new code started fresh on the saved live work, so it also has the detector's reading from the meeting: 58.5 s against 79 s for 0.2.16's new program that morning.
+- Note: cores_busy_with_other_programs_at_stop is every program on the PC over the second before Stop, the worker itself included (it is still working through the last of the recording then); the figure before the recording is the one that shows what else was running.
+
 ## Notes on runs
 
 - `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).
@@ -1002,6 +1185,12 @@ inproc.py loads the four models as the live worker does (3 threads), copies a re
 - `2026-12-14-03-board-room-hour-the-same-live-work-finished-by-a-new-program-as-0.2.15-does-second-repeat`: Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed. Processor cores busy with other programs before the run: 0.6. A copy of the recording and of the live work the kept worker saved, processed by `python -m app.pipeline`. From start to exit it took 78.9 s. The transcript is the same as the kept worker's, times included.
 - `2026-12-14-02-board-room-meeting-finished-by-its-live-worker-kept-after-stop-second-run-quiet-pc`: Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed. Processor cores busy with other programs: 0.9 before the recording, 0.9 before the new program's run. transformers 5.27.0, PyTorch on the processor. Recording played to the live worker at 1.0 x meeting speed. At Stop the worker was told, then asked to finish the meeting; it reported done 11.56 s after Stop and was gone 1.58 s later. Its speech-to-text and voiceprint models stay on the 3 processor threads they were loaded with.
 - `2026-12-14-02-board-room-the-same-live-work-finished-by-a-new-program-as-0.2.15-does-second-run-quiet-pc`: Code: local branch keep-worker-after-stop, a worktree on main at 71209f1 (0.2.15), not committed. Processor cores busy with other programs: 0.9 before the recording, 0.9 before the new program's run. transformers 5.27.0, PyTorch on the processor. The comparison for the kept worker: a copy of the recording and of the live work that worker saved, processed by `python -m app.pipeline`. From start to exit it took 21.1 s.
+- `2026-12-14-02-board-room-meeting-finished-by-its-live-worker-speech-found-during-the-meeting`: Code: local branch faster-voiceprint-step, a worktree on main at ffe7813 (0.2.16), not committed. Processor cores busy with other programs: 1.5 before the recording, 0.6 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.16 that morning: 11.6 s after Stop with the kept worker. A first playback with the detector on the library's default threads and woken for every block of sound finished in 10.2 s too, but the worker used 2.1 cores during the meeting instead of 0.5 to 0.6. This is the run after the detector was put on one thread and given five seconds of sound at a time: 0.62 of a core. Recording played to the live worker at 1.0 x meeting speed. At Stop the worker was told, then asked to finish the meeting; it reported done 10.4 s after Stop and was gone 1.02 s later. Its speech-to-text and voiceprint models stay on the 3 processor threads they were loaded with.
+- `2026-12-14-02-board-room-the-same-live-work-speech-reading-included-finished-by-a-new-program`: Code: local branch faster-voiceprint-step, a worktree on main at ffe7813 (0.2.16), not committed. Processor cores busy with other programs: 1.5 before the recording, 0.6 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.16 that morning: 11.6 s after Stop with the kept worker. A first playback with the detector on the library's default threads and woken for every block of sound finished in 10.2 s too, but the worker used 2.1 cores during the meeting instead of 0.5 to 0.6. This is the run after the detector was put on one thread and given five seconds of sound at a time: 0.62 of a core. The comparison for the kept worker: a copy of the recording and of the live work that worker saved, processed by `python -m app.pipeline`. From start to exit it took 20.4 s.
+- `2026-12-14-03-board-room-hour-meeting-finished-by-its-live-worker-speech-found-during-the-meeting`: Code: local branch faster-voiceprint-step, a worktree on main at ffe7813 (0.2.16), not committed. Processor cores busy with other programs: 0.7 before the recording, 2.3 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.16 that morning: 70.6 s after Stop with the kept worker (voiceprints stage 26.6 s; here 5.4 s). The unit tests (7 minutes), the ONNX export and timings of idea 3, and two short pipeline runs ran alongside during the first 20 minutes of the playback; nothing else ran in the last 40 minutes or at Stop. The worker's peak memory was 4.5 GB, against 4.0 GB in that morning's hour run. The cause was not looked for; the two 2-minute recordings peak at 3.5 GB as before. The 'new program' comparison here is the same new code started fresh on the saved live work, so it also has the detector's reading from the meeting: 58.5 s against 79 s for 0.2.16's new program that morning. Recording played to the live worker at 1.0 x meeting speed. At Stop the worker was told, then asked to finish the meeting; it reported done 49.2 s after Stop and was gone 1.2 s later. Its speech-to-text and voiceprint models stay on the 3 processor threads they were loaded with.
+- `2026-12-14-03-board-room-hour-the-same-live-work-speech-reading-included-finished-by-a-new-program`: Code: local branch faster-voiceprint-step, a worktree on main at ffe7813 (0.2.16), not committed. Processor cores busy with other programs: 0.7 before the recording, 2.3 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.16 that morning: 70.6 s after Stop with the kept worker (voiceprints stage 26.6 s; here 5.4 s). The unit tests (7 minutes), the ONNX export and timings of idea 3, and two short pipeline runs ran alongside during the first 20 minutes of the playback; nothing else ran in the last 40 minutes or at Stop. The worker's peak memory was 4.5 GB, against 4.0 GB in that morning's hour run. The cause was not looked for; the two 2-minute recordings peak at 3.5 GB as before. The 'new program' comparison here is the same new code started fresh on the saved live work, so it also has the detector's reading from the meeting: 58.5 s against 79 s for 0.2.16's new program that morning. The comparison for the kept worker: a copy of the recording and of the live work that worker saved, processed by `python -m app.pipeline`. From start to exit it took 58.5 s.
+- `2026-12-14-01-teams-call-meeting-finished-by-its-live-worker-speech-found-during-the-meeting`: Code: local branch faster-voiceprint-step, a worktree on main at ffe7813 (0.2.16), not committed. Processor cores busy with other programs: 0.7 before the recording, 0.3 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.16 that morning: 8.7 s after Stop with the kept worker (stages: speakers 4.4 s, voiceprints 2.2 s, speech to text 1.0 s). That run was on a busier PC, so only the voiceprint step's 2.2 s to 1.0 s is this change; 0.2.16 run in one program on a quiet PC the same afternoon took 6.6 s (voiceprints 1.8 s). Recording played to the live worker at 1.0 x meeting speed. At Stop the worker was told, then asked to finish the meeting; it reported done 5.63 s after Stop and was gone 0.97 s later. Its speech-to-text and voiceprint models stay on the 3 processor threads they were loaded with.
+- `2026-12-14-01-teams-call-the-same-live-work-speech-reading-included-finished-by-a-new-program`: Code: local branch faster-voiceprint-step, a worktree on main at ffe7813 (0.2.16), not committed. Processor cores busy with other programs: 0.7 before the recording, 0.3 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.16 that morning: 8.7 s after Stop with the kept worker (stages: speakers 4.4 s, voiceprints 2.2 s, speech to text 1.0 s). That run was on a busier PC, so only the voiceprint step's 2.2 s to 1.0 s is this change; 0.2.16 run in one program on a quiet PC the same afternoon took 6.6 s (voiceprints 1.8 s). The comparison for the kept worker: a copy of the recording and of the live work that worker saved, processed by `python -m app.pipeline`. From start to exit it took 15.6 s.
 
 ## Computers
 

@@ -45,7 +45,7 @@ class _SpeakersTrack:
     behind_seconds = 0.0
     made: list = []
 
-    def __init__(self, name, model, transcriber, embedder=None):
+    def __init__(self, name, model, transcriber, embedder=None, detector=None):
         self.made.append((name, embedder))
 
     def receive(self, samples):

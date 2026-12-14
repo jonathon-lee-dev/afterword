@@ -314,7 +314,11 @@ def run(
         for name in to_diarize:
             progress(stage="voiceprints", track=name)
             samples = tracks[name].samples
-            usable = spoken_segments(segments[name], detector.speech(samples, MODEL_SAMPLE_RATE))
+            # The detector's reading of the track may be all but done: live.py makes it during the meeting.
+            listened = pieces.load_speech_pass(folder, name, detector, len(samples)) if use_live else None
+            track_meta[name]["speech_found_before_seconds"] = round(listened.scored_seconds, 1) if listened else 0.0
+            speech = listened.finish(samples) if listened else detector.speech(samples, MODEL_SAMPLE_RATE)
+            usable = spoken_segments(segments[name], speech)
             track_meta[name]["non_speech_segments_dropped"] = (
                 sum(s.end - s.start >= MIN_SEGMENT_SECONDS for s in segments[name]) - len(usable)
             )
