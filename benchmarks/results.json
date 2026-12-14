@@ -174,6 +174,16 @@
    "what": "spoken_segments, speaker_stretches, clean_intervals and flag_turns look only at the intervals near each segment (align.IntervalIndex: intervals sorted by start, with the latest end so far), instead of at every one. The arithmetic is the same, in the same order, so the output is the same. speaker_stretches also runs in the live worker during the meeting.",
    "status": "Tested 15 Dec 2026; merged into main. The four steps on the hour: 0.81 s -> 0.01 s. Wait after Stop with the kept worker: hour 9.6 -> 8.7 s, Teams call 3.3 -> 3.0 s, 2-minute board room within noise; transcripts identical.",
    "to_run_again": "With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: steps_bench.py, then abprof.ps1 and sumprof.py."
+  },
+  "track-copy-from-worker": {
+   "what": "The live worker keeps each track as the file holds it (audio.RecordedTrack: the recorder's blocks rounded to the file's 24-bit steps and resampled by the same resampler; digital silence counted, at most 2 hours of sound, about 230 MB an hour). After Stop the pipeline uses it instead of reading the file, when the finished file is 24-bit FLAC holding exactly the frames handed over; otherwise it reads the file as before.",
+   "status": "Tested 15 Dec 2026; merged into main. Hour: wait after Stop 10.3 -> 7.3 s (reading 2.2 -> 0.2 s); 2-minute recordings within noise. Transcripts identical, also end to end through the recorder.",
+   "to_run_again": "With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: CONVERT24=1 TRY_RECORDED=1 abprof.ps1, sumprof.py; play_rec.py."
+  },
+  "sooner-live-notes": {
+   "what": "Live notes that keep closer to the meeting (option B): a one-speaker track looks for a cut every 5 or 10 s instead of every 30 s (pieces.CHECK_SECONDS), and the live worker saves its work and the draft every 5 s instead of 15 s (live.SAVE_EVERY_SECONDS).",
+   "status": "Adopted 15 Dec 2026 with cuts every 5 s and saves every 5 s. Accuracy: no loss on the three test recordings (hour 4.23 % word errors with 30 s, 4.18 % with 10 s or 5 s). Delay, real-time playback: on the Teams call the notes ran 13 s behind instead of 31 s (median), first words at 24 s instead of 45 s; in the board room 25 s instead of 29 s, as there the speaker step sets the pace; over 30 minutes of the hour-long board room 34 s instead of 39 s, worst 63 s instead of 162 s. Processor use and memory the same, Stop to done the same or shorter (30 minutes: 8.3 s instead of 13.6 s), transcripts equally accurate. Not yet tried on a real (not synthetic) meeting.",
+   "how_to_run": "Accuracy: test-data/benchmark-runs/2026-12-14-sooner-live-notes/scripts/acc_cuts.py <out.json> <recording folders> --checks 30 10 5. Delay: lag_play.py there, with trial_worker.py, which starts the live worker with the two timings changed."
   }
  },
  "runs": [
@@ -19502,6 +19512,414 @@
    "notes": [
     "Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.",
     "02-board-room: within noise (one 6.8 s run of the change)."
+   ]
+  },
+  {
+   "id": "2026-12-14-the-live-worker-s-copy-of-each-track-instead-of-reading-the-files-after-stop",
+   "when": "2026-12-14T23:12:11+00:00",
+   "kind": "timing",
+   "name": "The live worker's copy of each track instead of reading the files after Stop",
+   "solution": "track-copy-from-worker",
+   "recording": "03-board-room-hour, 02-board-room, 01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "4668a38 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "scripts/profile_kept.py with the work copies rewritten as 24-bit FLAC (as the app records; the same values) and the copy made from the file's samples in 0.1 s blocks before Stop; main and the change in turns, 4 rounds, daytime load. play_rec.py: 01 and 02 recorded again through the app's TrackWriter at meeting speed with the live worker tapped (floats off the 24-bit steps), finished by the worker, compared with a new program reading the files.",
+   "results": {
+    "01_main_median_s": 3.65,
+    "01_main_runs_s": [
+     3.1,
+     3.8,
+     4.0,
+     3.5
+    ],
+    "01_change_median_s": 3.95,
+    "01_change_runs_s": [
+     3.1,
+     4.0,
+     5.3,
+     3.9
+    ],
+    "02_main_median_s": 6.45,
+    "02_main_runs_s": [
+     6.3,
+     6.6,
+     8.7,
+     6.3
+    ],
+    "02_change_median_s": 6.25,
+    "02_change_runs_s": [
+     6.0,
+     6.3,
+     6.4,
+     6.2
+    ],
+    "hour_main_median_s": 10.3,
+    "hour_main_runs_s": [
+     12.4,
+     10.5,
+     10.1,
+     9.7
+    ],
+    "hour_change_median_s": 7.3,
+    "hour_change_runs_s": [
+     7.1,
+     7.2,
+     9.2,
+     7.4
+    ],
+    "transcripts_identical": true,
+    "end_to_end": {
+     "01-teams-call": {
+      "copy_used_for": [
+       "mic",
+       "system"
+      ],
+      "same_as_fresh_program_reading_files": {
+       "text": true,
+       "times": true,
+       "diarization": true
+      },
+      "stop_to_done_s": 4.79
+     },
+     "02-board-room": {
+      "copy_used_for": [
+       "mic",
+       "system"
+      ],
+      "same_as_fresh_program_reading_files": {
+       "text": true,
+       "times": true,
+       "diarization": true
+      },
+      "stop_to_done_s": 7.17
+     }
+    }
+   },
+   "notes": [
+    "Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.",
+    "Short recordings: within noise (their files take 0.1 s to read)."
+   ]
+  },
+  {
+   "id": "2026-12-14-cutting-one-speaker-tracks-sooner-for-quicker-live-notes-accuracy",
+   "when": "2026-12-14T06:56:24+00:00",
+   "kind": "accuracy",
+   "name": "Cutting one-speaker tracks sooner, for quicker live notes: accuracy",
+   "solution": "sooner-live-notes",
+   "recording": "01-teams-call, 02-board-room, 03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "719ecf3 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "acc_cuts.py transcribes each recording's whole microphone track with pieces.PauseCutTranscript (Parakeet v2, the speech detector), looking for a cut every 30 s (the app), 10 s or 5 s, and scores the words against the reference turns of that track with scripts/score.py. The cuts depend only on the sound, so this is the transcript the app would make, live or not.",
+   "results": {
+    "cut_lengths": [
+     {
+      "recording": "01-teams-call",
+      "audio_seconds": 123.2,
+      "check_seconds": 30.0,
+      "pieces": 5,
+      "piece_seconds_median": 26.2,
+      "piece_seconds_max": 37.1,
+      "word_error_percent": 7.87,
+      "errors": 10,
+      "reference_words": 127,
+      "substitutions": 8,
+      "deletions": 1,
+      "insertions": 1,
+      "seconds": 10.2
+     },
+     {
+      "recording": "01-teams-call",
+      "audio_seconds": 123.2,
+      "check_seconds": 10.0,
+      "pieces": 10,
+      "piece_seconds_median": 9.8,
+      "piece_seconds_max": 22.4,
+      "word_error_percent": 7.87,
+      "errors": 10,
+      "reference_words": 127,
+      "substitutions": 8,
+      "deletions": 0,
+      "insertions": 2,
+      "seconds": 7.6
+     },
+     {
+      "recording": "01-teams-call",
+      "audio_seconds": 123.2,
+      "check_seconds": 5.0,
+      "pieces": 12,
+      "piece_seconds_median": 7.0,
+      "piece_seconds_max": 14.0,
+      "word_error_percent": 7.87,
+      "errors": 10,
+      "reference_words": 127,
+      "substitutions": 8,
+      "deletions": 1,
+      "insertions": 1,
+      "seconds": 7.6
+     },
+     {
+      "recording": "02-board-room",
+      "audio_seconds": 112.1,
+      "check_seconds": 30.0,
+      "pieces": 3,
+      "piece_seconds_median": 27.2,
+      "piece_seconds_max": 58.2,
+      "word_error_percent": 9.15,
+      "errors": 29,
+      "reference_words": 317,
+      "substitutions": 9,
+      "deletions": 19,
+      "insertions": 1,
+      "seconds": 18.3
+     },
+     {
+      "recording": "02-board-room",
+      "audio_seconds": 112.1,
+      "check_seconds": 10.0,
+      "pieces": 5,
+      "piece_seconds_median": 13.9,
+      "piece_seconds_max": 58.2,
+      "word_error_percent": 9.15,
+      "errors": 29,
+      "reference_words": 317,
+      "substitutions": 9,
+      "deletions": 19,
+      "insertions": 1,
+      "seconds": 19.2
+     },
+     {
+      "recording": "02-board-room",
+      "audio_seconds": 112.1,
+      "check_seconds": 5.0,
+      "pieces": 6,
+      "piece_seconds_median": 13.6,
+      "piece_seconds_max": 58.2,
+      "word_error_percent": 9.15,
+      "errors": 29,
+      "reference_words": 317,
+      "substitutions": 9,
+      "deletions": 19,
+      "insertions": 1,
+      "seconds": 18.5
+     },
+     {
+      "recording": "03-board-room-hour",
+      "audio_seconds": 3648.9,
+      "check_seconds": 30.0,
+      "pieces": 122,
+      "piece_seconds_median": 29.6,
+      "piece_seconds_max": 44.6,
+      "word_error_percent": 4.23,
+      "errors": 378,
+      "reference_words": 8932,
+      "substitutions": 189,
+      "deletions": 148,
+      "insertions": 41,
+      "seconds": 544.3
+     },
+     {
+      "recording": "03-board-room-hour",
+      "audio_seconds": 3648.9,
+      "check_seconds": 10.0,
+      "pieces": 304,
+      "piece_seconds_median": 11.5,
+      "piece_seconds_max": 27.2,
+      "word_error_percent": 4.18,
+      "errors": 373,
+      "reference_words": 8932,
+      "substitutions": 183,
+      "deletions": 148,
+      "insertions": 42,
+      "seconds": 499.5
+     },
+     {
+      "recording": "03-board-room-hour",
+      "audio_seconds": 3648.9,
+      "check_seconds": 5.0,
+      "pieces": 400,
+      "piece_seconds_median": 7.7,
+      "piece_seconds_max": 28.4,
+      "word_error_percent": 4.18,
+      "errors": 373,
+      "reference_words": 8932,
+      "substitutions": 180,
+      "deletions": 153,
+      "insertions": 40,
+      "seconds": 581.3
+     }
+    ]
+   },
+   "notes": [
+    "The board-room microphone tracks hold several people; only the words are scored. The cut length matters in the app only for tracks known to hold one person, such as the owner's own microphone on a Teams call.",
+    "Seconds are not comparable: the full unit test suite and other sessions' tests (about 5 cores) ran alongside."
+   ]
+  },
+  {
+   "id": "2026-12-14-cutting-sooner-and-saving-more-often-for-quicker-live-notes-delay",
+   "when": "2026-12-14T07:09:09+00:00",
+   "kind": "live-lag",
+   "name": "Cutting sooner and saving more often, for quicker live notes: delay",
+   "solution": "sooner-live-notes",
+   "recording": "01-teams-call, 02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "719ecf3 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "lag_play.py plays each recording into the live worker in real time through the app's LiveFeed, 0.1 s at a time, once with the app's timings (a cut looked for every 30 s, work and draft saved every 15 s) and once with 5 s and 5 s (trial_worker.py). Twice a second it reads live/draft.json as the recording screen does: 'behind' is the recording's length so far less the end of the draft's last words. At the end the worker finishes the meeting and the transcript is scored.",
+   "results": {
+    "playbacks": [
+     {
+      "recording": "01-teams-call",
+      "timings": "app (30 s, 15 s)",
+      "cores_busy_before": 1.3,
+      "first_words_shown_at_s": 44.5,
+      "behind_median_s": 31.3,
+      "behind_p90_s": 39.8,
+      "behind_max_s": 44.3,
+      "new_words_shown_after_median_s": 30.3,
+      "worker_cores": 1.102,
+      "worker_peak_mb": 3709,
+      "stop_to_done_s": 4.47,
+      "word_errors_percent": 3.95,
+      "wrong_speaker_percent": 0.0
+     },
+     {
+      "recording": "01-teams-call",
+      "timings": "B (5 s, 5 s)",
+      "cores_busy_before": 1.4,
+      "first_words_shown_at_s": 23.5,
+      "behind_median_s": 13.4,
+      "behind_p90_s": 20.8,
+      "behind_max_s": 26.2,
+      "new_words_shown_after_median_s": 14.1,
+      "worker_cores": 1.065,
+      "worker_peak_mb": 3650,
+      "stop_to_done_s": 3.37,
+      "word_errors_percent": 3.95,
+      "wrong_speaker_percent": 0.0
+     },
+     {
+      "recording": "02-board-room",
+      "timings": "app (30 s, 15 s)",
+      "cores_busy_before": 2.9,
+      "first_words_shown_at_s": 43.5,
+      "behind_median_s": 29.3,
+      "behind_p90_s": 42.3,
+      "behind_max_s": 48.8,
+      "new_words_shown_after_median_s": 31.7,
+      "worker_cores": 0.775,
+      "worker_peak_mb": 3506,
+      "stop_to_done_s": 8.38,
+      "word_errors_percent": 3.79,
+      "wrong_speaker_percent": 0.0
+     },
+     {
+      "recording": "02-board-room",
+      "timings": "B (5 s, 5 s)",
+      "cores_busy_before": 1.3,
+      "first_words_shown_at_s": 38.5,
+      "behind_median_s": 25.2,
+      "behind_p90_s": 35.1,
+      "behind_max_s": 38.8,
+      "new_words_shown_after_median_s": 27.1,
+      "worker_cores": 0.758,
+      "worker_peak_mb": 3510,
+      "stop_to_done_s": 8.37,
+      "word_errors_percent": 3.79,
+      "wrong_speaker_percent": 0.0
+     }
+    ]
+   },
+   "notes": [
+    "Code: main at 719ecf3 (0.2.27) with the trial timings set from outside; the app itself is unchanged.",
+    "About 1.3 to 2.9 cores were busy with other programs before each playback."
+   ]
+  },
+  {
+   "id": "2026-12-14-cutting-sooner-and-saving-more-often-for-quicker-live-notes-delay-over-30-minutes",
+   "when": "2026-12-14T23:09:39+00:00",
+   "kind": "live-lag",
+   "name": "Cutting sooner and saving more often, for quicker live notes: delay over 30 minutes",
+   "solution": "sooner-live-notes",
+   "recording": "03-board-room-hour (first 30 min)",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "3c4cebf",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "As the delay test of 14 Dec, on a longer meeting: lag_play.py plays the first 30 minutes of the hour-long board room (cut in a pause at 1,802 s by make_part.py, its reference cut to match) into the live worker in real time, once with the app's timings (30 s, 15 s) and once with B (5 s, 5 s). It checks whether saving every 5 s costs more as the meeting grows.",
+   "results": {
+    "playbacks": [
+     {
+      "recording": "03-board-room-30min (first 1,802 s of 03-board-room-hour)",
+      "timings": "app (30 s, 15 s)",
+      "cores_busy_before": 7.9,
+      "first_words_shown_at_s": 32.5,
+      "behind_median_s": 39.1,
+      "behind_p90_s": 56.8,
+      "behind_max_s": 161.7,
+      "new_words_shown_after_median_s": 34.9,
+      "worker_cores": 1.149,
+      "worker_peak_mb": 3969,
+      "stop_to_done_s": 13.61,
+      "word_errors_percent": 2.55,
+      "wrong_speaker_percent": 0.34
+     },
+     {
+      "recording": "03-board-room-30min (first 1,802 s of 03-board-room-hour)",
+      "timings": "B (5 s, 5 s)",
+      "cores_busy_before": 5.6,
+      "first_words_shown_at_s": 38.5,
+      "behind_median_s": 33.9,
+      "behind_p90_s": 45.7,
+      "behind_max_s": 62.8,
+      "new_words_shown_after_median_s": 30.1,
+      "worker_cores": 1.145,
+      "worker_peak_mb": 3950,
+      "stop_to_done_s": 8.26,
+      "word_errors_percent": 2.55,
+      "wrong_speaker_percent": 0.34
+     }
+    ]
+   },
+   "notes": [
+    "Code: main at 53d03de (0.2.29, with PR #91) and the trial timings set from outside; the app itself unchanged.",
+    "Other programs kept 7.9 cores busy before the first playback and 5.6 before the second, so the processor was shared in both."
    ]
   },
   {

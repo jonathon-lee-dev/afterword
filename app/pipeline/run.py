@@ -119,6 +119,9 @@ class Loaded:
     detector: object | None = None
     transcriber: object | None = None
     engine: str | None = None
+    # The tracks as the live worker was handed them while they were recorded (audio.RecordedTrack), by
+    # name: used instead of reading a file that holds exactly that sound.
+    recorded: dict | None = None
 
 
 class PipelineError(RuntimeError):
@@ -249,15 +252,28 @@ def run(
     found = {name: folder / filename for name, filename in TRACK_FILES.items() if (folder / filename).is_file()}
     for name in found:
         progress(stage="load", track=name)
+    recorded = loaded.recorded or {}
+
+    def read_track(name: str, path: Path) -> tuple[Track, bool]:
+        # The live worker's copy when the finished file holds exactly what it was handed (audio.RecordedTrack).
+        copy = recorded.get(name)
+        if copy is not None and copy.matches(path):
+            track = copy.track(name)
+            if track is not None:
+                return track, True
+        return load_track(path, name, repair_unfinished=True), False
+
     with ThreadPoolExecutor(max(len(found), 1), thread_name_prefix="load") as pool:
-        read = {name: pool.submit(load_track, path, name, repair_unfinished=True) for name, path in found.items()}
+        read = {name: pool.submit(read_track, name, path) for name, path in found.items()}
     for name in TRACK_FILES:
         if name not in read:
             track_meta[name] = {"status": "missing"}
             continue
-        track = read[name].result()
+        track, from_worker = read[name].result()
         peak = None if track.peak_dbfs == float("-inf") else round(track.peak_dbfs, 1)
         track_meta[name] = {"status": "processed", "duration": round(track.duration, 2), "peak_dbfs": peak}
+        if from_worker:
+            track_meta[name]["read_during_meeting"] = True
         if track.is_silent:
             track_meta[name]["status"] = "silent"
             progress(stage="load", track=name, status="silent, skipped")
