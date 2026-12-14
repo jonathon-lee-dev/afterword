@@ -140,7 +140,8 @@ def test_one_speaker_track_reads_the_same_however_the_audio_arrives():
     assert len(whole.words) == 4  # cut at 13 s, 45.5 s and 73 s, then the rest
 
 
-def test_one_speaker_track_begun_during_the_meeting_is_finished_afterwards(tmp_path):
+def test_one_speaker_track_begun_during_the_meeting_is_finished_afterwards(tmp_path, monkeypatch):
+    monkeypatch.setattr(pieces, "CHECK_SECONDS", 30.0)  # the track is laid out for a look every 30 s
     samples = _one_speaker_track()
     whole = PauseCutTranscript(_Transcriber(), _Detector())
     whole.finish(samples)
@@ -159,7 +160,8 @@ def test_one_speaker_track_begun_during_the_meeting_is_finished_afterwards(tmp_p
     assert len(transcriber.clips) == 2  # only what was left
 
 
-def test_saved_one_speaker_work_is_refused_when_it_does_not_fit(tmp_path):
+def test_saved_one_speaker_work_is_refused_when_it_does_not_fit(tmp_path, monkeypatch):
+    monkeypatch.setattr(pieces, "CHECK_SECONDS", 30.0)  # so the work saved at 40 s reaches past 20 s
     during = PauseCutTranscript(_Transcriber(), _Detector())
     during.step(_one_speaker_track()[: 40 * RATE])
     pieces.save_single(tmp_path, "mic", during, "fake")

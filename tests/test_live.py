@@ -92,7 +92,8 @@ class _Detector:
         return [(start / sample_rate, end / sample_rate) for start, end in zip(on[::2], on[1::2])]
 
 
-def test_a_one_speaker_track_is_transcribed_as_it_arrives_and_saved(tmp_path):
+def test_a_one_speaker_track_is_transcribed_as_it_arrives_and_saved(tmp_path, monkeypatch):
+    monkeypatch.setattr(pieces, "CHECK_SECONDS", 30.0)  # the sound below is laid out for a look every 30 s
     track = SingleTrack("mic", _Transcriber(), _Detector())
     sound = np.zeros(65 * RATE, dtype=np.float32)
     sound[2 * RATE : 20 * RATE] = 0.1
@@ -107,6 +108,25 @@ def test_a_one_speaker_track_is_transcribed_as_it_arrives_and_saved(tmp_path):
     assert track.report() == {"transcribed": 22.0, "words": 1}  # cut in the pause at 20 to 24 s
     saved = pieces.load_single(tmp_path, "mic", _Transcriber(), _Detector(), "fake", len(sound))
     assert saved.done == 22 * RATE and saved.checked == 60 * RATE
+
+
+def test_a_one_speaker_track_s_first_words_are_ready_soon_after_its_first_pause(monkeypatch):
+    sound = np.zeros(28 * RATE, dtype=np.float32)
+    sound[2 * RATE : 20 * RATE] = 0.1  # talk, a pause at 20 to 24 s, then talk again
+    sound[24 * RATE :] = 0.1
+
+    def heard_by(check_seconds: float | None) -> float:
+        if check_seconds is not None:
+            monkeypatch.setattr(pieces, "CHECK_SECONDS", check_seconds)
+        track = SingleTrack("mic", _Transcriber(), _Detector())
+        for start in range(0, len(sound), RATE):
+            track.receive(sound[start : start + RATE])
+            while track.work():
+                pass
+        return track.report()["transcribed"]
+
+    assert heard_by(None) >= 20  # 28 s in, the app's own timing has the talk before the pause
+    assert heard_by(30.0) == 0  # a look every 30 s would not have looked yet
 
 
 def test_writer_passes_on_exactly_what_it_writes_silence_included(tmp_path):

@@ -135,6 +135,7 @@ def test_a_piece_the_engine_has_heard_is_not_given_again(monkeypatch):
 
 
 def test_the_owner_s_track_is_finished_while_the_speakers_are_separated(tmp_path, monkeypatch):
+    monkeypatch.setattr(pieces, "CHECK_SECONDS", 30.0)  # so the owner's pieces are longer than 20 s
     later, early = _Transcriber(), _Transcriber()
     without = _run(_meeting(tmp_path / "later", "own-laptop"), monkeypatch, later, early=False)
     beside = _run(_meeting(tmp_path / "early", "own-laptop"), monkeypatch, early, early=True)
