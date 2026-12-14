@@ -1,5 +1,7 @@
 """Cut a track into speaker stretches, build turns, and merge the tracks (plan.md section 7)."""
 
+from bisect import bisect_left, bisect_right
+
 import numpy as np
 
 from .types import SpeakerSegment, Turn, Word
@@ -16,6 +18,32 @@ MIN_SEGMENT_SECONDS = 0.25
 MIN_SPEECH_SECONDS = 0.15
 
 
+class IntervalIndex:
+    """Finds, among intervals sorted by start, the run of them that can overlap a stretch of time.
+
+    `between(start, end)` gives the slice bounds (lo, hi) such that every interval outside
+    intervals[lo:hi] ends at or before `start` or begins at or after `end`. The intervals keep
+    their order, so a loop over the slice does the same arithmetic, in the same order, as a
+    loop over all of them that skips the ones that cannot overlap. With thousands of segments
+    in an hour, looking at all of them for each one took about a second.
+    """
+
+    def __init__(self, intervals):
+        self.starts = [start for start, _ in intervals]
+        self.reach = []  # the latest end among the intervals up to each one
+        latest = float("-inf")
+        for _, end in intervals:
+            latest = max(latest, end)
+            self.reach.append(latest)
+
+    def between(self, start: float, end: float) -> tuple[int, int]:
+        return bisect_right(self.reach, start), bisect_left(self.starts, end)
+
+
+def _in_order(intervals) -> bool:
+    return all(a[0] <= b[0] for a, b in zip(intervals, intervals[1:]))
+
+
 def spoken_segments(
     segments: list[SpeakerSegment],
     speech: list[tuple[float, float]],
@@ -27,12 +55,15 @@ def spoken_segments(
     `speech` is where the voice activity detector heard speech. A segment it
     heard none in (a ring tone, a notification sound, a door) is left out.
     """
+    speech = list(speech)
+    index = IntervalIndex(speech) if _in_order(speech) else None
     kept = []
     for segment in segments:
         length = segment.end - segment.start
         if length < min_segment:
             continue
-        heard = sum(max(0.0, min(segment.end, end) - max(segment.start, start)) for start, end in speech)
+        near = speech[slice(*index.between(segment.start, segment.end))] if index is not None else speech
+        heard = sum(max(0.0, min(segment.end, end) - max(segment.start, start)) for start, end in near)
         if heard >= min(min_speech, length / 2):
             kept.append(segment)
     return kept
@@ -107,15 +138,24 @@ def speaker_stretches(
     apart from its neighbours, so the reviewer can move it on its own.
     """
     ordered = sorted((s for s in segments if s.end - s.start >= min_segment), key=lambda s: (s.start, s.end))
+    starts = [s.start for s in ordered]
+    # latest[k]: the latest end, by speaker, among ordered[:k] (the segments that begin before
+    # ordered[k] does, when ordered[k] is the first to begin at its time).
+    latest: list[dict[str, float]] = [{}]
+    for segment in ordered:
+        ends = dict(latest[-1])
+        ends[segment.speaker] = max(ends.get(segment.speaker, segment.end), segment.end)
+        latest.append(ends)
     stretches: list[SpeakerSegment] = []
     open_stretch: dict[str, SpeakerSegment] = {}
     for segment in ordered:
         current = open_stretch.get(segment.speaker)
         if current is not None:
             pause = segment.start - current.end
+            # Somebody else began speaking before this segment and was still speaking after the stretch so far.
+            before = latest[bisect_left(starts, segment.start)]
             interrupted = pause > 0 and any(
-                other.speaker != segment.speaker and other.start < segment.start and other.end > current.end
-                for other in ordered
+                end > current.end for speaker, end in before.items() if speaker != segment.speaker
             )
             if pause < gap and not interrupted and segment.suggested == current.suggested:
                 current.end = max(current.end, segment.end)

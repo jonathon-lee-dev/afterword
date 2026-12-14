@@ -1,6 +1,7 @@
 """Process one meeting folder into transcript files (plan.md sections 7 and 11)."""
 
 import json
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -85,6 +86,11 @@ def fast_voiceprints_chosen(db) -> bool:
 
 # The naming clip played for an unknown speaker (plan.md section 8).
 CLIP_SECONDS = 8.0
+
+# At most this many speakers' voiceprints are made at once (_speaker_prints).
+PRINTS_AT_ONCE = 5
+# At most this many pieces are given to the speech engine at once (_HearingAhead).
+PIECES_AT_ONCE = 3
 
 # Label for the microphone track in own-laptop mode, where every line is the owner.
 _OWNER = "OWNER"
@@ -371,10 +377,7 @@ def run(
                 guess = speaker_stretches(usable)  # before check_segments marks a segment
                 cache = (pieces.load_clips(folder, name, early.name) if reuse else None) or pieces.ClipCache(early.name)
                 beside.submit(_transcribe_by_speaker, early, tracks[name], guess, cache, engine_said.setdefault(name, {}))
-            for label in sorted({s.speaker for s in usable}):
-                found = speaker_print(embedder, samples, clean_intervals(usable, label))
-                if found:
-                    prints[name][label] = found
+            prints[name] = _speaker_prints(embedder, samples, usable)
             # Voiceprints the live worker made for these segments during the meeting are reused (pieces.py).
             made_before = pieces.load_prints(folder, name) if use_live and fast_voiceprints else None
             track_meta[name]["speaker_doubt_segments"] = check_segments(
@@ -541,6 +544,20 @@ class _Clock:
         return round(time.perf_counter() - self._start, 1)
 
 
+def _speaker_prints(embedder, samples: np.ndarray, usable: list[SpeakerSegment]) -> dict[str, SpeakerPrint]:
+    """One voiceprint per speaker of a track, from their cleanest audio.
+
+    The speakers' prints are made at once, each in its own thread on the one model: a print
+    keeps a few cores busy for about a second, and the computer has more. The prints are the
+    same as one after another (the model gives the same numbers whichever thread runs it)."""
+    labels = sorted({s.speaker for s in usable})
+    if not labels:
+        return {}
+    with ThreadPoolExecutor(min(len(labels), PRINTS_AT_ONCE), thread_name_prefix="prints") as pool:
+        made = list(pool.map(lambda label: speaker_print(embedder, samples, clean_intervals(usable, label)), labels))
+    return {label: found for label, found in zip(labels, made, strict=True) if found}
+
+
 def _finish_one_speaker(folder: Path, name: str, samples: np.ndarray, transcriber, detector, reuse: bool):
     """Speech to text of a track that holds one person, cut at pauses, from where the live worker got to.
 
@@ -573,25 +590,78 @@ def _transcribe_by_speaker(
     gaps = list(uncovered(stretches, track.duration))
     total = len(stretches) + len(gaps)
     count = counted or (lambda done, total: None)
-    for done, stretch in enumerate(stretches):
-        count(done, total)
-        first, last = pieces.clip_bounds(
-            stretch.start - STRETCH_PADDING_SECONDS, stretch.end + STRETCH_PADDING_SECONDS, len(samples)
-        )
-        words = pieces.heard(transcriber, cache, samples, first, last, is_speech=True, engine_said=engine_said)
-        found = build_turns(words, [stretch.speaker] * len(words), track.name)
-        for turn in found:
-            turn.suggested = stretch.suggested
-        turns += found
-    for done, (start, end) in enumerate(gaps, len(stretches)):
-        count(done, total)
-        first, last = pieces.clip_bounds(start, end, len(samples))
-        words = pieces.heard(transcriber, cache, samples, first, last, is_speech=False, engine_said=engine_said)
-        if words:
-            turns += build_turns(words, assign_speakers(words, stretches), track.name)
+    bounds = [
+        pieces.clip_bounds(stretch.start - STRETCH_PADDING_SECONDS, stretch.end + STRETCH_PADDING_SECONDS, len(samples))
+        for stretch in stretches
+    ]
+    gap_bounds = [pieces.clip_bounds(start, end, len(samples)) for start, end in gaps]
+    engine_said = {} if engine_said is None else engine_said
+    wanted = [(first, last, True) for first, last in bounds] + [(first, last, False) for first, last in gap_bounds]
+    with _HearingAhead(transcriber, cache, samples, wanted, engine_said) as ahead:
+        for done, (stretch, (first, last)) in enumerate(zip(stretches, bounds, strict=True)):
+            count(done, total)
+            ahead.wait(first, last, True)
+            words = pieces.heard(transcriber, cache, samples, first, last, is_speech=True, engine_said=engine_said)
+            found = build_turns(words, [stretch.speaker] * len(words), track.name)
+            for turn in found:
+                turn.suggested = stretch.suggested
+            turns += found
+        for done, (first, last) in enumerate(gap_bounds, len(stretches)):
+            count(done, total)
+            ahead.wait(first, last, False)
+            words = pieces.heard(transcriber, cache, samples, first, last, is_speech=False, engine_said=engine_said)
+            if words:
+                turns += build_turns(words, assign_speakers(words, stretches), track.name)
     if total:
         count(total, total)
     return coalesce_turns(turns)
+
+
+class _HearingAhead:
+    """Gives the speech engine the pieces nothing holds the words of yet, a few at once, ahead of the loop
+    that takes them in order (_transcribe_by_speaker).
+
+    The engine's words for each piece go into `engine_said` (pieces.engine_words), where pieces.heard finds
+    them; `wait` holds the loop until a piece's are there. A piece the cache holds is left to the cache.
+    The engine gives the same words for the same samples whichever thread runs it, so the transcript is the
+    one the loop would have made alone; it only takes less time, as one piece keeps only a few cores busy.
+    """
+
+    def __init__(self, transcriber, cache, samples, wanted, engine_said: dict):
+        from concurrent.futures import Future
+
+        self._pending: dict[tuple, Future] = {}
+        todo = []
+        for key in dict.fromkeys(wanted):
+            first, last, is_speech = key
+            if key in engine_said or last <= first:
+                continue
+            if cache is not None and cache.find(first / MODEL_SAMPLE_RATE, last / MODEL_SAMPLE_RATE, is_speech) is not None:
+                continue
+            todo.append(key)
+        # Named after the thread that asked, as in "MainThread-hear_0".
+        prefix = f"{threading.current_thread().name}-hear"
+        self._pool = ThreadPoolExecutor(PIECES_AT_ONCE, thread_name_prefix=prefix) if len(todo) > 1 else None
+        if self._pool is None:
+            return
+
+        def hear(key):
+            engine_said[key] = pieces.engine_words(transcriber, samples, *key)
+
+        for key in todo:
+            self._pending[key] = self._pool.submit(hear, key)
+
+    def wait(self, first: int, last: int, is_speech: bool) -> None:
+        future = self._pending.pop((first, last, is_speech), None)
+        if future is not None:
+            future.result()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_) -> None:
+        if self._pool is not None:
+            self._pool.shutdown(wait=True, cancel_futures=True)
 
 
 def number_speakers(turns: list[Turn]) -> dict[tuple[str, str], str]:

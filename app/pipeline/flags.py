@@ -3,7 +3,7 @@
 Flags point the reviewer at a passage; they never change the text.
 """
 
-from .align import MIN_SEGMENT_SECONDS
+from .align import MIN_SEGMENT_SECONDS, IntervalIndex
 from .types import SpeakerSegment, Turn
 
 LOW_CONFIDENCE = "low-confidence"
@@ -32,11 +32,20 @@ def flag_turns(
     `diarization` maps a track name to the diarizer's full output for it (the one
     that keeps overlapping speech), with the same speaker labels the turns carry.
     """
+    # Each track's segments in time order, so a turn is compared only with the ones near it.
+    ordered = {}
+    for track, segments in diarization.items():
+        kept = sorted(
+            (s for s in segments if s.end - s.start >= MIN_SEGMENT_SECONDS), key=lambda s: (s.start, s.end)
+        )
+        ordered[track] = (kept, IntervalIndex([(s.start, s.end) for s in kept]))
     for turn in turns:
         flags = []
         if any(word.conf is not None and word.conf < low_confidence_below for word in turn.words):
             flags.append(LOW_CONFIDENCE)
-        if _talked_over(turn, diarization.get(turn.track, [])):
+        segments, index = ordered.get(turn.track, ([], None))
+        near = segments[slice(*index.between(turn.start, turn.end))] if index is not None else []
+        if _talked_over(turn, near):
             flags.append(CROSSTALK)
         if turn.suggested:
             # The voice matches another speaker of the meeting better (voiceprints.py).
