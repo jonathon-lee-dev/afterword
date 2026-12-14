@@ -57,6 +57,7 @@ Every test worth comparing against later goes in here, whatever it measured.
 | `prints-and-speech-pieces-at-once` | After Stop, each speaker's voiceprint is made in its own thread on the one voiceprint model (up to 5 at once), and speech-to-text pieces that nothing holds the words of yet go to the speech model 3 at once, ahead of the loop that takes them in order (run._speaker_prints, run._HearingAhead). The models give the same numbers whichever thread runs them, so the transcript is the same. | Tested 15 Dec 2026 overnight; merged into main. Wait after Stop with the kept worker: hour 9.2 -> 8.2 s, 2-minute board room 6.9 -> 5.4 s, Teams call 3.0 -> 2.9 s; transcripts, times, speakers and voiceprints identical. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: abprof.ps1 -Trees "<main>,<branch>" then sumprof.py. |
 | `interval-lookups` | spoken_segments, speaker_stretches, clean_intervals and flag_turns look only at the intervals near each segment (align.IntervalIndex: intervals sorted by start, with the latest end so far), instead of at every one. The arithmetic is the same, in the same order, so the output is the same. speaker_stretches also runs in the live worker during the meeting. | Tested 15 Dec 2026; merged into main. The four steps on the hour: 0.81 s -> 0.01 s. Wait after Stop with the kept worker: hour 9.6 -> 8.7 s, Teams call 3.3 -> 3.0 s, 2-minute board room within noise; transcripts identical. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: steps_bench.py, then abprof.ps1 and sumprof.py. |
 | `track-copy-from-worker` | The live worker keeps each track as the file holds it (audio.RecordedTrack: the recorder's blocks rounded to the file's 24-bit steps and resampled by the same resampler; digital silence counted, at most 2 hours of sound, about 230 MB an hour). After Stop the pipeline uses it instead of reading the file, when the finished file is 24-bit FLAC holding exactly the frames handed over; otherwise it reads the file as before. | Tested 15 Dec 2026; merged into main. Hour: wait after Stop 10.3 -> 7.3 s (reading 2.2 -> 0.2 s); 2-minute recordings within noise. Transcripts identical, also end to end through the recorder. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: CONVERT24=1 TRY_RECORDED=1 abprof.ps1, sumprof.py; play_rec.py. |
+| `sooner-live-notes` | Live notes that keep closer to the meeting (option B): a one-speaker track looks for a cut every 5 or 10 s instead of every 30 s (pieces.CHECK_SECONDS), and the live worker saves its work and the draft every 5 s instead of 15 s (live.SAVE_EVERY_SECONDS). | Adopted 15 Dec 2026 with cuts every 5 s and saves every 5 s. Accuracy: no loss on the three test recordings (hour 4.23 % word errors with 30 s, 4.18 % with 10 s or 5 s). Delay, real-time playback: on the Teams call the notes ran 13 s behind instead of 31 s (median), first words at 24 s instead of 45 s; in the board room 25 s instead of 29 s, as there the speaker step sets the pace; over 30 minutes of the hour-long board room 34 s instead of 39 s, worst 63 s instead of 162 s. Processor use and memory the same, Stop to done the same or shorter (30 minutes: 8.3 s instead of 13.6 s), transcripts equally accurate. Not yet tried on a real (not synthetic) meeting. |  |
 
 ## Whole pipeline
 
@@ -1600,6 +1601,47 @@ inproc_onnx.py on the live work saved by the playback of the second pass during 
 - Note: About 5 cores were busy with other work before each run.
 - Note: Against 0.2.17's 49 to 52 s on the same PC that day. Pull request 78 made no clear difference at this load.
 
+### Cutting one-speaker tracks sooner, for quicker live notes: accuracy
+
+`2026-12-14-cutting-one-speaker-tracks-sooner-for-quicker-live-notes-accuracy` · 2026-12-14 · 01-teams-call, 02-board-room, 03-board-room-hour · `sooner-live-notes`
+
+acc_cuts.py transcribes each recording's whole microphone track with pieces.PauseCutTranscript (Parakeet v2, the speech detector), looking for a cut every 30 s (the app), 10 s or 5 s, and scores the words against the reference turns of that track with scripts/score.py. The cuts depend only on the sound, so this is the transcript the app would make, live or not.
+
+- cut lengths:
+
+| recording | audio seconds | check seconds | pieces | piece seconds median | piece seconds max | word error percent | errors | reference words | substitutions | deletions | insertions | seconds |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 01-teams-call | 123.2 | 30.0 | 5 | 26.2 | 37.1 | 7.87 | 10 | 127 | 8 | 1 | 1 | 10.2 |
+| 01-teams-call | 123.2 | 10.0 | 10 | 9.8 | 22.4 | 7.87 | 10 | 127 | 8 | 0 | 2 | 7.6 |
+| 01-teams-call | 123.2 | 5.0 | 12 | 7.0 | 14.0 | 7.87 | 10 | 127 | 8 | 1 | 1 | 7.6 |
+| 02-board-room | 112.1 | 30.0 | 3 | 27.2 | 58.2 | 9.15 | 29 | 317 | 9 | 19 | 1 | 18.3 |
+| 02-board-room | 112.1 | 10.0 | 5 | 13.9 | 58.2 | 9.15 | 29 | 317 | 9 | 19 | 1 | 19.2 |
+| 02-board-room | 112.1 | 5.0 | 6 | 13.6 | 58.2 | 9.15 | 29 | 317 | 9 | 19 | 1 | 18.5 |
+| 03-board-room-hour | 3648.9 | 30.0 | 122 | 29.6 | 44.6 | 4.23 | 378 | 8932 | 189 | 148 | 41 | 544.3 |
+| 03-board-room-hour | 3648.9 | 10.0 | 304 | 11.5 | 27.2 | 4.18 | 373 | 8932 | 183 | 148 | 42 | 499.5 |
+| 03-board-room-hour | 3648.9 | 5.0 | 400 | 7.7 | 28.4 | 4.18 | 373 | 8932 | 180 | 153 | 40 | 581.3 |
+
+- Note: The board-room microphone tracks hold several people; only the words are scored. The cut length matters in the app only for tracks known to hold one person, such as the owner's own microphone on a Teams call.
+- Note: Seconds are not comparable: the full unit test suite and other sessions' tests (about 5 cores) ran alongside.
+
+### Cutting sooner and saving more often, for quicker live notes: delay
+
+`2026-12-14-cutting-sooner-and-saving-more-often-for-quicker-live-notes-delay` · 2026-12-14 · 01-teams-call, 02-board-room · `sooner-live-notes`
+
+lag_play.py plays each recording into the live worker in real time through the app's LiveFeed, 0.1 s at a time, once with the app's timings (a cut looked for every 30 s, work and draft saved every 15 s) and once with 5 s and 5 s (trial_worker.py). Twice a second it reads live/draft.json as the recording screen does: 'behind' is the recording's length so far less the end of the draft's last words. At the end the worker finishes the meeting and the transcript is scored.
+
+- playbacks:
+
+| recording | timings | cores busy before | first words shown at s | behind median s | behind p90 s | behind max s | new words shown after median s | worker cores | worker peak mb | stop to done s | word errors percent | wrong speaker percent |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 01-teams-call | app (30 s, 15 s) | 1.3 | 44.5 | 31.3 | 39.8 | 44.3 | 30.3 | 1.102 | 3709 | 4.47 | 3.95 | 0.0 |
+| 01-teams-call | B (5 s, 5 s) | 1.4 | 23.5 | 13.4 | 20.8 | 26.2 | 14.1 | 1.065 | 3650 | 3.37 | 3.95 | 0.0 |
+| 02-board-room | app (30 s, 15 s) | 2.9 | 43.5 | 29.3 | 42.3 | 48.8 | 31.7 | 0.775 | 3506 | 8.38 | 3.79 | 0.0 |
+| 02-board-room | B (5 s, 5 s) | 1.3 | 38.5 | 25.2 | 35.1 | 38.8 | 27.1 | 0.758 | 3510 | 8.37 | 3.79 | 0.0 |
+
+- Note: Code: main at 719ecf3 (0.2.27) with the trial timings set from outside; the app itself is unchanged.
+- Note: About 1.3 to 2.9 cores were busy with other programs before each playback.
+
 ### Speaker prints and speech-to-text pieces several at once after Stop
 
 `2026-12-14-speaker-prints-and-speech-to-text-pieces-several-at-once-after-stop` · 2026-12-14 · 03-board-room-hour, 02-board-room, 01-teams-call · `prints-and-speech-pieces-at-once`
@@ -1649,6 +1691,22 @@ steps_bench.py: each step on the hour's real segments (1253 segments, 1234 speec
 - steps on hour s: main {"spoken_segments": 0.567, "speaker_stretches": 0.105, "clean_intervals_all_speakers": 0.034, "flag_turns": 0.102}; change {"spoken_segments": 0.002, "speaker_stretches": 0.003, "clean_intervals_all_speakers": 0.002, "flag_turns": 0.002}; outputs identical True
 - Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
 - Note: 02-board-room: within noise (one 6.8 s run of the change).
+
+### Cutting sooner and saving more often, for quicker live notes: delay over 30 minutes
+
+`2026-12-14-cutting-sooner-and-saving-more-often-for-quicker-live-notes-delay-over-30-minutes` · 2026-12-14 · 03-board-room-hour (first 30 min) · `sooner-live-notes`
+
+As the delay test of 14 Dec, on a longer meeting: lag_play.py plays the first 30 minutes of the hour-long board room (cut in a pause at 1,802 s by make_part.py, its reference cut to match) into the live worker in real time, once with the app's timings (30 s, 15 s) and once with B (5 s, 5 s). It checks whether saving every 5 s costs more as the meeting grows.
+
+- playbacks:
+
+| recording | timings | cores busy before | first words shown at s | behind median s | behind p90 s | behind max s | new words shown after median s | worker cores | worker peak mb | stop to done s | word errors percent | wrong speaker percent |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 03-board-room-30min (first 1,802 s of 03-board-room-hour) | app (30 s, 15 s) | 7.9 | 32.5 | 39.1 | 56.8 | 161.7 | 34.9 | 1.149 | 3969 | 13.61 | 2.55 | 0.34 |
+| 03-board-room-30min (first 1,802 s of 03-board-room-hour) | B (5 s, 5 s) | 5.6 | 38.5 | 33.9 | 45.7 | 62.8 | 30.1 | 1.145 | 3950 | 8.26 | 2.55 | 0.34 |
+
+- Note: Code: main at 53d03de (0.2.29, with PR #91) and the trial timings set from outside; the app itself unchanged.
+- Note: Other programs kept 7.9 cores busy before the first playback and 5.6 before the second, so the processor was shared in both.
 
 ### The live worker's copy of each track instead of reading the files after Stop
 
