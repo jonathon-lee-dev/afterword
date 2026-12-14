@@ -55,7 +55,7 @@ Every test worth comparing against later goes in here, whatever it measured.
 | `second-pass-during-meeting` | The live worker makes the second speaker pass during the meeting: as soon as the first pass has met everyone it has heard, from the memory of voices then, starting again whenever someone new is met, and keeping the sound from the start (up to 30 minutes) for it. Once it has caught up, the pieces to transcribe and print follow its labels. The pipeline uses it if nobody new was met after it started (nemotron.SecondPass, <track>.second.npz). | The default from version 0.2.24. Tested 14 Dec 2026 and merged the same day (pull request 74). Wait after Stop, worker kept: hour 19.8 s against 49.2 s (speaker step 0.8 s); 2-minute board room 8.0 s against 10.4 s; Teams call 4.0 s against 5.6 s. Scores unchanged (268/269, 12, 13 word errors; 15, 0, 0 wrong-speaker words). The worker uses about 1 core during an hour's meeting instead of 0.7. | From version 0.2.24, with the scripts in test-data/benchmark-runs/2026-12-14-five-more-speed-ideas/scripts: play_keep.py and snap_exp.py there. |
 | `draft-transcript-at-stop` | The live worker saves a draft of the transcript (live/draft.json) every time it saves, and at Stop: the words found so far, under the speakers of the first speaker pass. The page of a meeting being processed shows it under the progress card, updated as it changes. | The default from version 0.2.24. Tested 14 Dec 2026 and merged the same day (pull request 79). Ready 0.02 to 0.6 s after Stop. Holds 99.5 % of the hour's final words (97.4 % under the same speaker), 97.5 % of the Teams call's (99.0 %), 72 % of the 2-minute board room's (99.1 %), where the worker was 35 s behind. Making it takes 0.25 s on the hour. | From version 0.2.24, with the scripts in test-data/benchmark-runs/2026-12-14-five-more-speed-ideas/scripts: draft_check.py there. |
 | `prints-and-speech-pieces-at-once` | After Stop, each speaker's voiceprint is made in its own thread on the one voiceprint model (up to 5 at once), and speech-to-text pieces that nothing holds the words of yet go to the speech model 3 at once, ahead of the loop that takes them in order (run._speaker_prints, run._HearingAhead). The models give the same numbers whichever thread runs them, so the transcript is the same. | Tested 15 Dec 2026 overnight; merged into main. Wait after Stop with the kept worker: hour 9.2 -> 8.2 s, 2-minute board room 6.9 -> 5.4 s, Teams call 3.0 -> 2.9 s; transcripts, times, speakers and voiceprints identical. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: abprof.ps1 -Trees "<main>,<branch>" then sumprof.py. |
-| `sooner-live-notes` | Live notes that keep closer to the meeting (option B): a one-speaker track looks for a cut every 5 or 10 s instead of every 30 s (pieces.CHECK_SECONDS), and the live worker saves its work and the draft every 5 s instead of 15 s (live.SAVE_EVERY_SECONDS). | Trial, 14 Dec 2026, not built into the app. Accuracy: no loss on the three test recordings (hour 4.23 % word errors with 30 s, 4.18 % with 10 s or 5 s). Delay, real-time playback: on the Teams call the notes ran 13 s behind instead of 31 s (median), first words at 24 s instead of 45 s, same transcript and processor use; in the board room 25 s instead of 29 s, as there the speaker step sets the pace. Not yet played: the hour, and a real (not synthetic) meeting. |  |
+| `sooner-live-notes` | Live notes that keep closer to the meeting (option B): a one-speaker track looks for a cut every 5 or 10 s instead of every 30 s (pieces.CHECK_SECONDS), and the live worker saves its work and the draft every 5 s instead of 15 s (live.SAVE_EVERY_SECONDS). | Adopted 15 Dec 2026 with cuts every 5 s and saves every 5 s. Accuracy: no loss on the three test recordings (hour 4.23 % word errors with 30 s, 4.18 % with 10 s or 5 s). Delay, real-time playback: on the Teams call the notes ran 13 s behind instead of 31 s (median), first words at 24 s instead of 45 s; in the board room 25 s instead of 29 s, as there the speaker step sets the pace; over 30 minutes of the hour-long board room 34 s instead of 39 s, worst 63 s instead of 162 s. Processor use and memory the same, Stop to done the same or shorter (30 minutes: 8.3 s instead of 13.6 s), transcripts equally accurate. Not yet tried on a real (not synthetic) meeting. |  |
 
 ## Whole pipeline
 
@@ -1666,6 +1666,22 @@ scripts/profile_kept.py (models loaded as the kept live worker has them, on the 
 - microbench 5 prints s: one by one 3.3; five at once 1.55
 - microbench 11 tail pieces s: one by one 3.3; three at once 1.93
 - Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
+
+### Cutting sooner and saving more often, for quicker live notes: delay over 30 minutes
+
+`2026-12-14-cutting-sooner-and-saving-more-often-for-quicker-live-notes-delay-over-30-minutes` · 2026-12-14 · 03-board-room-hour (first 30 min) · `sooner-live-notes`
+
+As the delay test of 14 Dec, on a longer meeting: lag_play.py plays the first 30 minutes of the hour-long board room (cut in a pause at 1,802 s by make_part.py, its reference cut to match) into the live worker in real time, once with the app's timings (30 s, 15 s) and once with B (5 s, 5 s). It checks whether saving every 5 s costs more as the meeting grows.
+
+- playbacks:
+
+| recording | timings | cores busy before | first words shown at s | behind median s | behind p90 s | behind max s | new words shown after median s | worker cores | worker peak mb | stop to done s | word errors percent | wrong speaker percent |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 03-board-room-30min (first 1,802 s of 03-board-room-hour) | app (30 s, 15 s) | 7.9 | 32.5 | 39.1 | 56.8 | 161.7 | 34.9 | 1.149 | 3969 | 13.61 | 2.55 | 0.34 |
+| 03-board-room-30min (first 1,802 s of 03-board-room-hour) | B (5 s, 5 s) | 5.6 | 38.5 | 33.9 | 45.7 | 62.8 | 30.1 | 1.145 | 3950 | 8.26 | 2.55 | 0.34 |
+
+- Note: Code: main at 53d03de (0.2.29, with PR #91) and the trial timings set from outside; the app itself unchanged.
+- Note: Other programs kept 7.9 cores busy before the first playback and 5.6 before the second, so the processor was shared in both.
 
 ## Notes on runs
 
