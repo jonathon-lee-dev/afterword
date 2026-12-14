@@ -4,6 +4,7 @@ import json
 import time
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -232,16 +233,20 @@ def run(
     if fast_voiceprints is None:
         fast_voiceprints = True
 
-    # 1. Read the tracks.
+    # 1. Read the tracks, both at once. They are the meeting's own recording, so one cut short
+    #    by a crash is mended in place.
     tracks = {}
     track_meta: dict[str, dict] = {}
-    for name, filename in TRACK_FILES.items():
-        path = folder / filename
-        if not path.is_file():
+    found = {name: folder / filename for name, filename in TRACK_FILES.items() if (folder / filename).is_file()}
+    for name in found:
+        progress(stage="load", track=name)
+    with ThreadPoolExecutor(max(len(found), 1), thread_name_prefix="load") as pool:
+        read = {name: pool.submit(load_track, path, name, repair_unfinished=True) for name, path in found.items()}
+    for name in TRACK_FILES:
+        if name not in read:
             track_meta[name] = {"status": "missing"}
             continue
-        progress(stage="load", track=name)
-        track = load_track(path, name, repair_unfinished=True)  # the meeting's own recording: mended in place after a crash
+        track = read[name].result()
         peak = None if track.peak_dbfs == float("-inf") else round(track.peak_dbfs, 1)
         track_meta[name] = {"status": "processed", "duration": round(track.duration, 2), "peak_dbfs": peak}
         if track.is_silent:
