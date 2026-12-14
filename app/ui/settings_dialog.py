@@ -1,7 +1,8 @@
-"""Settings, on five pages chosen from a list down the left: General (the owner's name, starting at login,
+"""Settings, on six pages chosen from a list down the left: General (the owner's name, starting at login,
 checking for a newer version), Recording (Teams meeting detection, processing during the meeting), Names and
-vocabulary (the vocabulary list, the naming thresholds), Microsoft 365 (the calendar, Teams transcripts) and the
-AI service for summaries and corrections. The saved voices are on the People page."""
+vocabulary (the vocabulary list, the naming thresholds), Processing server (making transcripts on the
+organisation's server), Microsoft 365 (the calendar, Teams transcripts) and the AI service for summaries and
+corrections. The saved voices are on the People page."""
 
 from PySide6.QtCore import QSize, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
@@ -28,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import __version__, ai, autostart, corrections, summary, updates
+from app import __version__, ai, autostart, corrections, remote, summary, updates
 from app.capture import teams
 from app import graph_calendar
 from app.capture.live_feed import LIVE_SETTING
@@ -90,6 +91,33 @@ class _SignInWorker(QThread):
             self.done.emit(error)
         except Exception as error:  # noqa: BLE001 - shown to the user instead of closing the app
             self.done.emit(graph_calendar.CalendarError(f"Signing in did not work ({type(error).__name__}: {error})."))
+
+
+class _ServerTestWorker(QThread):
+    """Asks the processing server how it is (remote.check_server), off the window's thread."""
+
+    done = Signal(object)  # its health answer, or a ServerError
+
+    def __init__(self, client: remote.Client, parent=None):
+        super().__init__(parent)
+        self._client = client
+
+    def run(self) -> None:
+        try:
+            self.done.emit(remote.check_server(self._client))
+        except remote.ServerError as error:
+            self.done.emit(error)
+        except Exception as error:  # noqa: BLE001 - shown to the user instead of closing the app
+            self.done.emit(remote.ServerError(f"The server could not be asked ({type(error).__name__}: {error})."))
+
+
+def server_message(result) -> str:
+    """What testing the processing server found, in words for the user."""
+    if isinstance(result, remote.ServerError):
+        return str(result)
+    waiting = int(result.get("queued", 0)) + int(result.get("running", 0))
+    busy = "nothing is being processed" if not waiting else f"{waiting} meeting{'' if waiting == 1 else 's'} being processed or waiting"
+    return f"Connected to the processing server (Afterword {result.get('version', '?')}): {busy}."
 
 
 class _ClickableLabel(QLabel):
@@ -305,6 +333,65 @@ class SettingsDialog(QDialog):
         self._service.currentIndexChanged.connect(self._service_changed)
         self._show_service()
 
+        # The processing server (app/remote.py): off unless chosen
+        self._server_worker: _ServerTestWorker | None = None
+        self._where = theme.DropDown()
+        self._where.setAccessibleName("Where meetings are processed")
+        self._where.addItem("On this laptop", remote.LAPTOP)
+        self._where.addItem("On my organisation's processing server", remote.SERVER)
+        self._where.setCurrentIndex(self._where.findData(remote.SERVER if remote.use_server(db) else remote.LAPTOP))
+        self._server_address = QLineEdit(remote.address(db))
+        self._server_address.setPlaceholderText("https://… , as your IT team gives it")
+        self._server_address.setAccessibleName("The processing server's web address")
+        self._server_key = QLineEdit()
+        self._server_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self._server_key.setAccessibleName("This laptop's key for the processing server")
+        self._server_fingerprint = QLineEdit(db.get_setting(remote.FINGERPRINT_SETTING, "") or "")
+        self._server_fingerprint.setPlaceholderText("Only if your IT team gives one")
+        self._server_fingerprint.setAccessibleName("The server certificate's fingerprint")
+        self._server_fallback = theme.DropDown()
+        self._server_fallback.setAccessibleName("When the processing server cannot be reached")
+        self._server_fallback.addItem("Process the meeting on this laptop", remote.LAPTOP)
+        self._server_fallback.addItem("Wait, and send it when the server answers", remote.WAIT)
+        self._server_fallback.setCurrentIndex(self._server_fallback.findData(remote.fallback(db)))
+        server_form = QFormLayout()
+        server_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        server_form.setHorizontalSpacing(12)
+        server_form.setVerticalSpacing(8)
+        server_form.addRow("Process meetings", self._where)
+        server_form.addRow("Server address", self._server_address)
+        server_form.addRow("Key", self._server_key)
+        server_form.addRow("Certificate fingerprint", self._server_fingerprint)
+        server_form.addRow("If it cannot be reached", self._server_fallback)
+        self._test_server = QPushButton("Test connection")
+        self._test_server.clicked.connect(self._start_server_test)
+        self._remove_server_key = QPushButton("Remove key")
+        self._remove_server_key.clicked.connect(self._do_remove_server_key)
+        server_buttons = FlowLayout()
+        server_buttons.addWidget(self._test_server)
+        server_buttons.addWidget(self._remove_server_key)
+        self._server_status = QLabel()
+        self._server_status.setWordWrap(True)
+        server_section = self._section(
+            "Processing server (optional)",
+            self._note(
+                "Afterword works without this. If your organisation runs an Afterword processing server, meetings "
+                "can be turned into transcripts there, which leaves this laptop free. The recording is still made "
+                "and kept on this laptop. When a meeting ends, its recording, attendee names, vocabulary and saved "
+                "voiceprints are sent to the server, encrypted, and the server deletes them once the transcript "
+                "is back. Your IT team gives you the address and this laptop's key."
+            ),
+            server_form,
+            server_buttons,
+            self._server_status,
+            self._note(
+                "Recording never depends on the server. If it cannot be reached, because it is off or you are away "
+                "from the office, the meeting is processed here as before, or waits for the server, as chosen above. "
+                "Processing here needs the models that the normal install includes."
+            ),
+        )
+        self._show_server_status()
+
         # Starting at login (Windows only)
         self._at_login = QCheckBox()
         self._at_login.setChecked(autostart.is_on())
@@ -407,10 +494,12 @@ class SettingsDialog(QDialog):
             ("General", "user", "Your name, starting up, and updates.", (owner_section, login_section, updates_section)),
             ("Recording", "mic", "Teams meetings, and how meetings are processed.", (detect_section, live_section)),
             ("Names and vocabulary", "said", "Words the app gets wrong, and when voices are named.", (vocabulary_section, naming_section)),
+            ("Processing server", "server", "Optional. Make transcripts on your organisation's server.", (server_section,)),
             ("Microsoft 365", "calendar", "Optional. The people invited to a meeting, and Teams transcripts.", (calendar_section,)),
             ("AI service", "sparkle", "Optional. Summaries and suggested corrections.", (summary_section,)),
         )
         self._ai_page = len(pages) - 1
+        self._server_page = [page[0] for page in pages].index("Processing server")
         self._nav = QListWidget()
         self._nav.setObjectName("settings_nav")
         self._nav.setAccessibleName("Settings pages")
@@ -628,7 +717,82 @@ class SettingsDialog(QDialog):
             self._sign_in_worker.done.disconnect()
         if self._ai_worker is not None and self._ai_worker.isRunning():
             self._ai_worker.done.disconnect()
+        if self._server_worker is not None and self._server_worker.isRunning():
+            self._server_worker.done.disconnect()
         super().done(result)
+
+    # The processing server
+
+    def _show_server_status(self, status: str | None = None) -> None:
+        saved = remote.has_key(app_data_dir())
+        self._server_key.setPlaceholderText(
+            "A key is saved. Paste a new one here to replace it." if saved else "Paste this laptop's key (it starts with aw_)"
+        )
+        self._remove_server_key.setEnabled(saved)
+        self._server_status.setText(
+            status or ("A key is saved, encrypted for your Windows account." if saved else "No key is saved for the processing server.")
+        )
+
+    def _server_client(self) -> remote.Client:
+        """A client for what is typed now. Raises ServerError, in words for the user, when something is missing."""
+        address = self._server_address.text().strip()
+        problem = remote.address_problem(address)
+        if problem:
+            raise remote.ServerError(problem)
+        # A saved key only goes to the address it was saved for: typing a new address does not send it there.
+        key = self._server_key.text().strip() or remote.saved_key(self._db, app_data_dir(), address)
+        if not key:
+            if remote.has_key(app_data_dir()):
+                raise remote.ServerError("The saved key is for another server address, so it is not sent to this one. Paste the key for this address.")
+            raise remote.ServerError("Paste this laptop's key first. Your IT team makes one for each laptop.")
+        try:
+            fingerprint = remote.normal_fingerprint(self._server_fingerprint.text())
+        except ValueError as error:
+            raise remote.ServerError(str(error)) from None
+        return remote.Client(address, key, fingerprint)
+
+    def _start_server_test(self) -> None:
+        try:
+            client = self._server_client()
+        except remote.ServerError as error:
+            self._server_status.setText(str(error))
+            return
+        self._test_server.setEnabled(False)
+        self._server_status.setText("Asking the processing server…")
+        self._server_worker = _ServerTestWorker(client, self)
+        self._server_worker.done.connect(self._server_test_done)
+        self._server_worker.start()
+
+    def _server_test_done(self, result) -> None:
+        self._test_server.setEnabled(True)
+        self._server_status.setText(server_message(result))
+
+    def _do_remove_server_key(self) -> None:
+        remote.forget_key(self._db, app_data_dir())
+        self._server_key.clear()
+        self._show_server_status("The key is removed.")
+
+    def _server_agreed(self) -> bool:
+        """Processing on the server needs its address and a key; a fingerprint, if typed, must be one."""
+        try:
+            remote.normal_fingerprint(self._server_fingerprint.text())
+            if self._where.currentData() == remote.SERVER:
+                self._server_client()
+        except (ValueError, remote.ServerError) as error:
+            self._show_page(self._server_page)  # the setting that needs attention is in view behind the message
+            QMessageBox.warning(self, "Processing server", f"To use the processing server: {error}")
+            return False
+        return True
+
+    def _save_server_settings(self) -> None:
+        address = self._server_address.text().strip()
+        key = self._server_key.text().strip()
+        if key:
+            remote.save_key(self._db, app_data_dir(), key, address)
+        self._db.set_setting(remote.WHERE_SETTING, self._where.currentData())
+        self._db.set_setting(remote.ADDRESS_SETTING, address)
+        self._db.set_setting(remote.FINGERPRINT_SETTING, remote.normal_fingerprint(self._server_fingerprint.text()) or "")
+        self._db.set_setting(remote.FALLBACK_SETTING, self._server_fallback.currentData())
 
     # The AI service
 
@@ -778,7 +942,7 @@ class SettingsDialog(QDialog):
         summary.set_prompt(self._db, self._prompt.text())
 
     def accept(self) -> None:
-        if not self._ai_agreed():
+        if not self._ai_agreed() or not self._server_agreed():
             return
         name = self._owner.text().strip()
         if name:
@@ -788,6 +952,7 @@ class SettingsDialog(QDialog):
         self._db.set_setting(LIVE_SETTING, "1" if self._live.isChecked() else "0")
         self._save_calendar_settings()
         self._save_ai_settings()
+        self._save_server_settings()
         self._db.set_setting(ENGINE_SETTING, "parakeet-int8" if self._int8.isChecked() else DEFAULT_ENGINE)
         self._db.set_setting(DIARIZER_SETTING, DEFAULT_DIARIZER if self._nemotron.isChecked() else "pyannote")
         self._db.set_setting(FAST_SETTING, "1" if self._fast_prints.isChecked() else "0")

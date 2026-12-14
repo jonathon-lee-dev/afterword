@@ -1,0 +1,9 @@
+# Only what server/Dockerfile copies is needed; keep recordings, models and the venv out of the build.
+*
+!pyproject.toml
+!uv.lock
+!app/
+!server/
+!scripts/setup_models.py
+!scripts/model_hashes.json
+**/__pycache__
