@@ -3,6 +3,10 @@
 Clicking such a meeting opens this page rather than doing nothing: it says which meeting it is, where
 it has got to and roughly how long is left. The transcript replaces it as soon as it is ready.
 
+While it is processed, the page lists the steps (processing.STEPS): each one ticked as it is done, with
+the time it took, and a bar under the one under way. The bar fills where the pipeline says how much of
+the step is done (speech to text, and the check of the voices), and slides where it cannot.
+
 Below that is the draft the live worker made while the meeting was recorded (pieces.save_draft): what
 was said, by speakers numbered as the first speaker pass heard them. Who said what can still change,
 and the last moments of the meeting are not in it yet.
@@ -12,14 +16,16 @@ import json
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QTextBrowser, QVBoxLayout, QWidget
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QPainter, QPen
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QTextBrowser, QVBoxLayout, QWidget
 
 from app.pipeline.pieces import DRAFT_FILE, load_draft
 from app.store.paths import LIVE_DIR, MEETING_JSON
 
+from . import theme
 from .process_dialog import length_text
-from .processing import estimate_text, recording_seconds
+from .processing import STEPS, TRACK_NAMES, Steps, draft_lines, estimate_text, recording_seconds
 from .transcript_view import meeting_title
 from .widgets import BusyBar, FlowLayout
 
@@ -48,6 +54,144 @@ STATES = {
         "The recording is kept. Click the meeting in the list to try again.",
     ),
 }
+
+
+def duration_text(seconds: float) -> str:
+    """How long a step took: "4 s", "1 min 05 s"."""
+    seconds = int(seconds)
+    return f"{seconds} s" if seconds < 60 else f"{seconds // 60} min {seconds % 60:02d} s"
+
+
+def _round_pen(colour_name: str) -> QPen:
+    pen = QPen(theme.colour(colour_name), 2)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    return pen
+
+
+class StepMark(QWidget):
+    """The round mark before a step: ticked when done, an open ring while under way, a plain ring
+    for one to come, and a ring with a dash for one this meeting did not need."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.state = "to do"
+        self.setFixedSize(18, 18)
+
+    def set_state(self, state: str) -> None:
+        if state != self.state:
+            self.state = state
+            self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        ring = QRectF(2, 2, 14, 14)
+        if self.state == "done":
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(theme.colour("ok_ink"))
+            painter.drawEllipse(ring)
+            painter.setPen(_round_pen("panel"))
+            painter.drawPolyline([QPointF(5.5, 9), QPointF(8, 11.5), QPointF(12.5, 6.5)])
+            return
+        if self.state == "now":
+            painter.setPen(_round_pen("accent"))
+            painter.drawArc(ring, 90 * 16, -300 * 16)
+            return
+        painter.setPen(QPen(theme.colour("line"), 2))
+        painter.drawEllipse(ring)
+        if self.state == "skipped":
+            painter.setPen(_round_pen("faint"))
+            painter.drawLine(QPointF(6, 9), QPointF(12, 9))
+
+
+class FillBar(QWidget):
+    """A thin bar filled to a fraction: as BusyBar, for work that can say how much is done."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.fraction = 0.0
+        self.setFixedHeight(6)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set_fraction(self, fraction: float) -> None:
+        fraction = max(0.0, min(1.0, fraction))
+        if fraction != self.fraction:
+            self.fraction = fraction
+            self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        track = QRectF(self.rect())
+        painter.setBrush(theme.colour("line"))
+        painter.drawRoundedRect(track, 3, 3)
+        if self.fraction > 0:
+            painter.setBrush(theme.colour("accent"))
+            painter.drawRoundedRect(QRectF(0, 0, max(track.height(), track.width() * self.fraction), track.height()), 3, 3)
+
+
+class StepList(QWidget):
+    """The processing steps as a checklist (processing.STEPS), drawn from a processing.Steps."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        grid = QGridLayout(self)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(6)
+        grid.setColumnStretch(1, 1)
+        self.rows = []
+        for index, (name, _) in enumerate(STEPS):
+            mark = StepMark()
+            label = QLabel(name)
+            label.setWordWrap(True)
+            took = QLabel()
+            took.setProperty("role", "small")
+            took.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            busy, fill = BusyBar(), FillBar()
+            count = QLabel()
+            count.setProperty("role", "small")
+            under = QWidget()
+            under_layout = QVBoxLayout(under)
+            under_layout.setContentsMargins(0, 0, 0, 4)
+            under_layout.setSpacing(4)
+            for widget in (busy, fill, count):
+                under_layout.addWidget(widget)
+            grid.addWidget(mark, 2 * index, 0, Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(label, 2 * index, 1)
+            grid.addWidget(took, 2 * index, 2)
+            grid.addWidget(under, 2 * index + 1, 1, 1, 2)
+            self.rows.append({"mark": mark, "label": label, "took": took, "under": under, "busy": busy, "fill": fill, "count": count})
+        self._roles = [None] * len(STEPS)
+
+    def show_steps(self, steps: Steps) -> None:
+        for index, row in enumerate(self.rows):
+            state = steps.state(index)
+            row["mark"].set_state(state)
+            role = {"now": "strong", "done": ""}.get(state, "muted")
+            if role != self._roles[index]:
+                self._roles[index] = role
+                theme.restyle(row["label"], role=role)
+            seconds = steps.seconds(index)
+            if state == "skipped":
+                row["took"].setText("Not needed")
+            else:
+                row["took"].setText(duration_text(seconds) if seconds is not None else "")
+            row["under"].setVisible(state == "now")
+            if state != "now":
+                continue
+            fraction = steps.fraction()
+            row["busy"].setVisible(fraction is None)
+            row["fill"].setVisible(fraction is not None)
+            if fraction is not None:
+                row["fill"].set_fraction(fraction)
+            if steps.count is not None:
+                track, done, of = steps.count
+                where = TRACK_NAMES.get(track, "")
+                row["count"].setText(f"{where}: {done:,} of {of:,}" if where else f"{done:,} of {of:,}")
+            row["count"].setVisible(steps.count is not None)
 
 
 class PendingView(QWidget):
@@ -79,22 +223,22 @@ class PendingView(QWidget):
         self.heading = QLabel()
         self.heading.setProperty("role", "strong")
         self.explanation = QLabel()
-        self.stage = QLabel()
+        self.steps = StepList()
+        self._steps: Steps | None = None
         self.timing = QLabel()
         self.timing.setProperty("role", "small")
-        self._busy = BusyBar()
         card = QFrame()
         card.setObjectName("card")
         card.setMaximumWidth(_CARD_WIDTH)
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(18, 16, 18, 16)
         card_layout.setSpacing(10)
-        for label in (self.heading, self.explanation, self.stage, self.timing):
+        for label in (self.heading, self.explanation, self.timing):
             label.setWordWrap(True)
         card_layout.addWidget(self.heading)
         card_layout.addWidget(self.explanation)
-        card_layout.addWidget(self.stage)
-        card_layout.addWidget(self._busy)
+        card_layout.addSpacing(4)
+        card_layout.addWidget(self.steps)
         card_layout.addWidget(self.timing)
 
         self.draft_heading = QLabel("So far")
@@ -132,9 +276,9 @@ class PendingView(QWidget):
     def folder(self) -> str | None:
         return self._folder
 
-    def open(self, folder: str, state: str, began: float | None = None, stage: str = "") -> None:
+    def open(self, folder: str, state: str, began: float | None = None, steps: Steps | None = None) -> None:
         """Show this meeting. `state` is "processing", "waiting" or "failed"; `began` is when processing started
-        (time.monotonic()), and `stage` what it is doing now, both only while it is processing."""
+        (time.monotonic()), and `steps` how far it has got (processing.Steps), both only while it is processing."""
         self._folder = folder
         path = Path(folder)
         meeting_path = path / MEETING_JSON
@@ -149,26 +293,27 @@ class PendingView(QWidget):
         self._owner = meeting.get("owner") or "You"
         self._draft_stamp = None
         self._show_draft()
-        self.set_state(state, began, stage)
+        self.set_state(state, began, steps)
 
-    def set_state(self, state: str, began: float | None = None, stage: str = "") -> None:
+    def set_state(self, state: str, began: float | None = None, steps: Steps | None = None) -> None:
         self._state = state
         self._began = began if state == "processing" else None
+        self._steps = steps if state == "processing" else None
         heading, explanation = STATES.get(state, STATES["waiting"])
         self.heading.setText(heading)
         self.explanation.setText(explanation)
-        self.set_stage(stage)
-        self._busy.setVisible(state == "processing")
+        self.steps.setVisible(self._steps is not None)
+        self.show_steps()
         if self._began is not None:
             self._timer.start()
         else:
             self._timer.stop()
         self._tick()
 
-    def set_stage(self, stage: str) -> None:
-        """What the processing is doing now, as the sidebar's panel says it."""
-        self.stage.setText(stage if self._state == "processing" else "")
-        self.stage.setVisible(bool(self.stage.text()))
+    def show_steps(self) -> None:
+        """Bring the checklist up to date with the processing's latest report."""
+        if self._steps is not None:
+            self.steps.show_steps(self._steps)
 
     def _show_draft(self) -> None:
         """Show the worker's draft, when there is one and it has changed since it was last shown."""
@@ -193,6 +338,7 @@ class PendingView(QWidget):
 
     def _tick(self) -> None:
         self._show_draft()
+        self.show_steps()  # the time the step under way has taken so far
         length = f"The recording is {length_text(self._seconds)} long. " if self._seconds else ""
         if self._began is not None:
             seconds = int(time.monotonic() - self._began)
@@ -213,19 +359,3 @@ class PendingView(QWidget):
         if self._began is not None:
             self._timer.start()
             self._tick()
-
-
-def draft_lines(turns: list[dict], owner: str) -> list[str]:
-    """One line per turn: its time, its speaker, numbered in the order they first speak, and its words."""
-    numbers: dict[tuple[str, str], int] = {}
-    lines = []
-    for turn in turns:
-        key = (turn["track"], turn["speaker"])
-        if turn["speaker"] == "OWNER":
-            who = owner
-        else:
-            who = f"Speaker {numbers.setdefault(key, len(numbers) + 1)}"
-        seconds = int(turn["start"])
-        when = f"{seconds // 3600}:{seconds // 60 % 60:02d}:{seconds % 60:02d}" if seconds >= 3600 else f"{seconds // 60}:{seconds % 60:02d}"
-        lines.append(f"{when}  {who}: {turn['text']}")
-    return lines

@@ -59,7 +59,7 @@ It also appears as **Afterword** in Task Manager's **Startup apps** list, where 
 4. For a Teams call, check **Computer sound from**. It must be the device you hear Teams through. If you use a headset, pick the headset.
 5. Optional: type the attendees' names, one per line. They become one-click choices later.
 6. Click **Record**. Recording starts at once.
-7. Leave the app running during the meeting. The clock counts up, and the two level traces above it should move when people talk.
+7. Leave the app running during the meeting. The clock counts up, and the two level traces above it should move when people talk. **Live notes** under the form show what has been said so far. The words appear a little after they are said, a few sentences at a time, and the note above them says how far behind they are. They are a draft: who said what can still change, and names are added after the meeting.
 8. Click **Stop** at the end. Processing starts at once; nothing is asked. If more than 8 people spoke in the room, or a Teams call had only one other person, you can click **Process again** on the transcript afterwards and enter the number of speakers (see [Check the transcript](#check-the-transcript)).
 
 ### Teams meetings are noticed for you
@@ -102,7 +102,7 @@ Then, in Afterword, open **Settings**. Under **Microsoft 365 (optional)**, paste
 
 The app works through the recording by itself. This takes up to half as long as the meeting did, so an hour-long meeting needs up to half an hour. You can keep using the laptop, and you can record another meeting or check an earlier transcript in the meantime.
 
-A **Processing** panel under the list of meetings shows which step it is on and which meetings are waiting. The transcript opens when it is ready.
+A **Processing** panel under the list of meetings shows which step it is on and which meetings are waiting. Click the meeting in the list to see every step: each is ticked when done, with the time it took, and the step under way has a bar. Where the app can count the work, such as turning speech into text, the bar fills and shows how many parts are done. The transcript opens when it is ready.
 
 ![The transcript screen](images/transcript.png)
 
@@ -222,7 +222,7 @@ Click **Settings** at the bottom left.
 - **Teams meetings.** Untick the box if you do not want the app to offer to record when a Teams meeting starts.
 - **Microsoft 365 (optional).** Sign in to have the attendees filled in from your calendar, and voices matched against the invited people first. A second box names the people on a Teams call from Teams' own transcript (see above).
 - **Processing.** Four boxes choose how a meeting is turned into a transcript. The first, second and fourth are ticked to begin with, and each can be changed at any time:
-  - **Start on the transcript while the meeting is still being recorded.** Untick it if calls stutter while you record: the app then does all the work after the meeting.
+  - **Start on the transcript while the meeting is still being recorded.** Untick it if calls stutter while you record: the app then does all the work after the meeting, and there are no live notes.
   - **Separate the speakers with the newer model (Nemotron).** Untick it to go back to the earlier model, pyannote, which is slower.
   - **Use the smaller speech model (8-bit).** It needs less memory. Its words differ from the full model's in a few places.
   - **Use the faster voiceprint check.** Untick it to make every voiceprint after the meeting, the earlier way.

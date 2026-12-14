@@ -908,18 +908,18 @@ class MainWindow(QMainWindow):
         self.refresh_meetings()
         self._show_view(self.pending_view)
 
-    def _pending_state(self, folder: str) -> tuple[str, float | None, str]:
-        """(state, when processing began, what it is doing now) for the pending page."""
+    def _pending_state(self, folder: str) -> tuple:
+        """(state, when processing began, how far it has got: processing.Steps) for the pending page."""
         if folder == self._processing_folder and self.processing_view.is_running:
-            return "processing", self.processing_view.began, self.processing_view.stage
-        return "waiting", None, ""
+            return "processing", self.processing_view.began, self.processing_view.steps
+        return "waiting", None, None
 
     def _showing_pending(self, folder: str) -> bool:
         return self._stack.currentWidget() is self.pending_view and self.pending_view.folder == folder
 
     def _processing_progress(self, stage: str) -> None:
         if self._processing_folder and self._showing_pending(self._processing_folder):
-            self.pending_view.set_stage(stage)
+            self.pending_view.show_steps()
 
     def show_people(self) -> None:
         """Open the People page: who the app knows, and their saved voices."""
