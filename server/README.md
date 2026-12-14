@@ -19,10 +19,10 @@ Put the data folder on an encrypted disk.
 
 - **A Linux host for the container.** On Windows Server, use a Linux virtual machine under Hyper-V (simplest), or WSL 2 with Docker inside it. Docker on Windows Server runs Windows containers by default, and this is a Linux image.
 - **Memory and processor.** Each meeting being processed uses all of about 6 CPU cores while it runs, and up to about 5 GB of memory (4.7 GB measured), so allow 6 GB. On a six-core desktop processor, a one-hour meeting takes about 8 to 9 minutes. No server has been timed yet. Set `AFTERWORD_SERVER_WORKERS` to the number of meetings to process at once; others wait their turn.
-- **Disk.** Allow about 15 GB for the image and models (not yet measured). Each meeting in progress adds a few hundred MB per hour of recording, briefly.
+- **Disk.** Allow about 20 GB: the image is 10.7 GB and the models 6.3 GB (measured on 0.2.30). Each meeting in progress adds a few hundred MB per hour of recording, briefly.
 - **The models**, as installed for the laptops (next section).
 - **An HTTPS certificate** that the laptops trust (below).
-- **Port 8443** open to the laptops, and only to them. The server needs no outbound internet access.
+- **Port 8443** open to the laptops, and only to them. The server needs no outbound internet access, so it is safest to block it. (One speech library's Linux build sends usage data to Microsoft unless told not to; the image tells it not to, and blocking outbound traffic is a second guard.)
 
 A graphics card is not used by this build.
 
@@ -32,7 +32,9 @@ A graphics card is not used by this build.
 
 The server must use exactly the models the laptops use, or voices learned on a laptop would not be recognised on the server. Copy the `models` folder from a laptop's Afterword folder, or from the install zip. Alternatively, run `scripts/setup_models.py` on a machine signed in to Hugging Face, as `docs/INSTALL.md` describes. The server checks every file against `scripts/model_hashes.json` when it starts, and refuses to start if any differs.
 
-Mount the folder writable: the first meeting makes faster copies of two models in it.
+Mount the folder writable: the first meeting makes faster copies of two models in it. A `models` folder copied from a laptop that has already processed a meeting has those copies, and can then be mounted read-only.
+
+Keep the models on the Linux machine's own disk or in a Docker volume. On Docker Desktop for Windows, a Windows folder shared into the container is read at about 20 MB a second, which makes the first meeting after each start a minute or more slower.
 
 ### 2. The certificate
 
@@ -48,7 +50,7 @@ Put `cert.pem` (with its chain) and `key.pem` in one folder.
 From the Afterword folder (the same version as the laptops; put its version, such as 0.2.26, in place of VERSION):
 
 ```
-docker build -f server/Dockerfile -t afterword-server:VERSION .
+docker build -f server/Dockerfile -t afterword-server:VERSION .   # downloads several GB the first time
 
 sudo mkdir -p /srv/afterword/data
 sudo chown 10001 /srv/afterword/data /srv/afterword/models   # the container runs as user 10001
