@@ -8,9 +8,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 import soundfile as sf
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QFontMetricsF
-from PySide6.QtWidgets import QApplication, QBoxLayout, QInputDialog, QLabel, QMessageBox, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QBoxLayout, QInputDialog, QLabel, QMessageBox, QPushButton, QStyleOptionViewItem, QWidget
 
 from app.capture import Device
 from app.main import use_own_icon
@@ -48,7 +48,7 @@ from app.ui.transcript_view import (
     initials,
     turn_html,
 )
-from app.ui.widgets import FlowLayout
+from app.ui.widgets import FlowLayout, fit_to_screen
 
 
 class _FakeSource:
@@ -742,9 +742,13 @@ def test_transcript_view_shows_lines_flags_and_names(window, tmp_path):
     assert "background-color" in table.item(1, TEXT).data(256)
 
 
-def test_flagged_lines_have_a_stripe_and_badges_and_names_a_dot(window, tmp_path):
+def test_flagged_lines_have_a_stripe_and_badges_and_names_a_dot(window, qapp, tmp_path):
+    window.show()
+    window.resize(1400, 760)  # wide enough for the check column
     folder = _meeting_folder(tmp_path, window.db.owner().id)
     window.open_transcript(str(folder))
+    for _ in range(4):
+        qapp.processEvents()
     table = window.transcript_view._table
     # No line is tinted: a flagged one has a stripe in the colour of its most pressing flag.
     for row in range(table.rowCount()):
@@ -769,6 +773,7 @@ def test_flagged_lines_have_a_stripe_and_badges_and_names_a_dot(window, tmp_path
     badge_words = QFontMetricsF(table.font()).horizontalAdvance("Sounds like Speaker 2?") * 0.9
     assert table.columnWidth(CHECK) >= badge_words + 2 * 8 + 10 + 16
     table.grab()  # draws every cell, stripes, avatars and badges included, without an error
+    window.hide()
 
 
 def test_the_table_is_one_typeface_with_initials_icons_and_one_yellow_for_unsure_words(window, tmp_path):
@@ -1126,6 +1131,95 @@ def test_the_record_view_stacks_and_the_toolbars_wrap_in_a_narrow_window(window,
     for text in ("Play line", "Stop", "Change speaker", "Delete line"):
         toolbar.addWidget(QPushButton(text, holder))
     assert toolbar.heightForWidth(200) > toolbar.heightForWidth(2000)
+
+
+def _settle(qapp, times: int = 6) -> None:
+    for _ in range(times):  # column widths, then row heights, then the stacked split
+        qapp.processEvents()
+
+
+def test_a_narrow_table_puts_each_lines_badges_under_its_words(window, qapp, tmp_path):
+    window.show()
+    window.resize(1400, 760)
+    window.open_transcript(str(_meeting_folder(tmp_path, window.db.owner().id)))
+    _settle(qapp)
+    view, table = window.transcript_view, window.transcript_view._table
+    assert not table.isColumnHidden(CHECK) and not view._text_delegate.badges_inline
+
+    # Too narrow for four readable columns: the check column goes, its badges follow the words, nothing scrolls sideways.
+    window.resize(480, 800)
+    _settle(qapp)
+    assert table.isColumnHidden(CHECK) and view._text_delegate.badges_inline
+    assert table.horizontalScrollBar().maximum() == 0
+    index = table.model().index(1, TEXT)  # a line with one badge
+    with_badge = view._text_delegate.sizeHint(QStyleOptionViewItem(), index).height()
+    view._text_delegate.badges_inline = False
+    assert with_badge > view._text_delegate.sizeHint(QStyleOptionViewItem(), index).height()
+    view._text_delegate.badges_inline = True
+    table.grab()  # draws the badges under the words without an error
+
+    window.resize(1400, 760)
+    _settle(qapp)
+    assert not table.isColumnHidden(CHECK) and not view._text_delegate.badges_inline
+    window.hide()
+
+
+def test_a_short_or_narrow_window_keeps_the_transcripts_bars_whole_and_room_for_lines(window, qapp, tmp_path):
+    window.show()
+    window.open_transcript(str(_meeting_folder(tmp_path, window.db.owner().id)))
+    view = window.transcript_view
+    # A small laptop with large text, a window snapped to a third of the screen, the smallest window.
+    for size in ((853, 470), (480, 800), (360, 480)):
+        window.resize(*size)
+        _settle(qapp)
+        assert view._splitter.orientation() == Qt.Orientation.Vertical
+        for bar in view._bars:
+            assert bar.height() >= bar.heightForWidth(bar.width())  # every wrapped row of buttons shows whole
+        assert view._table.height() >= transcript_module._TABLE_MIN_HEIGHT - 2
+    # Too short to hold both at their smallest: the page scrolls rather than squeezing them.
+    assert view._page.verticalScrollBar().maximum() > 0
+    window.resize(480, 1000)
+    _settle(qapp)
+    assert view._page.verticalScrollBar().maximum() == 0
+    window.hide()
+
+
+def test_a_short_window_keeps_the_processing_panel_brief(window, qapp):
+    panel = window.processing_view
+    panel.set_waiting(["Thu 26 Nov 2026, 16:15"])
+    panel.show()
+    window.show()
+    window.resize(1000, 800)
+    _settle(qapp, 2)
+    assert not panel._elapsed.isHidden() and not panel._waiting.isHidden()
+    assert window._people.y() < window._settings.y()
+
+    # Short: the time taken and the queue move to the tooltip, and People and Settings share a row.
+    window.resize(1000, 500)
+    _settle(qapp, 2)
+    assert panel._elapsed.isHidden() and panel._waiting.isHidden()
+    assert "Waiting: Thu 26 Nov 2026, 16:15" in panel.toolTip()
+    assert window._people.y() == window._settings.y()
+    window.hide()
+
+
+def test_a_dialog_opens_no_bigger_than_the_screen(qapp, monkeypatch):
+    class Screen:
+        def __init__(self, width, height):
+            self.room = QRect(0, 0, width, height)
+
+        def availableGeometry(self):
+            return self.room
+
+    dialog = QWidget()
+    dialog.setMinimumSize(420, 460)
+    monkeypatch.setattr(dialog, "screen", lambda: Screen(1920, 1040))
+    fit_to_screen(dialog, 720, 620)
+    assert (dialog.width(), dialog.height()) == (720, 620)
+    # A 1280 x 800 laptop at 150%: shorter, and its smallest size gives way too.
+    monkeypatch.setattr(dialog, "screen", lambda: Screen(853, 493))
+    fit_to_screen(dialog, 720, 620)
+    assert (dialog.width(), dialog.height()) == (720, 413) and dialog.minimumHeight() == 413
 
 
 def test_processing_shows_in_the_sidebar_only_while_it_runs(window):

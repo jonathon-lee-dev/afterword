@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 from app.store.db import Database
 from app.store.transcript import MeetingTranscript
 
-from .widgets import FlowLayout
+from .widgets import FlowLayout, fit_to_screen
 
 # Where the last file was saved, so the next save starts there.
 FOLDER_SETTING = "export_folder"
@@ -77,7 +77,7 @@ class ExportDialog(QDialog):
         self.setObjectName("export")
         self.setWindowTitle("Copy or export the transcript")
         self.setMinimumSize(420, 360)
-        self.resize(720, 560)
+        fit_to_screen(self, 720, 560)
 
         heading = QLabel("Copy or export the transcript")
         heading.setProperty("role", "title")

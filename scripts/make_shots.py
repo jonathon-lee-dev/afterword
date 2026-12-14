@@ -144,7 +144,7 @@ def draw_docs(application, window, folder: Path) -> None:
 
 
 def draw_check(application, window, folder: Path, out: Path) -> None:
-    """Both looks at several sizes, down to a narrow phone-like width, plus the settings dialog."""
+    """Both looks at several sizes, down to a narrow phone-like width and a short laptop screen, plus the settings dialog."""
     out.mkdir(parents=True, exist_ok=True)
     panel = window.processing_view  # as it looks part way through a run
     panel._title.setText("Mon 30 Nov 2026, 14:00")
@@ -162,7 +162,8 @@ def draw_check(application, window, folder: Path, out: Path) -> None:
             _shot(application, window, out / f"{look}-record-live-{size[0]}x{size[1]}.png", *size)
         window.open_transcript(str(folder))
         window.transcript_view.select_row(2)
-        for size in ((1200, 760), (1366, 768), (900, 700), (420, 780)):
+        # (853, 493) is a 1280 x 800 laptop at 150% text size: short, so the stacked transcript must still show lines.
+        for size in ((1200, 760), (1366, 768), (900, 700), (853, 493), (420, 780)):
             _shot(application, window, out / f"{look}-transcript-{size[0]}x{size[1]}.png", *size)
         window.show_sidebar()
         _shot(application, window, out / f"{look}-sidebar-420x780.png", 420, 780)

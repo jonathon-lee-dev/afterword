@@ -24,7 +24,7 @@ from app import ai, summary
 from app.store.transcript import MeetingTranscript
 
 from .ai_service import SUMMARY, AIService
-from .widgets import FlowLayout, note
+from .widgets import FlowLayout, fit_to_screen, note
 
 
 def made_when(made_at: str) -> str:
@@ -85,7 +85,7 @@ class PromptDialog(QDialog):
         self._db = db
         self.setWindowTitle("Summary prompt")
         self.setMinimumSize(420, 380)
-        self.resize(640, 560)
+        fit_to_screen(self, 640, 560)
         heading = QLabel("Summary prompt")
         heading.setProperty("role", "title")
         self.editor = PromptEditor(summary.prompt(db))
@@ -116,7 +116,7 @@ class SummaryDialog(QDialog):
         self.setObjectName("meetingsummary")
         self.setWindowTitle("Meeting summary")
         self.setMinimumSize(420, 360)
-        self.resize(720, 620)
+        fit_to_screen(self, 720, 620)
 
         heading = QLabel("Meeting summary")
         heading.setProperty("role", "title")
