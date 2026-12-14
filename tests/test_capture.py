@@ -1,4 +1,6 @@
+import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -8,8 +10,33 @@ from app.capture import CaptureError
 from app.capture.mic_check import assess
 from app.capture.recorder import Recorder, TrackWriter, silence_needed
 from app.capture.system_mac import SystemSource, frames_from_buffer, output_devices
+from app.pipeline.audio import load_track, repair, unfinished
 
 RATE = 48_000
+
+# Records a few seconds of a tone with the recorder's own track writer, then dies the way a crash
+# does: no Stop, nothing closed.
+_CRASHING_RECORDER = """
+import os, sys
+from pathlib import Path
+import numpy as np
+from app.capture.recorder import TrackWriter
+clock = [0.0]
+writer = TrackWriter(Path(sys.argv[1]), 48_000, 0.0, clock=lambda: clock[0])
+writer.start()
+for i in range(300):  # three seconds in 10 ms buffers
+    clock[0] = (i + 1) / 100
+    writer.push(np.full(480, 0.25 if i % 2 else -0.25, dtype=np.float32))
+while writer.seconds_written < 3.0:
+    pass
+os._exit(1)
+"""
+
+
+def _crashed_recording(path: Path) -> Path:
+    root = Path(__file__).resolve().parents[1]
+    subprocess.run([sys.executable, "-c", _CRASHING_RECORDER, str(path)], cwd=root, check=False, timeout=60)
+    return path
 
 
 class _Clock:
@@ -95,6 +122,50 @@ def test_recorder_writes_both_tracks_at_each_devices_own_rate(tmp_path):
     # Both files cover the same stretch of time.
     assert abs(mic_info.duration - system_info.duration) < 0.05
     assert abs(mic_info.duration - seconds) < 0.5
+
+
+def test_a_recording_cut_short_by_a_crash_can_still_be_processed(tmp_path):
+    path = _crashed_recording(tmp_path / "mic.flac")
+    assert unfinished(path)  # the crash left it without its length, which libsndfile cannot read past
+
+    track = load_track(path, "mic")  # what processing does: it is repaired first
+
+    assert not unfinished(path)
+    # All but the block the encoder was still filling when it died (4096 frames, under 0.1 s).
+    assert 2.9 <= track.duration <= 3.0
+    assert sf.info(path).duration == pytest.approx(track.duration)
+    assert round(track.peak_dbfs) == -12
+    assert not list(tmp_path.glob("*.repairing*"))
+
+
+def test_repair_keeps_every_sample_and_drops_only_a_block_cut_off_part_way(tmp_path):
+    path = _crashed_recording(tmp_path / "mic.flac")
+    whole = tmp_path / "whole.flac"
+    whole.write_bytes(path.read_bytes())
+    with open(path, "r+b") as f:  # a last block only partly on disk, as after a power cut
+        f.truncate(path.stat().st_size - 100)
+
+    seconds_whole, seconds_cut = repair(whole), repair(path)
+
+    assert seconds_whole - seconds_cut == pytest.approx(4096 / RATE)
+    kept, _ = sf.read(path, dtype="int32")
+    original, _ = sf.read(whole, dtype="int32")
+    assert np.array_equal(kept, original[: len(kept)])
+
+
+def test_a_finished_recording_is_not_touched(tmp_path):
+    clock = _Clock()
+    writer = TrackWriter(tmp_path / "mic.flac", RATE, started=clock.now, clock=clock)
+    writer.start()
+    clock.now += 1.0
+    writer.push(np.full(RATE, 0.25, dtype=np.float32))
+    writer.finish()
+    before = (tmp_path / "mic.flac").stat().st_mtime_ns
+
+    assert not unfinished(tmp_path / "mic.flac")
+    assert load_track(tmp_path / "mic.flac", "mic").duration == pytest.approx(1.0)
+    assert (tmp_path / "mic.flac").stat().st_mtime_ns == before
+    assert not unfinished(tmp_path / "missing.flac")
 
 
 def test_mac_tap_buffers_become_float_frames():
