@@ -291,7 +291,8 @@ def run(
             progress(stage="diarize", track=name)
             samples = tracks[name].samples
             begun = pieces.load_speaker_pass(folder, name, nemotron, len(samples)) if use_live else None
-            result, diarizer_settings["tracks"][name] = nemotron.diarize(samples, begun)
+            second = pieces.load_second_pass(folder, name, nemotron, len(samples)) if use_live else None
+            result, diarizer_settings["tracks"][name] = nemotron.diarize(samples, begun, second)
             segments[name], exclusive[name] = result.full, result.exclusive
         del nemotron
     elif to_diarize:

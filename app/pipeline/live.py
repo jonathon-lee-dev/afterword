@@ -58,6 +58,16 @@ MAX_BEHIND_SECONDS = 600.0
 # The speech detector reads a track about five seconds at a time (frames of 32 ms).
 _SPEECH_FRAMES_AT_A_TIME = 160
 
+# The second speaker pass (nemotron.py) starts during the meeting once the first pass has met
+# everyone it has heard and then this long has gone by with nobody new. Starting at once, from the
+# memory of voices as it is then, gave the same speakers on the three test meetings as starting at
+# the end of the meeting (snap_exp.py, 14 Dec 2026): someone new speaking later only starts it again.
+SECOND_PASS_AFTER_SECONDS = 0.0
+
+# For the second pass the sound is kept from the start of the meeting until it has caught up.
+# It is not started, or given up, when that would mean keeping more than this (about 115 MB).
+SECOND_PASS_KEEP_SECONDS = 1800.0
+
 # After the recording stops, the worker keeps its models in memory this long for
 # the app to say "finish the meeting". The app says it at once, or closes the
 # worker when the meeting must wait behind another (record_view.stop); then the
@@ -137,14 +147,24 @@ class SpeakersTrack:
     each speaker stretch once it is settled, then the voiceprint of each settled speaker segment
     that the check after the meeting will want (voiceprints.check_segments). Beside those, the
     speech detector's reading of the track (transcribe.SpeechPass), which the pipeline uses to
-    drop "speakers" that are not speech."""
+    drop "speakers" that are not speech.
+
+    Once the first pass has met everyone, and nobody new has spoken for SECOND_PASS_AFTER_SECONDS,
+    the second pass starts from the memory of voices as it is then (nemotron.SecondPass), when
+    nothing else is waiting. Once it has caught up with the first pass, the pieces to transcribe
+    and print follow its labels. Someone new speaking later undoes it: the pipeline then makes
+    the second pass after the meeting, as it would without this."""
 
     def __init__(self, name: str, nemotron, transcriber, embedder=None, detector=None):
         from .nemotron import SpeakerPass, segments_from_logits
 
         self.name = name
         self._segments_from_logits = segments_from_logits
+        self._nemotron = nemotron
         self._pass = SpeakerPass(nemotron)
+        self._second = None  # the second pass begun during the meeting (nemotron.SecondPass)
+        self._second_fed = 0  # the track samples it has been given
+        self._second_changed = False
         self._transcriber = transcriber
         self._cache = pieces.ClipCache(transcriber.name)
         self._tail = Tail()
@@ -188,6 +208,7 @@ class SpeakersTrack:
     def _work_on_speakers(self) -> bool:
         if self._pass.step():
             self._pass_changed = True
+            self._consider_second_pass()
             self._look_for_settled_pieces()
             return True
         while self._waiting:
@@ -212,17 +233,79 @@ class SpeakersTrack:
                 self._prints_changed = True
             self._drop_unneeded()
             return True
+        if self._second is not None and not self._second.done:
+            self._feed_second_pass()
+            if self._second.step(self._pass.logits()):
+                self._second_changed = True
+                if self._second.done:
+                    self._look_for_settled_pieces()  # what to transcribe and print now follows its labels
+                else:
+                    self._drop_unneeded()
+                return True
         return False
 
+    @property
+    def _keeps_the_start(self) -> bool:
+        """Whether the sound from the start of the track is still kept (digital silence at the start is never kept)."""
+        return self._tail.start <= self._silence
+
+    def _consider_second_pass(self) -> None:
+        """Start the second pass when the first has met everyone and nobody new has spoken for a while;
+        drop it when someone new speaks."""
+        from .nemotron import FRAME_SECONDS, SecondPass, SpeakerPass, met_everyone_at
+
+        met = met_everyone_at(self._pass.logits())
+        if self._second is not None and self._second.met_everyone != met:
+            self._second = None
+            self._second_changed = True
+        if (
+            self._second is None
+            and self._keeps_the_start
+            and met > 0
+            and (self._pass.scored_frames - met) * FRAME_SECONDS >= SECOND_PASS_AFTER_SECONDS
+        ):
+            self._second = SecondPass(SpeakerPass(self._nemotron, memory=self._pass.memory_now_for_second_pass()), met)
+            self._second_fed = 0
+            self._second_changed = True
+
+    def _feed_second_pass(self) -> None:
+        """Give the second pass the sound of its next piece, from what is kept."""
+        reading = self._second.reading
+        while reading.missing and self._second_fed < self._tail.end:
+            start = self._second_fed
+            if start < self._silence:
+                count = min(self._silence, start + reading.missing) - start
+                reading.feed(np.zeros(count, dtype=np.float32))
+            else:
+                last = min(self._tail.end, start + reading.missing)
+                reading.feed(self._tail.samples[start - self._tail.start : last - self._tail.start])
+                count = last - start
+            self._second_fed += count
+
     def _drop_unneeded(self) -> None:
-        """Let go of the sound before everything still waiting to be transcribed or printed."""
+        """Let go of the sound before everything still waiting to be transcribed or printed, or read by the second pass."""
         needed = [self._keep_from] + [start for start, _ in self._to_print]
         if self._waiting:
             needed.append(min(start for start, _, _ in self._waiting) - STRETCH_PADDING)
-        self._tail.drop_before(int(max(min(needed), 0.0) * MODEL_SAMPLE_RATE))
+        keep_from = int(max(min(needed), 0.0) * MODEL_SAMPLE_RATE)
+        if self._keeps_the_start:
+            # Kept from the start for the second pass, and for the pieces it labels differently,
+            # which are transcribed and printed once it has caught up; and after that too, in
+            # case someone new speaks and it has to start again.
+            if (self._tail.end - self._silence) / MODEL_SAMPLE_RATE <= SECOND_PASS_KEEP_SECONDS:
+                keep_from = min(keep_from, self._silence)
+            elif self._second is not None and not self._second.done:
+                self._second = None  # too far behind: the pipeline makes the second pass after the meeting
+                self._second_changed = True
+        self._tail.drop_before(keep_from)
+
+    def _view(self):
+        """The scores the pieces follow: the second pass's once it has caught up, else the first pass's."""
+        logits = self._pass.logits()
+        return self._second.logits(logits) if self._second is not None and self._second.done else logits
 
     def _look_for_settled_pieces(self) -> None:
-        segments = self._segments_from_logits(self._pass.logits()).full
+        segments = self._segments_from_logits(self._view()).full
         clips, self._keep_from = pieces.settled_clips(segments, self._pass.scored_seconds)
         # One person talking, or nobody, for longer than this is left for the pipeline.
         self._keep_from = max(self._keep_from, self._pass.scored_seconds - MAX_KEPT_SECONDS)
@@ -249,6 +332,12 @@ class SpeakersTrack:
         if self._speech_changed and self._speech is not None:
             pieces.save_speech_pass(folder, self.name, self._speech)
             self._speech_changed = False
+        if self._second_changed:
+            if self._second is not None:
+                pieces.save_second_pass(folder, self.name, self._second)
+            else:
+                pieces.remove_second_pass(folder, self.name)
+            self._second_changed = False
 
     def draft(self, label: str = "") -> list:
         """The turns so far, each word under the speaker the first pass gives it (pieces.save_draft)."""
@@ -262,6 +351,8 @@ class SpeakersTrack:
         return {
             "speech_found": round(self._speech.scored_seconds, 1) if self._speech is not None else 0.0,
             "speakers_scored": round(self._pass.scored_seconds, 1),
+            "second_pass": None if self._second is None else round(self._second.reading.scored_seconds, 1),
+            "second_pass_done": self._second is not None and self._second.done,
             "transcribed": round(self._cache.transcribed_seconds, 1),
             "pieces": len(self._cache),
             "voiceprints": len(self._prints),
