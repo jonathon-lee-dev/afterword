@@ -3,6 +3,12 @@
 When the user has signed in to Microsoft 365 (Settings), pressing Record also
 looks up the calendar event happening now, and its invited people fill the
 Attendees box if it is empty (graph_calendar.py).
+
+While it records, the live notes under the form show what has been said so far: the draft the live
+worker saves every few seconds (pieces.save_draft), with speakers numbered as the first speaker pass
+hears them. The words come some seconds to a minute or so after they are said, a few sentences at a
+time, because the worker transcribes a stretch once its speaker pauses. Without a live worker (switched
+off in Settings, or the models are not installed) there are no live notes.
 """
 
 import json
@@ -24,6 +30,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -47,11 +54,11 @@ from app.pipeline.run import (
 )
 from app.store.db import Database
 from app.pipeline.transcribe import DEFAULT_ENGINE, ENGINE_SETTING, usable_engine
-from app.store.paths import MEETING_JSON, MEETINGS_DIR, MODELS_DIR, app_data_dir
+from app.store.paths import LIVE_DIR, MEETING_JSON, MEETINGS_DIR, MODELS_DIR, app_data_dir
 
 from . import theme
 from .recording_notice import hide_recording_notice, show_recording_notice
-from .processing import pipeline_python
+from .processing import clock_text, draft_lines, pipeline_python
 from .widgets import LevelTrace, RecordButton, StatusPill
 
 if sys.platform == "win32":
@@ -91,6 +98,22 @@ _STACK_BELOW = 760
 _WRAP_BELOW = 520
 _STAGE_MIN_WIDTH = 340
 _CLOCK_AT_REST = "0:00:00"
+# How often the live notes look for a newer draft, in milliseconds. The worker saves one every 15 s.
+_NOTES_EVERY_MS = 2000
+_NOTES_WAITING = "Words appear here a little after they are said, a few sentences at a time."
+_NOTES_STOPPED = (
+    "Live notes stopped: this computer could not keep up while recording. "
+    "The full transcript is still made after the meeting."
+)
+
+
+def behind_text(seconds: float) -> str:
+    """How far the live notes are behind the recording, roughly: "a few seconds", "about 40 s", "about 2 min"."""
+    if seconds < 10:
+        return "a few seconds"
+    if seconds < 55:
+        return f"about {int(round(seconds / 10) * 10)} s"
+    return f"about {max(1, int(round(seconds / 60)))} min"
 
 
 def speech_engine(db: Database) -> str:
@@ -256,11 +279,37 @@ class RecordView(QWidget):
             label = QLabel(text)
             label.setProperty("role", "field")
             self._form.addRow(label, field)
+        # The live notes, under the form while recording
+        notes_heading = QLabel("Live notes")
+        notes_heading.setProperty("role", "strong")
+        self._notes_state = QLabel(_NOTES_WAITING)
+        self._notes_state.setProperty("role", "small")
+        self._notes_state.setWordWrap(True)
+        self.notes = QTextBrowser()
+        self.notes.setOpenLinks(False)
+        self.notes.setMinimumHeight(160)
+        self.notes.setAccessibleName("Live notes")
+        self._notes_box = QWidget()
+        notes_layout = QVBoxLayout(self._notes_box)
+        notes_layout.setContentsMargins(20, 0, 20, 20)
+        notes_layout.setSpacing(6)
+        notes_layout.addWidget(notes_heading)
+        notes_layout.addWidget(self._notes_state)
+        notes_layout.addWidget(self.notes, 1)
+        self._notes_box.hide()
+        self._notes_stamp: tuple | None = None
+        self._notes_until: float | None = None  # where in the recording the draft's last words end
+        self._notes_timer = QTimer(self)
+        self._notes_timer.setInterval(_NOTES_EVERY_MS)
+        self._notes_timer.timeout.connect(self._refresh_notes)
+
         self._form_side = QWidget()
         form_layout = QVBoxLayout(self._form_side)
         form_layout.setContentsMargins(0, 0, 0, 0)
         form_layout.addLayout(self._form)
-        form_layout.addStretch(1)  # spare height goes under the form, not between its rows
+        form_layout.addWidget(self._notes_box, 1)  # while recording, the notes take the spare height
+        self._form_rest = QWidget()  # otherwise it goes under the form, not between its rows
+        form_layout.addWidget(self._form_rest, 1)
 
         # The stage: a live trace for each track, the clock, and the round Record and Stop button
         self._meters = {
@@ -489,6 +538,7 @@ class RecordView(QWidget):
         self._status.setText(warning or "Recording.")
         self._warning = warning
         self._timer.start()
+        self._begin_notes(recorder.live is not None)
         if detected:
             # The user did not press Record, so say that recording has started, in a note that needs no click.
             show_recording_notice(self.stop)
@@ -499,6 +549,7 @@ class RecordView(QWidget):
             return
         hide_recording_notice()
         self._timer.stop()
+        self._end_notes()  # the page of the meeting being processed shows the draft from here on
         self._detected = False
         duration = self._recorder.stop()
         errors = self._recorder.errors()
@@ -579,6 +630,56 @@ class RecordView(QWidget):
             self._status.setText(f"{self._status.text()} Attendees from the calendar: {meeting.subject}.".strip())
         self._write_meeting(speaker_count=None, duration=None)
         self._write_hints()
+
+    # Live notes
+
+    def _begin_notes(self, live: bool) -> None:
+        """Show the live notes for the recording just started, if a live worker is making them."""
+        self.notes.clear()
+        self._notes_stamp = self._notes_until = None
+        self._notes_state.setText(_NOTES_WAITING)
+        self._notes_box.setVisible(live)
+        self._form_rest.setVisible(not live)
+        if live:
+            self._notes_timer.start()
+
+    def _end_notes(self) -> None:
+        self._notes_timer.stop()
+        self._notes_box.hide()
+        self._form_rest.show()
+        self.notes.clear()
+
+    def _refresh_notes(self) -> None:
+        """Show the worker's newest draft, and how far behind the recording it is."""
+        recorder = self._recorder
+        if recorder is None or self._folder is None:
+            return
+        path = self._folder / LIVE_DIR / pieces.DRAFT_FILE
+        try:
+            info = path.stat()
+            stamp = (info.st_mtime_ns, info.st_size)
+        except OSError:
+            stamp = None
+        if stamp is not None and stamp != self._notes_stamp:
+            turns = pieces.load_draft(self._folder)
+            if turns:  # one that cannot be read now is read at the next look
+                self._notes_stamp = stamp
+                self._notes_until = max(turn["end"] for turn in turns)
+                owner = self._db.owner()
+                bar = self.notes.verticalScrollBar()
+                following = bar.value() >= bar.maximum() - 4  # at the foot: keep up with the new words
+                place = bar.value()
+                self.notes.setPlainText("\n\n".join(draft_lines(turns, owner.name if owner else "You")))
+                bar.setValue(bar.maximum() if following else place)
+        live = recorder.live
+        if live is None or not live.running:
+            self._notes_state.setText(_NOTES_STOPPED)
+        elif self._notes_until is not None:
+            behind = max(0.0, recorder.elapsed() - self._notes_until)
+            self._notes_state.setText(
+                f"A draft, up to {clock_text(self._notes_until)}: {behind_text(behind)} behind. "
+                "Who said what can still change, and names are added after the meeting."
+            )
 
     def _set_controls_enabled(self, enabled: bool) -> None:
         for widget in (*self._modes.values(), self._mic, self._check_button):

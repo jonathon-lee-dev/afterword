@@ -54,6 +54,7 @@ Every test worth comparing against later goes in here, whatever it measured.
 | `speech-to-text-during-speaker-pass` | As voiceprints-beside-speech-to-text, and also beside the speaker step: tracks holding one person are finished while the speakers of the others are separated, and once the first speaker pass is done its pieces are transcribed while the second pass runs (the end of the meeting keeps the first pass's labels whenever the second pass stops early). | The default from version 0.2.24. Tested 14 Dec 2026 and merged the same day (pull request 78). Same transcripts on every run. On a quieter PC, worker kept: hour 46.1 s against 51.5 s (medians of three; 47.4 s with idea 4 alone); 2-minute board room 8.0 and 8.2 s; Teams call 7.8 and 6.8 s. On a busy PC the second speaker pass slowed by as much as speech to text saved. | From version 0.2.24, with the scripts in test-data/benchmark-runs/2026-12-14-five-more-speed-ideas/scripts: abc.ps1 there. |
 | `second-pass-during-meeting` | The live worker makes the second speaker pass during the meeting: as soon as the first pass has met everyone it has heard, from the memory of voices then, starting again whenever someone new is met, and keeping the sound from the start (up to 30 minutes) for it. Once it has caught up, the pieces to transcribe and print follow its labels. The pipeline uses it if nobody new was met after it started (nemotron.SecondPass, <track>.second.npz). | The default from version 0.2.24. Tested 14 Dec 2026 and merged the same day (pull request 74). Wait after Stop, worker kept: hour 19.8 s against 49.2 s (speaker step 0.8 s); 2-minute board room 8.0 s against 10.4 s; Teams call 4.0 s against 5.6 s. Scores unchanged (268/269, 12, 13 word errors; 15, 0, 0 wrong-speaker words). The worker uses about 1 core during an hour's meeting instead of 0.7. | From version 0.2.24, with the scripts in test-data/benchmark-runs/2026-12-14-five-more-speed-ideas/scripts: play_keep.py and snap_exp.py there. |
 | `draft-transcript-at-stop` | The live worker saves a draft of the transcript (live/draft.json) every time it saves, and at Stop: the words found so far, under the speakers of the first speaker pass. The page of a meeting being processed shows it under the progress card, updated as it changes. | The default from version 0.2.24. Tested 14 Dec 2026 and merged the same day (pull request 79). Ready 0.02 to 0.6 s after Stop. Holds 99.5 % of the hour's final words (97.4 % under the same speaker), 97.5 % of the Teams call's (99.0 %), 72 % of the 2-minute board room's (99.1 %), where the worker was 35 s behind. Making it takes 0.25 s on the hour. | From version 0.2.24, with the scripts in test-data/benchmark-runs/2026-12-14-five-more-speed-ideas/scripts: draft_check.py there. |
+| `prints-and-speech-pieces-at-once` | After Stop, each speaker's voiceprint is made in its own thread on the one voiceprint model (up to 5 at once), and speech-to-text pieces that nothing holds the words of yet go to the speech model 3 at once, ahead of the loop that takes them in order (run._speaker_prints, run._HearingAhead). The models give the same numbers whichever thread runs them, so the transcript is the same. | Tested 15 Dec 2026 overnight; merged into main. Wait after Stop with the kept worker: hour 9.2 -> 8.2 s, 2-minute board room 6.9 -> 5.4 s, Teams call 3.0 -> 2.9 s; transcripts, times, speakers and voiceprints identical. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: abprof.ps1 -Trees "<main>,<branch>" then sumprof.py. |
 | `sooner-live-notes` | Live notes that keep closer to the meeting (option B): a one-speaker track looks for a cut every 5 or 10 s instead of every 30 s (pieces.CHECK_SECONDS), and the live worker saves its work and the draft every 5 s instead of 15 s (live.SAVE_EVERY_SECONDS). | Trial, 14 Dec 2026, not built into the app. Accuracy: no loss on the three test recordings (hour 4.23 % word errors with 30 s, 4.18 % with 10 s or 5 s). Delay, real-time playback: on the Teams call the notes ran 13 s behind instead of 31 s (median), first words at 24 s instead of 45 s, same transcript and processor use; in the board room 25 s instead of 29 s, as there the speaker step sets the pace. Not yet played: the hour, and a real (not synthetic) meeting. |  |
 
 ## Whole pipeline
@@ -1638,6 +1639,33 @@ lag_play.py plays each recording into the live worker in real time through the a
 
 - Note: Code: main at 719ecf3 (0.2.27) with the trial timings set from outside; the app itself is unchanged.
 - Note: About 1.3 to 2.9 cores were busy with other programs before each playback.
+
+### Speaker prints and speech-to-text pieces several at once after Stop
+
+`2026-12-14-speaker-prints-and-speech-to-text-pieces-several-at-once-after-stop` · 2026-12-14 · 03-board-room-hour, 02-board-room, 01-teams-call · `prints-and-speech-pieces-at-once`
+
+scripts/profile_kept.py (models loaded as the kept live worker has them, on the live work saved by a playback of each recording), main and the change in turns, 3 rounds, quiet PC (under 0.5 core busy before each run); fresh_run.py for a new program without loaded models, 2 rounds. Transcripts compared turn by turn with times, diarization and embeddings.npz.
+
+- 01 main median s: 3.0
+- 01 main runs s: [3.0, 3.0, 3.1]
+- 01 change median s: 2.9
+- 01 change runs s: [2.8, 2.9, 3.0]
+- 02 main median s: 6.9
+- 02 main runs s: [6.9, 6.9, 7.3]
+- 02 change median s: 5.4
+- 02 change runs s: [5.2, 5.4, 5.8]
+- hour main median s: 9.2
+- hour main runs s: [10.5, 9.2, 9.2]
+- hour change median s: 8.2
+- hour change runs s: [8.4, 8.2, 8.2]
+- transcripts identical: True
+- fresh 02 main median s: 18.55
+- fresh 02 change median s: 17.1
+- fresh 01 main median s: 15.45
+- fresh 01 change median s: 15.4
+- microbench 5 prints s: one by one 3.3; five at once 1.55
+- microbench 11 tail pieces s: one by one 3.3; three at once 1.93
+- Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
 
 ## Notes on runs
 
