@@ -34,7 +34,7 @@ def timing_text(seconds: float | None, busy: bool) -> str:
 
 
 class ProcessDialog(QDialog):
-    """Process (or process again) and Cancel. Processing again also asks, once more, how many people spoke."""
+    """Process (or process again) and Cancel. Processing again also asks how many people spoke."""
 
     def __init__(
         self,

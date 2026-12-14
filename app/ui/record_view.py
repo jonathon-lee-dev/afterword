@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QMessageBox,
     QPlainTextEdit,
@@ -37,6 +36,7 @@ from app.capture.recorder import Recorder
 from app import graph_calendar
 from app.graph_calendar import CalendarError
 from app.pipeline import pieces
+from app.pipeline.nemotron import MAX_SPEAKERS as NEMOTRON_MAX_SPEAKERS
 from app.pipeline.run import (
     chosen_diarizer,
     diarized_tracks,
@@ -62,28 +62,23 @@ else:
 
 MODE_LABELS = {"own-laptop": "Own device (Teams call)", "board-room": "Board room (everyone in one room)"}
 
-# Asked on Stop (F4). The count tells the speaker separation how many voices to
-# look for; without it, one person is sometimes split into two or three.
+# The number of people who spoke, entered only when the user processes a meeting again
+# (main_window.reprocess); it is no longer asked on Stop. Nemotron, the default speaker model,
+# is not given it, and on the three test recordings (14 Dec 2026) the transcripts came out
+# the same without it. It still matters in two cases: 1 means a track holds one person and
+# is not separated, and more than nemotron.MAX_SPEAKERS sends the meeting to pyannote.
 COUNT_PROMPTS = {
     "own-laptop": (
         "How many other people spoke?",
-        "Not counting you. Entering the number improves the result, and a call with\n"
-        "one other person is processed much faster. Leave it blank if you are not sure.",
+        "Not counting you. A call with one other person is processed faster when you say so.\n"
+        "Leave it blank if you are not sure.",
     ),
     "board-room": (
         "How many people spoke?",
-        "Everyone in the room, including you. Entering the number improves the result.\n"
-        "Leave it blank if you are not sure.",
+        f"Everyone in the room, including you. With more than {NEMOTRON_MAX_SPEAKERS} people, the number lets\n"
+        "the app tell them all apart. Leave it blank if you are not sure.",
     ),
 }
-
-# "1" in the settings table: ask the question above only when it helps (`count_needed`).
-# Off unless switched on, so by default it is asked after every recording.
-COUNT_WHEN_NEEDED_SETTING = "ask_count_when_needed"
-# Without attendee names, a meeting shorter than this is still asked about. On the synthetic
-# test meetings (9 Dec 2026) a 2-minute call with nothing to go on split one voice in two;
-# an hour-long board-room meeting came out the same with or without the count.
-SHORT_MEETING_SECONDS = 15 * 60
 
 # The level traces show this many decibels below full scale.
 _METER_RANGE_DB = 60
@@ -134,20 +129,6 @@ def one_speaker_tracks(mode: str, attendees: list[str], owner: str | None) -> li
 def parse_names(text: str) -> list[str]:
     """Attendee names, one per line."""
     return [line.strip() for line in text.splitlines() if line.strip()]
-
-
-def count_needed(mode: str, names: list[str], owner: str | None, seconds: float) -> bool:
-    """With "ask only when it helps" on: is the "how many people spoke" question worth asking?
-
-    Attendee names typed in give the speaker separation an upper bound, which did as
-    well as the count in every test, and one other name on a call already marks it as
-    one-to-one. Without names, ask after a Teams call, which may be one-to-one and is
-    then processed much faster when the user says so, and after a short meeting.
-    """
-    others = [name for name in names if name != owner] if mode == "own-laptop" else names
-    if others:
-        return False
-    return mode == "own-laptop" or seconds < SHORT_MEETING_SECONDS
 
 
 def parse_speaker_count(text: str) -> int | None:
@@ -498,16 +479,10 @@ class RecordView(QWidget):
             return
         hide_recording_notice()
         self._timer.stop()
-        # Cleared before the prompt below: the meeting ending while it is open must not stop this twice.
         self._detected = False
         duration = self._recorder.stop()
         errors = self._recorder.errors()
-        speaker_count = None
-        if self._should_ask_count(duration):
-            title, label = COUNT_PROMPTS[self.mode]
-            text, ok = QInputDialog.getText(self, title, label)
-            speaker_count = parse_speaker_count(text) if ok else None
-        self._write_meeting(speaker_count, round(duration, 1))
+        self._write_meeting(speaker_count=None, duration=round(duration, 1))
         # The live worker was told when the recording stopped. It waits, with its models in memory,
         # for whoever processes the meeting to take it (`take_worker`) and have it finish the job.
         live = self._recorder.hand_over_live()
@@ -534,13 +509,6 @@ class RecordView(QWidget):
             return None
         (_, live), self._worker = self._worker, None
         return live
-
-    def _should_ask_count(self, seconds: float) -> bool:
-        """Every time, unless the user chose to be asked only when it helps (Settings)."""
-        if self._db.get_setting(COUNT_WHEN_NEEDED_SETTING, "0") != "1":
-            return True
-        owner = self._db.owner()
-        return count_needed(self.mode, parse_names(self._names.toPlainText()), owner.name if owner else None, seconds)
 
     def _write_meeting(self, speaker_count: int | None, duration: float | None) -> None:
         owner = self._db.owner()

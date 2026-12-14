@@ -764,7 +764,7 @@ class MainWindow(QMainWindow):
         self._bring_forward()
         self.record_view.stop()
         if self._detector.active:
-            # The next meeting began while the "how many people spoke" prompt was open.
+            # The next meeting has already begun.
             self._meeting_started()
 
     def _bring_forward(self) -> None:

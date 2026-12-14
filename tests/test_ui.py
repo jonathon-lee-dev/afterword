@@ -25,13 +25,7 @@ from app.ui import export_dialog as export_module
 from app.ui import main_window as main_module
 from app.ui.process_dialog import ProcessDialog, length_text
 from app.ui.processing import ProcessingView, describe, estimate_text, pipeline_python, recording_seconds
-from app.ui.record_view import (
-    COUNT_WHEN_NEEDED_SETTING,
-    SHORT_MEETING_SECONDS,
-    count_needed,
-    parse_names,
-    parse_speaker_count,
-)
+from app.ui.record_view import parse_names, parse_speaker_count
 from app.ui.record_view import live_feed as _real_live_feed
 from app.ui import transcript_view as transcript_module
 from app.ui import recording_notice
@@ -93,7 +87,7 @@ def window(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(record_module, "live_feed", lambda db, folder, mode, engine="parakeet": None)  # no live worker in these tests
     monkeypatch.setattr(people_module, "input_devices", lambda: [Device("Laptop mic", True), Device("Table mic", False)])
     monkeypatch.setattr(people_module, "MicSource", _FakeSource)
-    # Every "how many people spoke?" prompt is answered with 1.
+    # Any question asking for text (the first-run name, say) is answered with 1.
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *args, **kwargs: ("1", True)))
     main = MainWindow()
     main.db.set_owner("Alex")
@@ -195,8 +189,9 @@ def test_record_starts_at_once_without_a_question_or_a_note(window, monkeypatch)
 
 
 def test_record_then_stop_writes_the_meeting_folder_and_starts_processing(window, monkeypatch):
-    processed = []
+    processed, asked = [], []
     monkeypatch.setattr(window, "process", processed.append)
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: asked.append(a) or ("1", True)))
     view = window.record_view
     view._names.setPlainText("Priya\nTom")
 
@@ -209,7 +204,7 @@ def test_record_then_stop_writes_the_meeting_folder_and_starts_processing(window
     assert folder == window.db.meetings()[0].folder
     meeting = json.loads(Path(folder, "meeting.json").read_text(encoding="utf-8"))
     assert meeting["mode"] == "own-laptop"
-    assert meeting["speaker_count"] == 1  # asked on Stop in both modes
+    assert meeting["speaker_count"] is None and asked == []  # nothing is asked on Stop
     assert meeting["attendee_names"] == ["Priya", "Tom"]
     assert meeting["owner"] == "Alex"
     assert meeting["devices"] == {"mic": "Laptop mic", "system": "Speakers"}
@@ -219,43 +214,18 @@ def test_record_then_stop_writes_the_meeting_folder_and_starts_processing(window
     assert not view.is_recording and view._button.text() == "Record"
 
 
-def test_the_count_is_needed_only_without_names_after_a_call_or_a_short_meeting():
-    hour, short = 3600.0, 120.0
-    # Names typed in: never needed. On a call, the owner's own name does not count.
-    assert not count_needed("own-laptop", ["Alex", "Priya"], "Alex", short)
-    assert not count_needed("board-room", ["Alex", "Priya"], "Alex", short)
-    # No other names after a call: asked, however long, as it may be one-to-one.
-    assert count_needed("own-laptop", [], "Alex", hour)
-    assert count_needed("own-laptop", ["Alex"], "Alex", hour)
-    # No names in the board room: asked only after a short meeting.
-    assert count_needed("board-room", [], "Alex", short)
-    assert not count_needed("board-room", [], "Alex", hour)
-    assert not count_needed("board-room", [], "Alex", SHORT_MEETING_SECONDS)
-
-
-def test_the_count_is_asked_every_time_unless_switched_to_only_when_it_helps(window, monkeypatch):
-    # Off by default, it is asked even with names typed in (see the record-then-stop test above).
+def test_stop_asks_nothing_even_in_the_board_room_with_no_names(window, monkeypatch):
+    asked, processed = [], []
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: asked.append(a) or ("1", True)))
+    monkeypatch.setattr(window, "process", processed.append)
     view = window.record_view
-    view._names.setPlainText("Priya\nTom")
-    assert view._should_ask_count(3600.0)
-
-    dialog = SettingsDialog(window.db)
-    assert not dialog._count_when_needed.isChecked()
-    dialog._count_when_needed.setChecked(True)
-    dialog.accept()
-    assert window.db.get_setting(COUNT_WHEN_NEEDED_SETTING) == "1"
-
-    # Switched on, a call with names typed in is not asked about, and no count is written.
-    asked, folders = [], []
-    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: asked.append(1) or ("2", True)))
-    monkeypatch.setattr(window, "process", folders.append)
+    view._modes["board-room"].setChecked(True)
+    view._names.setPlainText("")
     view.start()
     view.stop()
     assert asked == []
-    assert json.loads(Path(folders[0], "meeting.json").read_text(encoding="utf-8"))["speaker_count"] is None
-
-    view._names.setPlainText("")
-    assert view._should_ask_count(3600.0)  # a call with no names may be one-to-one: asked
+    meeting = json.loads(Path(processed[0], "meeting.json").read_text(encoding="utf-8"))
+    assert meeting["mode"] == "board-room" and meeting["speaker_count"] is None
 
 
 def _watch(window, monkeypatch):

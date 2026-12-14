@@ -111,6 +111,18 @@ As above, 24 dB down.
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 2026-11-30 | Remote voices leaking into the microphone, 24 dB down | 0.1.0 | `community-1-stock` | Parakeet v2 | 127.7 | 1.036 | 100.2 | 27.3 | 4.26 | 9.88 | 9.88 | 17.31 | `2026-11-30-01-teams-call-bleed-24db` |
 
+### 01-teams-call-count
+
+| Date | Run | App | Speaker separation | Speech to text | Total s | x length | Separation s | Voiceprints s | Speech to text s | Peak GB | Word errors % | Wrong speaker % | After suggestions % | Speaker error (DER) % | Id |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-14 | Nemotron, speaker count given | 0.2.17 | `speech-found-during-the-meeting` | Parakeet v2 | 34.7 | 0.282 | 13.3 | 2.8 | 18.0 | 3.22 | 3.95 | 0.0 | 0.0 | 1.76 | `2026-12-14-01-teams-call-count-nemotron-speaker-count-given` |
+
+### 01-teams-call-nothing
+
+| Date | Run | App | Speaker separation | Speech to text | Total s | x length | Separation s | Voiceprints s | Speech to text s | Peak GB | Word errors % | Wrong speaker % | After suggestions % | Speaker error (DER) % | Id |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-14 | Nemotron, no speaker count and no names | 0.2.17 | `speech-found-during-the-meeting` | Parakeet v2 | 32.2 | 0.261 | 12.4 | 3.0 | 16.2 | 3.22 | 3.95 | 0.0 | 0.0 | 1.76 | `2026-12-14-01-teams-call-nothing-nemotron-no-speaker-count-and-no-names` |
+
 ### 02-board-room
 
 Synthetic board-room meeting, 1.9 minutes (112.1 s), five voices on one microphone, computer sound silent. 317 reference words.
@@ -151,6 +163,18 @@ Synthetic board-room meeting, 1.9 minutes (112.1 s), five voices on one micropho
 | 2026-12-14 | Meeting finished by its live worker, speech found during the meeting | 0.2.16 | `speech-found-during-the-meeting` | Parakeet v2 | 10.1 | 0.09 | 3.4 | 2.6 | 3.9 | 3.42 | 3.79 | 0.0 | 0.0 | 4.27 | `2026-12-14-02-board-room-meeting-finished-by-its-live-worker-speech-found-during-the-meeting` |
 | 2026-12-14 | The same live work, speech reading included, finished by a new program | 0.2.16 | `speech-found-during-the-meeting` | Parakeet v2 | 19.1 | 0.17 | 10.6 | 2.1 | 6.3 |  | 3.79 | 0.0 | 0.0 | 4.27 | `2026-12-14-02-board-room-the-same-live-work-speech-reading-included-finished-by-a-new-program` |
 
+### 02-board-room-count
+
+| Date | Run | App | Speaker separation | Speech to text | Total s | x length | Separation s | Voiceprints s | Speech to text s | Peak GB | Word errors % | Wrong speaker % | After suggestions % | Speaker error (DER) % | Id |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-14 | Nemotron, speaker count given | 0.2.17 | `speech-found-during-the-meeting` | Parakeet v2 | 28.7 | 0.256 | 12.5 | 3.5 | 12.5 | 2.96 | 3.15 | 0.0 | 0.0 | 4.27 | `2026-12-14-02-board-room-count-nemotron-speaker-count-given` |
+
+### 02-board-room-nothing
+
+| Date | Run | App | Speaker separation | Speech to text | Total s | x length | Separation s | Voiceprints s | Speech to text s | Peak GB | Word errors % | Wrong speaker % | After suggestions % | Speaker error (DER) % | Id |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-14 | Nemotron, no speaker count and no names | 0.2.17 | `speech-found-during-the-meeting` | Parakeet v2 | 28.9 | 0.258 | 13.0 | 3.4 | 12.4 | 2.96 | 3.15 | 0.0 | 0.0 | 4.27 | `2026-12-14-02-board-room-nothing-nemotron-no-speaker-count-and-no-names` |
+
 ### 03-board-room-hour
 
 Synthetic board-room meeting, 61 minutes (3,649 s), the same five voices on one microphone: 569 turns, 44 overlaps, 8,932 reference words as the scorer counts them. Turn gaps average 1.1 s, slower than real talk.
@@ -181,6 +205,18 @@ Synthetic board-room meeting, 61 minutes (3,649 s), the same five voices on one 
 | 2026-12-14 | The same live work finished by a new program, as 0.2.15 does, second repeat | 0.2.15 | `nemotron-short-second-pass` | Parakeet v2 | 77.2 | 0.021 | 37.5 | 25.7 | 9.0 |  | 3.01 | 0.17 | 0.02 | 9.56 | `2026-12-14-03-board-room-hour-the-same-live-work-finished-by-a-new-program-as-0.2.15-does-second-repeat` |
 | 2026-12-14 | Meeting finished by its live worker, speech found during the meeting | 0.2.16 | `speech-found-during-the-meeting` | Parakeet v2 | 48.5 | 0.013 | 29.7 | 5.4 | 8.4 | 4.53 | 3.01 | 0.17 | 0.02 | 9.56 | `2026-12-14-03-board-room-hour-meeting-finished-by-its-live-worker-speech-found-during-the-meeting` |
 | 2026-12-14 | The same live work, speech reading included, finished by a new program | 0.2.16 | `speech-found-during-the-meeting` | Parakeet v2 | 56.9 | 0.016 | 38.0 | 4.2 | 9.6 |  | 3.01 | 0.17 | 0.02 | 9.56 | `2026-12-14-03-board-room-hour-the-same-live-work-speech-reading-included-finished-by-a-new-program` |
+
+### 03-board-room-hour-count
+
+| Date | Run | App | Speaker separation | Speech to text | Total s | x length | Separation s | Voiceprints s | Speech to text s | Peak GB | Word errors % | Wrong speaker % | After suggestions % | Speaker error (DER) % | Id |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-14 | Nemotron, speaker count given | 0.2.17 | `speech-found-during-the-meeting` | Parakeet v2 | 492.3 | 0.135 | 156.2 | 62.3 | 268.8 | 3.78 | 3.03 | 0.17 | 0.02 | 9.56 | `2026-12-14-03-board-room-hour-count-nemotron-speaker-count-given` |
+
+### 03-board-room-hour-nothing
+
+| Date | Run | App | Speaker separation | Speech to text | Total s | x length | Separation s | Voiceprints s | Speech to text s | Peak GB | Word errors % | Wrong speaker % | After suggestions % | Speaker error (DER) % | Id |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-14 | Nemotron, no speaker count and no names | 0.2.17 | `speech-found-during-the-meeting` | Parakeet v2 | 437.9 | 0.12 | 122.1 | 60.0 | 250.6 | 3.78 | 3.03 | 0.17 | 0.02 | 9.56 | `2026-12-14-03-board-room-hour-nothing-nemotron-no-speaker-count-and-no-names` |
 
 ### 2026-12-11_112511
 
@@ -1191,6 +1227,12 @@ play_keep.py feeds the two tracks to app.pipeline.live through the app's LiveFee
 - `2026-12-14-03-board-room-hour-the-same-live-work-speech-reading-included-finished-by-a-new-program`: Code: local branch faster-voiceprint-step, a worktree on main at ffe7813 (0.2.16), not committed. Processor cores busy with other programs: 0.7 before the recording, 2.3 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.16 that morning: 70.6 s after Stop with the kept worker (voiceprints stage 26.6 s; here 5.4 s). The unit tests (7 minutes), the ONNX export and timings of idea 3, and two short pipeline runs ran alongside during the first 20 minutes of the playback; nothing else ran in the last 40 minutes or at Stop. The worker's peak memory was 4.5 GB, against 4.0 GB in that morning's hour run. The cause was not looked for; the two 2-minute recordings peak at 3.5 GB as before. The 'new program' comparison here is the same new code started fresh on the saved live work, so it also has the detector's reading from the meeting: 58.5 s against 79 s for 0.2.16's new program that morning. The comparison for the kept worker: a copy of the recording and of the live work that worker saved, processed by `python -m app.pipeline`. From start to exit it took 58.5 s.
 - `2026-12-14-01-teams-call-meeting-finished-by-its-live-worker-speech-found-during-the-meeting`: Code: local branch faster-voiceprint-step, a worktree on main at ffe7813 (0.2.16), not committed. Processor cores busy with other programs: 0.7 before the recording, 0.3 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.16 that morning: 8.7 s after Stop with the kept worker (stages: speakers 4.4 s, voiceprints 2.2 s, speech to text 1.0 s). That run was on a busier PC, so only the voiceprint step's 2.2 s to 1.0 s is this change; 0.2.16 run in one program on a quiet PC the same afternoon took 6.6 s (voiceprints 1.8 s). Recording played to the live worker at 1.0 x meeting speed. At Stop the worker was told, then asked to finish the meeting; it reported done 5.63 s after Stop and was gone 0.97 s later. Its speech-to-text and voiceprint models stay on the 3 processor threads they were loaded with.
 - `2026-12-14-01-teams-call-the-same-live-work-speech-reading-included-finished-by-a-new-program`: Code: local branch faster-voiceprint-step, a worktree on main at ffe7813 (0.2.16), not committed. Processor cores busy with other programs: 0.7 before the recording, 0.3 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.16 that morning: 8.7 s after Stop with the kept worker (stages: speakers 4.4 s, voiceprints 2.2 s, speech to text 1.0 s). That run was on a busier PC, so only the voiceprint step's 2.2 s to 1.0 s is this change; 0.2.16 run in one program on a quiet PC the same afternoon took 6.6 s (voiceprints 1.8 s). The comparison for the kept worker: a copy of the recording and of the live work that worker saved, processed by `python -m app.pipeline`. From start to exit it took 15.6 s.
+- `2026-12-14-01-teams-call-count-nemotron-speaker-count-given`: Nemotron is not given the count; this checks whether leaving it (and the names) out changes anything. --no-live. Other sessions idle. Transcript identical, turn for turn (speakers, times and words), with the speaker count and with neither count nor names. The 'How many people spoke?' question on Stop was removed after this.
+- `2026-12-14-01-teams-call-nothing-nemotron-no-speaker-count-and-no-names`: Nemotron is not given the count; this checks whether leaving it (and the names) out changes anything. --no-live. Other sessions idle. Transcript identical, turn for turn (speakers, times and words), with the speaker count and with neither count nor names. The 'How many people spoke?' question on Stop was removed after this.
+- `2026-12-14-02-board-room-count-nemotron-speaker-count-given`: Nemotron is not given the count; this checks whether leaving it (and the names) out changes anything. --no-live. Other sessions idle. Transcript identical, turn for turn (speakers, times and words), with the speaker count and with neither count nor names. The 'How many people spoke?' question on Stop was removed after this.
+- `2026-12-14-02-board-room-nothing-nemotron-no-speaker-count-and-no-names`: Nemotron is not given the count; this checks whether leaving it (and the names) out changes anything. --no-live. Other sessions idle. Transcript identical, turn for turn (speakers, times and words), with the speaker count and with neither count nor names. The 'How many people spoke?' question on Stop was removed after this.
+- `2026-12-14-03-board-room-hour-count-nemotron-speaker-count-given`: Nemotron is not given the count; this checks whether leaving it (and the names) out changes anything. --no-live. Other sessions idle. Transcript identical, turn for turn (speakers, times and words), with the speaker count and with neither count nor names. The 'How many people spoke?' question on Stop was removed after this.
+- `2026-12-14-03-board-room-hour-nothing-nemotron-no-speaker-count-and-no-names`: Nemotron is not given the count; this checks whether leaving it (and the names) out changes anything. --no-live. Other sessions idle. Transcript identical, turn for turn (speakers, times and words), with the speaker count and with neither count nor names. The 'How many people spoke?' question on Stop was removed after this.
 
 ## Computers
 

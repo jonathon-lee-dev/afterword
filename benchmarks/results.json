@@ -14501,6 +14501,732 @@
     "97% of a piece's time is the transformer. After Stop (6 threads) nearly every piece of a long meeting is 684 frames, where ONNX Runtime is no quicker. On the 3 threads the live worker uses it is 12 to 33% quicker, which would lighten the worker during the meeting but not shorten the wait.",
     "The 8-bit copy is 14% quicker at 684 frames and changes the output by about 5%; its accuracy was not tested."
    ]
+  },
+  {
+   "id": "2026-12-14-01-teams-call-count-nemotron-speaker-count-given",
+   "kind": "pipeline",
+   "name": "Nemotron, speaker count given",
+   "solution": "speech-found-during-the-meeting",
+   "recording": "01-teams-call-count",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "0fbe405",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-14T02:32:42+00:00",
+   "app_version": "0.2.17",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": 3,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "system": {
+       "passes": 2,
+       "first_pass_done_before": 0.0,
+       "second_pass_seconds": 108.8,
+       "speakers_first_pass": 3,
+       "speakers": 3
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 13.3,
+    "voiceprints": 2.8,
+    "transcribe": 18.0,
+    "total": 34.7
+   },
+   "times_recording_length": 0.282,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "transcribed_before_seconds": 0.0,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "num_speakers": 3
+     },
+     "speech_found_before_seconds": 0.0,
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 0,
+     "checked_before_segments": 0,
+     "speakers_detected": 3,
+     "transcribed_before_seconds": 0.0,
+     "words": 198,
+     "segments": 21,
+     "der_percent": {
+      "no_collar": {
+       "der": 1.76,
+       "missed": 1.11,
+       "false_alarm": 0.65,
+       "confusion": 0.0
+      },
+      "collar_0.25": {
+       "der": 0.0,
+       "missed": 0.0,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 3.95,
+    "errors": 13,
+    "reference_words": 329,
+    "wrong": 9,
+    "missing": 2,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 320,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.0,
+     "wrong_words": 0
+    }
+   },
+   "peak_memory_gb": 3.22,
+   "raw": "test-data/benchmark-runs/2026-12-14-01-teams-call-count-nemotron-speaker-count-given",
+   "notes": [
+    "Nemotron is not given the count; this checks whether leaving it (and the names) out changes anything. --no-live. Other sessions idle.",
+    "Transcript identical, turn for turn (speakers, times and words), with the speaker count and with neither count nor names. The 'How many people spoke?' question on Stop was removed after this."
+   ]
+  },
+  {
+   "id": "2026-12-14-01-teams-call-nothing-nemotron-no-speaker-count-and-no-names",
+   "kind": "pipeline",
+   "name": "Nemotron, no speaker count and no names",
+   "solution": "speech-found-during-the-meeting",
+   "recording": "01-teams-call-nothing",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "0fbe405 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-14T02:33:18+00:00",
+   "app_version": "0.2.17",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "system": {
+       "passes": 2,
+       "first_pass_done_before": 0.0,
+       "second_pass_seconds": 108.8,
+       "speakers_first_pass": 3,
+       "speakers": 3
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 12.4,
+    "voiceprints": 3.0,
+    "transcribe": 16.2,
+    "total": 32.2
+   },
+   "times_recording_length": 0.261,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "transcribed_before_seconds": 0.0,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {},
+     "speech_found_before_seconds": 0.0,
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 0,
+     "checked_before_segments": 0,
+     "speakers_detected": 3,
+     "transcribed_before_seconds": 0.0,
+     "words": 198,
+     "segments": 21,
+     "der_percent": {
+      "no_collar": {
+       "der": 1.76,
+       "missed": 1.11,
+       "false_alarm": 0.65,
+       "confusion": 0.0
+      },
+      "collar_0.25": {
+       "der": 0.0,
+       "missed": 0.0,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 3.95,
+    "errors": 13,
+    "reference_words": 329,
+    "wrong": 9,
+    "missing": 2,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 320,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.0,
+     "wrong_words": 0
+    }
+   },
+   "peak_memory_gb": 3.22,
+   "raw": "test-data/benchmark-runs/2026-12-14-01-teams-call-nothing-nemotron-no-speaker-count-and-no-names",
+   "notes": [
+    "Nemotron is not given the count; this checks whether leaving it (and the names) out changes anything. --no-live. Other sessions idle.",
+    "Transcript identical, turn for turn (speakers, times and words), with the speaker count and with neither count nor names. The 'How many people spoke?' question on Stop was removed after this."
+   ]
+  },
+  {
+   "id": "2026-12-14-02-board-room-count-nemotron-speaker-count-given",
+   "kind": "pipeline",
+   "name": "Nemotron, speaker count given",
+   "solution": "speech-found-during-the-meeting",
+   "recording": "02-board-room-count",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "0fbe405 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-14T02:33:50+00:00",
+   "app_version": "0.2.17",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "mic": {
+       "passes": 2,
+       "first_pass_done_before": 0.0,
+       "second_pass_seconds": 108.8,
+       "speakers_first_pass": 5,
+       "speakers": 5
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 12.5,
+    "voiceprints": 3.5,
+    "transcribe": 12.5,
+    "total": 28.7
+   },
+   "times_recording_length": 0.256,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "speech_found_before_seconds": 0.0,
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 0,
+     "checked_before_segments": 0,
+     "speakers_detected": 5,
+     "transcribed_before_seconds": 0.0,
+     "words": 310,
+     "segments": 33,
+     "der_percent": {
+      "no_collar": {
+       "der": 4.27,
+       "missed": 3.79,
+       "false_alarm": 0.49,
+       "confusion": 0.0
+      },
+      "collar_0.25": {
+       "der": 2.71,
+       "missed": 2.71,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 3.15,
+    "errors": 10,
+    "reference_words": 317,
+    "wrong": 8,
+    "missing": 1,
+    "extra": 1
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 310,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.0,
+     "wrong_words": 0
+    }
+   },
+   "peak_memory_gb": 2.96,
+   "raw": "test-data/benchmark-runs/2026-12-14-02-board-room-count-nemotron-speaker-count-given",
+   "notes": [
+    "Nemotron is not given the count; this checks whether leaving it (and the names) out changes anything. --no-live. Other sessions idle.",
+    "Transcript identical, turn for turn (speakers, times and words), with the speaker count and with neither count nor names. The 'How many people spoke?' question on Stop was removed after this."
+   ]
+  },
+  {
+   "id": "2026-12-14-02-board-room-nothing-nemotron-no-speaker-count-and-no-names",
+   "kind": "pipeline",
+   "name": "Nemotron, no speaker count and no names",
+   "solution": "speech-found-during-the-meeting",
+   "recording": "02-board-room-nothing",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "0fbe405 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-14T02:34:22+00:00",
+   "app_version": "0.2.17",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "mic": {
+       "passes": 2,
+       "first_pass_done_before": 0.0,
+       "second_pass_seconds": 108.8,
+       "speakers_first_pass": 5,
+       "speakers": 5
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 13.0,
+    "voiceprints": 3.4,
+    "transcribe": 12.4,
+    "total": 28.9
+   },
+   "times_recording_length": 0.258,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {},
+     "speech_found_before_seconds": 0.0,
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 0,
+     "checked_before_segments": 0,
+     "speakers_detected": 5,
+     "transcribed_before_seconds": 0.0,
+     "words": 310,
+     "segments": 33,
+     "der_percent": {
+      "no_collar": {
+       "der": 4.27,
+       "missed": 3.79,
+       "false_alarm": 0.49,
+       "confusion": 0.0
+      },
+      "collar_0.25": {
+       "der": 2.71,
+       "missed": 2.71,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 3.15,
+    "errors": 10,
+    "reference_words": 317,
+    "wrong": 8,
+    "missing": 1,
+    "extra": 1
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 310,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.0,
+     "wrong_words": 0
+    }
+   },
+   "peak_memory_gb": 2.96,
+   "raw": "test-data/benchmark-runs/2026-12-14-02-board-room-nothing-nemotron-no-speaker-count-and-no-names",
+   "notes": [
+    "Nemotron is not given the count; this checks whether leaving it (and the names) out changes anything. --no-live. Other sessions idle.",
+    "Transcript identical, turn for turn (speakers, times and words), with the speaker count and with neither count nor names. The 'How many people spoke?' question on Stop was removed after this."
+   ]
+  },
+  {
+   "id": "2026-12-14-03-board-room-hour-count-nemotron-speaker-count-given",
+   "kind": "pipeline",
+   "name": "Nemotron, speaker count given",
+   "solution": "speech-found-during-the-meeting",
+   "recording": "03-board-room-hour-count",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "0fbe405 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-14T02:42:38+00:00",
+   "app_version": "0.2.17",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "mic": {
+       "passes": 2,
+       "first_pass_done_before": 0.0,
+       "second_pass_seconds": 1088.0,
+       "speakers_first_pass": 5,
+       "speakers": 5
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 3648.95,
+   "seconds": {
+    "load": 4.6,
+    "diarize": 156.2,
+    "voiceprints": 62.3,
+    "transcribe": 268.8,
+    "total": 492.3
+   },
+   "times_recording_length": 0.135,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 3648.95,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "speech_found_before_seconds": 0.0,
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 3,
+     "checked_before_segments": 0,
+     "speakers_detected": 5,
+     "transcribed_before_seconds": 1.2,
+     "words": 8786,
+     "segments": 1255,
+     "der_percent": {
+      "no_collar": {
+       "der": 9.56,
+       "missed": 9.14,
+       "false_alarm": 0.37,
+       "confusion": 0.06
+      },
+      "collar_0.25": {
+       "der": 9.18,
+       "missed": 9.0,
+       "false_alarm": 0.12,
+       "confusion": 0.06
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 3648.95
+    }
+   },
+   "words": {
+    "wer_percent": 3.03,
+    "errors": 271,
+    "reference_words": 8932,
+    "wrong": 184,
+    "missing": 32,
+    "extra": 55
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.17,
+    "wrong_words": 15,
+    "words": 8786,
+    "doubt_turns": 3,
+    "doubt_words": 13,
+    "wrong_words_in_doubt_turns": 13,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.02,
+     "wrong_words": 2
+    }
+   },
+   "peak_memory_gb": 3.78,
+   "raw": "test-data/benchmark-runs/2026-12-14-03-board-room-hour-count-nemotron-speaker-count-given",
+   "notes": [
+    "Nemotron is not given the count; this checks whether leaving it (and the names) out changes anything. --no-live. Other sessions idle.",
+    "Transcript identical, turn for turn (speakers, times and words), with the speaker count and with neither count nor names. The 'How many people spoke?' question on Stop was removed after this."
+   ]
+  },
+  {
+   "id": "2026-12-14-03-board-room-hour-nothing-nemotron-no-speaker-count-and-no-names",
+   "kind": "pipeline",
+   "name": "Nemotron, no speaker count and no names",
+   "solution": "speech-found-during-the-meeting",
+   "recording": "03-board-room-hour-nothing",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "0fbe405 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-14T02:50:07+00:00",
+   "app_version": "0.2.17",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "mic": {
+       "passes": 2,
+       "first_pass_done_before": 0.0,
+       "second_pass_seconds": 1088.0,
+       "speakers_first_pass": 5,
+       "speakers": 5
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 3648.95,
+   "seconds": {
+    "load": 4.9,
+    "diarize": 122.1,
+    "voiceprints": 60.0,
+    "transcribe": 250.6,
+    "total": 437.9
+   },
+   "times_recording_length": 0.12,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 3648.95,
+     "speaker_hint": {},
+     "speech_found_before_seconds": 0.0,
+     "non_speech_segments_dropped": 0,
+     "speaker_doubt_segments": 3,
+     "checked_before_segments": 0,
+     "speakers_detected": 5,
+     "transcribed_before_seconds": 1.2,
+     "words": 8786,
+     "segments": 1255,
+     "der_percent": {
+      "no_collar": {
+       "der": 9.56,
+       "missed": 9.14,
+       "false_alarm": 0.37,
+       "confusion": 0.06
+      },
+      "collar_0.25": {
+       "der": 9.18,
+       "missed": 9.0,
+       "false_alarm": 0.12,
+       "confusion": 0.06
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 3648.95
+    }
+   },
+   "words": {
+    "wer_percent": 3.03,
+    "errors": 271,
+    "reference_words": 8932,
+    "wrong": 184,
+    "missing": 32,
+    "extra": 55
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.17,
+    "wrong_words": 15,
+    "words": 8786,
+    "doubt_turns": 3,
+    "doubt_words": 13,
+    "wrong_words_in_doubt_turns": 13,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.02,
+     "wrong_words": 2
+    }
+   },
+   "peak_memory_gb": 3.78,
+   "raw": "test-data/benchmark-runs/2026-12-14-03-board-room-hour-nothing-nemotron-no-speaker-count-and-no-names",
+   "notes": [
+    "Nemotron is not given the count; this checks whether leaving it (and the names) out changes anything. --no-live. Other sessions idle.",
+    "Transcript identical, turn for turn (speakers, times and words), with the speaker count and with neither count nor names. The 'How many people spoke?' question on Stop was removed after this."
+   ]
   }
  ]
 }

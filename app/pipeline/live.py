@@ -57,9 +57,9 @@ MAX_BEHIND_SECONDS = 600.0
 _SPEECH_FRAMES_AT_A_TIME = 160
 
 # After the recording stops, the worker keeps its models in memory this long for
-# the app to say "finish the meeting". The app says it within seconds, unless the
-# question about how many people spoke is left unanswered; then the worker goes,
-# and the meeting is processed by the pipeline on its own.
+# the app to say "finish the meeting". The app says it at once, or closes the
+# worker when the meeting must wait behind another (record_view.stop); then the
+# meeting is processed by the pipeline on its own. The wait is a safety net.
 WAIT_TO_FINISH_SECONDS = 300.0
 
 
