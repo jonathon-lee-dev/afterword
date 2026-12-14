@@ -57,8 +57,15 @@ class SpeechDetector:
             raise ModelMissingError(f"Voice activity model folder not found: {vad_dir}. Run scripts/setup_models.py.")
 
         import onnx_asr
+        import onnxruntime
 
-        self._vad = onnx_asr.load_vad("silero", vad_dir)
+        # The model is tiny and is run once for every 32 ms of sound. On one thread it is a little
+        # quicker than on all of them (19.5 s against 21.2 s for an hour of sound) and leaves the
+        # other cores alone: with the default they spend five times the processor time waiting
+        # for work. The result is the same.
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = 1
+        self._vad = onnx_asr.load_vad("silero", vad_dir, sess_options=options)
 
     def speech(self, samples: np.ndarray, sample_rate: int) -> list[tuple[float, float]]:
         """The stretches of speech in `samples` (mono float32), as (start, end) in seconds."""
@@ -67,6 +74,133 @@ class SpeechDetector:
         lengths = np.array([len(samples)], dtype=np.int64)
         found = next(iter(self._vad.segment_batch(samples[None, :], lengths, sample_rate)))
         return [(start / sample_rate, end / sample_rate) for start, end in found]
+
+    def new_pass(self) -> "SpeechPass | None":
+        """A reading of one track that can follow the recording (SpeechPass), or None if this
+        version of the detector's library cannot be driven a frame at a time."""
+        parts = ("_model", "_find_segments", "_merge_segments")
+        return SpeechPass(self) if all(hasattr(self._vad, part) for part in parts) else None
+
+    def _score(self, frame: np.ndarray, state: np.ndarray) -> tuple[np.float32, np.ndarray]:
+        """How likely one frame of sound is speech, and the model's memory after hearing it."""
+        output, state = self._vad._model.run(
+            ["output", "stateN"], {"input": frame[None, :], "state": state, "sr": [SPEECH_SAMPLE_RATE]}
+        )
+        return output[0, 0], state
+
+    def _stretches(self, scores: np.ndarray, total_samples: int) -> list[tuple[float, float]]:
+        """The stretches of speech that the frames' scores add up to, as `speech` gives them."""
+        found = self._vad._merge_segments(
+            self._vad._find_segments(iter(scores), SPEECH_HOP), total_samples, SPEECH_SAMPLE_RATE
+        )
+        return [(start / SPEECH_SAMPLE_RATE, end / SPEECH_SAMPLE_RATE) for start, end in found]
+
+
+# The speech detector hears 16 kHz sound in frames of this many samples, each with a little of the
+# sound before it, and keeps a small memory from one frame to the next (Silero's design, as
+# onnx_asr runs it). A frame's score depends only on the sound up to its end.
+SPEECH_SAMPLE_RATE = 16_000
+SPEECH_HOP = 512
+SPEECH_CONTEXT = 64
+_SPEECH_STATE_VERSION = 1
+
+
+class SpeechPass:
+    """The speech detector's reading of one track, in order, as the sound arrives.
+
+    `SpeechDetector.speech` reads a whole track at once, which takes about 20
+    seconds for an hour of sound. The detector only ever looks backwards, so
+    the same reading can be made while the meeting is recorded: `feed` takes
+    the next samples (16 kHz mono float32) and `step` scores the frames that
+    are complete. `finish`, given the whole track, scores what is left and
+    returns the stretches of speech, the same ones `speech` returns.
+    `state` and `restore` let a reading begun in one process end in another.
+    """
+
+    def __init__(self, detector: SpeechDetector, scores: np.ndarray | None = None, memory: np.ndarray | None = None):
+        self._detector = detector
+        self._scores = [np.asarray(scores, dtype=np.float32)] if scores is not None and len(scores) else []
+        self._frames = sum(len(part) for part in self._scores)
+        self._memory = np.zeros((2, 1, 128), dtype=np.float32) if memory is None else np.asarray(memory, dtype=np.float32)
+        self._waiting = np.zeros(0, dtype=np.float32)
+        self._waiting_start = 0  # where in the track the waiting sound begins, in samples
+        self._fed = self._frames * SPEECH_HOP
+
+    @property
+    def scored_seconds(self) -> float:
+        return self._frames * SPEECH_HOP / SPEECH_SAMPLE_RATE
+
+    @property
+    def behind_seconds(self) -> float:
+        """How much sound has been fed and not scored yet."""
+        return (self._fed - self._frames * SPEECH_HOP) / SPEECH_SAMPLE_RATE
+
+    def feed(self, samples: np.ndarray) -> None:
+        if self._fed == self._frames * SPEECH_HOP and not len(self._waiting):
+            self._waiting_start = self._fed  # nothing is waiting: a restored reading carries on from here
+        self._waiting = np.concatenate([self._waiting, np.asarray(samples, dtype=np.float32)])
+        self._fed += len(samples)
+
+    def step(self, most_frames: int = 1000, least_frames: int = 1) -> bool:
+        """Score up to `most_frames` of the frames that are complete, if at least `least_frames` are.
+        False if none was scored."""
+        ready = self._fed // SPEECH_HOP - self._frames
+        if ready < max(least_frames, 1):
+            return False
+        ready = min(ready, most_frames)
+        self._score(self._waiting, self._waiting_start, ready)
+        # The next frame begins with the end of this one.
+        keep_from = min(max(self._frames * SPEECH_HOP - SPEECH_CONTEXT, self._waiting_start), self._fed)
+        self._waiting, self._waiting_start = self._waiting[keep_from - self._waiting_start :], keep_from
+        return True
+
+    def _score(self, sound: np.ndarray, sound_start: int, count: int) -> None:
+        """Score the next `count` frames from `sound`, which begins at sample `sound_start` of the track."""
+        scores = np.empty(count, dtype=np.float32)
+        for index in range(count):
+            first = self._frames * SPEECH_HOP - SPEECH_CONTEXT - sound_start
+            frame = sound[max(first, 0) : first + SPEECH_CONTEXT + SPEECH_HOP]
+            if first < 0:  # the start of the track, or a reading restored without the sound before it
+                frame = np.concatenate([np.zeros(-first, dtype=np.float32), frame])
+            scores[index], self._memory = self._detector._score(frame, self._memory)
+            self._frames += 1
+        self._scores.append(scores)
+
+    def finish(self, samples: np.ndarray) -> list[tuple[float, float]]:
+        """Score the rest of the track, given all of it, and return its stretches of speech in seconds."""
+        if len(samples) < SPEECH_CONTEXT + SPEECH_HOP or self._frames * SPEECH_HOP > len(samples):
+            return self._detector.speech(samples, SPEECH_SAMPLE_RATE)
+        samples = np.asarray(samples, dtype=np.float32)
+        self._score(samples, 0, len(samples) // SPEECH_HOP - self._frames)
+        scores = np.concatenate(self._scores)
+        if left := len(samples) % SPEECH_HOP:
+            # The last, shorter frame is filled out with silence. It is not kept: more sound may follow it.
+            frame = np.concatenate([samples[-left - SPEECH_CONTEXT :], np.zeros(SPEECH_HOP - left, dtype=np.float32)])
+            last, _ = self._detector._score(frame, self._memory)
+            scores = np.append(scores, last)
+        return self._detector._stretches(scores, len(samples))
+
+    def state(self) -> dict[str, np.ndarray]:
+        """Everything needed to carry on from here, as arrays (see `restore`)."""
+        return {
+            "version": np.array(_SPEECH_STATE_VERSION),
+            "hop": np.array(SPEECH_HOP),
+            "scores": np.concatenate(self._scores) if self._scores else np.zeros(0, dtype=np.float32),
+            "memory": self._memory,
+        }
+
+    @classmethod
+    def restore(cls, detector: SpeechDetector, state) -> "SpeechPass | None":
+        """A reading picked up where `state` left it, or None if the state is not one this version wrote."""
+        try:
+            if int(state["version"]) != _SPEECH_STATE_VERSION or int(state["hop"]) != SPEECH_HOP:
+                return None
+            scores, memory = np.array(state["scores"], dtype=np.float32), np.array(state["memory"], dtype=np.float32)
+        except (KeyError, TypeError, ValueError):
+            return None
+        if scores.ndim != 1 or memory.shape != (2, 1, 128) or detector.new_pass() is None:
+            return None
+        return cls(detector, scores, memory)
 
 
 class Transcriber(Protocol):

@@ -53,6 +53,9 @@ MAX_KEPT_SECONDS = 900.0
 # sound waiting for it does not fill the memory. The pipeline does the rest.
 MAX_BEHIND_SECONDS = 600.0
 
+# The speech detector reads a track about five seconds at a time (frames of 32 ms).
+_SPEECH_FRAMES_AT_A_TIME = 160
+
 # After the recording stops, the worker keeps its models in memory this long for
 # the app to say "finish the meeting". The app says it within seconds, unless the
 # question about how many people spoke is left unanswered; then the worker goes,
@@ -125,9 +128,11 @@ class SingleTrack:
 class SpeakersTrack:
     """A track with several speakers: the first pass of speaker separation, then speech to text for
     each speaker stretch once it is settled, then the voiceprint of each settled speaker segment
-    that the check after the meeting will want (voiceprints.check_segments)."""
+    that the check after the meeting will want (voiceprints.check_segments). Beside those, the
+    speech detector's reading of the track (transcribe.SpeechPass), which the pipeline uses to
+    drop "speakers" that are not speech."""
 
-    def __init__(self, name: str, nemotron, transcriber, embedder=None):
+    def __init__(self, name: str, nemotron, transcriber, embedder=None, detector=None):
         from .nemotron import SpeakerPass, segments_from_logits
 
         self.name = name
@@ -146,8 +151,14 @@ class SpeakersTrack:
         self._prints = pieces.PrintCache()
         self._to_print: list[tuple[float, float]] = []
         self._printed: set[tuple[float, float]] = set()
+        self._speech = detector.new_pass() if detector is not None else None
+        self._speech_changed = False
 
     def receive(self, samples: np.ndarray) -> None:
+        if self._speech is not None:
+            self._speech.feed(samples)  # silence included: the detector's reading must cover the whole track
+            if self._speech.behind_seconds > MAX_KEPT_SECONDS:
+                self._speech = None  # never reached; the pipeline finds the speech afterwards
         if not self._heard_sound:
             if not samples.any():
                 # Nothing has played yet (Windows records exact silence then). The
@@ -161,6 +172,13 @@ class SpeakersTrack:
         self._tail.append(samples)
 
     def work(self) -> bool:
+        # The detector is quick (a second of work for about three minutes of sound), so it goes first.
+        # A few seconds at a time: woken for every block of sound, it would keep the processor busy.
+        listened = self._speech is not None and self._speech.step(least_frames=_SPEECH_FRAMES_AT_A_TIME)
+        self._speech_changed = self._speech_changed or listened
+        return self._work_on_speakers() or listened
+
+    def _work_on_speakers(self) -> bool:
         if self._pass.step():
             self._pass_changed = True
             self._look_for_settled_pieces()
@@ -221,9 +239,13 @@ class SpeakersTrack:
         if self._prints_changed:
             pieces.save_prints(folder, self.name, self._prints)
             self._prints_changed = False
+        if self._speech_changed and self._speech is not None:
+            pieces.save_speech_pass(folder, self.name, self._speech)
+            self._speech_changed = False
 
     def report(self) -> dict:
         return {
+            "speech_found": round(self._speech.scored_seconds, 1) if self._speech is not None else 0.0,
             "speakers_scored": round(self._pass.scored_seconds, 1),
             "transcribed": round(self._cache.transcribed_seconds, 1),
             "pieces": len(self._cache),
@@ -314,7 +336,7 @@ def follow(
         if name not in several:
             tracks[name] = SingleTrack(name, transcriber, detector)
         elif nemotron is not None:
-            tracks[name] = SpeakersTrack(name, nemotron, transcriber, embedder)
+            tracks[name] = SpeakersTrack(name, nemotron, transcriber, embedder, detector)
     loaded = Loaded(nemotron=nemotron, embedder=embedder, detector=detector, transcriber=transcriber, engine=engine)
     if not tracks:
         del transcriber, detector  # nothing to do during this meeting: give the memory back
