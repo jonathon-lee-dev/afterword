@@ -69,6 +69,7 @@ class FlowLayout(QLayout):
 
     def addItem(self, item) -> None:
         self._items.append(item)
+        self.invalidate()  # as Qt's own layouts do; otherwise items added while hidden stay piled at the corner
 
     def addStretch(self) -> None:
         """Everything added after this sits against the right edge of whichever line it lands on."""
@@ -81,7 +82,11 @@ class FlowLayout(QLayout):
         return self._items[index] if 0 <= index < len(self._items) else None
 
     def takeAt(self, index: int):
-        return self._items.pop(index) if 0 <= index < len(self._items) else None
+        if not 0 <= index < len(self._items):
+            return None
+        item = self._items.pop(index)
+        self.invalidate()
+        return item
 
     def expandingDirections(self):
         return Qt.Orientation(0)
