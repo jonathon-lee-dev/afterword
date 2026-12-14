@@ -66,7 +66,9 @@ def test_segment_that_sounds_like_another_speaker_is_marked_and_kept_apart():
     ]
     prints = {"A": SpeakerPrint(_FakeEmbedder().embed(samples[:RATE]), 4.0), "B": SpeakerPrint(_FakeEmbedder().embed(samples[-RATE:]), 5.0)}
 
-    assert check_segments(_FakeEmbedder(), samples, segments, prints) == 1
+    counts = []
+    assert check_segments(_FakeEmbedder(), samples, segments, prints, counted=lambda *count: counts.append(count)) == 1
+    assert counts == [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)]  # for the progress: each segment, then all done
     assert [s.suggested for s in segments] == [None, "B", None, None]
     assert [(s.speaker, s.start, s.end, s.suggested) for s in speaker_stretches(segments)] == [
         ("A", 0.0, 4.0, None),

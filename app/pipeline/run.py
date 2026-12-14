@@ -89,6 +89,9 @@ CLIP_SECONDS = 8.0
 # Label for the microphone track in own-laptop mode, where every line is the owner.
 _OWNER = "OWNER"
 
+# Counts within a step (_counter) are reported at most this often, so the progress stays a short read.
+_COUNT_EVERY_SECONDS = 0.5
+
 # A speaker flag: two separated speakers matched the same saved person.
 SAME_PERSON = "same-person"
 
@@ -375,7 +378,7 @@ def run(
             # Voiceprints the live worker made for these segments during the meeting are reused (pieces.py).
             made_before = pieces.load_prints(folder, name) if use_live and fast_voiceprints else None
             track_meta[name]["speaker_doubt_segments"] = check_segments(
-                embedder, samples, usable, prints[name], known=made_before
+                embedder, samples, usable, prints[name], known=made_before, counted=_counter(progress, "voiceprints", name)
             )
             track_meta[name]["checked_before_segments"] = made_before.reused if made_before is not None else 0
             stretches[name] = speaker_stretches(usable)
@@ -405,7 +408,9 @@ def run(
             progress(stage="transcribe", track=name)
             if stretches.get(name):
                 cache = (pieces.load_clips(folder, name, engine_name) if reuse else None) or pieces.ClipCache(engine_name)
-                track_turns = _transcribe_by_speaker(transcriber, track, stretches[name], cache, engine_said.get(name))
+                track_turns = _transcribe_by_speaker(
+                    transcriber, track, stretches[name], cache, engine_said.get(name), _counter(progress, "transcribe", name)
+                )
                 track_meta[name]["speakers_detected"] = len({t.speaker for t in track_turns})
                 track_meta[name]["transcribed_before_seconds"] = round(cache.reused_seconds, 1)
             else:
@@ -506,6 +511,21 @@ def run(
     return transcript
 
 
+def _counter(progress: Progress, stage: str, track: str) -> Callable[[int, int], None]:
+    """Report how much of a step is done on one track ("done" of "of"), for the meeting's processing page:
+    the first and last counts, and the rest no more often than every _COUNT_EVERY_SECONDS."""
+    last = None
+
+    def counted(done: int, total: int) -> None:
+        nonlocal last
+        now = time.monotonic()
+        if last is None or done >= total or now - last >= _COUNT_EVERY_SECONDS:
+            last = now
+            progress(stage=stage, track=track, done=done, of=total)
+
+    return counted
+
+
 class _Clock:
     """Seconds spent in each stage, for meta and scripts/bench.py."""
 
@@ -536,6 +556,7 @@ def _transcribe_by_speaker(
     stretches: list[SpeakerSegment],
     cache: pieces.ClipCache | None = None,
     engine_said: dict | None = None,
+    counted: Callable[[int, int], None] | None = None,
 ) -> list[Turn]:
     """Transcribe a track one speaker stretch at a time.
 
@@ -545,10 +566,15 @@ def _transcribe_by_speaker(
 
     A piece that `cache` already holds the words of is not transcribed again, nor
     one whose exact samples `engine_said` holds the engine's words for (pieces.heard).
+    `counted(done, total)` is called as the pieces are done, for the app's progress.
     """
     samples = track.samples
     turns: list[Turn] = []
-    for stretch in stretches:
+    gaps = list(uncovered(stretches, track.duration))
+    total = len(stretches) + len(gaps)
+    count = counted or (lambda done, total: None)
+    for done, stretch in enumerate(stretches):
+        count(done, total)
         first, last = pieces.clip_bounds(
             stretch.start - STRETCH_PADDING_SECONDS, stretch.end + STRETCH_PADDING_SECONDS, len(samples)
         )
@@ -557,11 +583,14 @@ def _transcribe_by_speaker(
         for turn in found:
             turn.suggested = stretch.suggested
         turns += found
-    for start, end in uncovered(stretches, track.duration):
+    for done, (start, end) in enumerate(gaps, len(stretches)):
+        count(done, total)
         first, last = pieces.clip_bounds(start, end, len(samples))
         words = pieces.heard(transcriber, cache, samples, first, last, is_speech=False, engine_said=engine_said)
         if words:
             turns += build_turns(words, assign_speakers(words, stretches), track.name)
+    if total:
+        count(total, total)
     return coalesce_turns(turns)
 
 
