@@ -182,3 +182,91 @@ def test_a_new_database_starts_at_the_current_layout_with_no_copy(tmp_path):
     with sqlite3.connect(path) as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == db_module.LAYOUT
     assert [p.name for p in path.parent.iterdir()] == ["app.db"]
+
+
+# ---------------------------------------------------------------- forgetting a voice everywhere
+
+
+def _meeting_with_voices(db, root, name, speakers):
+    """A meeting folder whose transcript gives each speaker id a person, with every speaker's voice kept
+    in embeddings.npz and a live print file, as the pipeline leaves them."""
+    import json
+
+    folder = root / "meetings" / name
+    (folder / "live").mkdir(parents=True)
+    transcript = {"speakers": [{"id": sid, "track": "system", "person_id": pid} for sid, pid in speakers.items()], "turns": []}
+    (folder / "transcript.json").write_text(json.dumps(transcript), encoding="utf-8")
+    np.savez(folder / "embeddings.npz", **{sid: _print(index + 1) for index, sid in enumerate(speakers)})
+    np.savez(folder / "live" / "system.prints.npz", P0=_print(9))
+    (folder / "live" / "hints.json").write_text("{}", encoding="utf-8")
+    return folder, db.add_meeting(folder, "2026-12-11T09:30:00+10:00", "own-laptop", "done")
+
+
+def _kept(folder):
+    with np.load(folder / "embeddings.npz") as saved:
+        return sorted(saved.files)
+
+
+def test_deleting_a_person_removes_their_voice_from_the_meetings_files(db, tmp_path):
+    priya, tom = db.get_or_add_person("Priya"), db.get_or_add_person("Tom")
+    folder, meeting_id = _meeting_with_voices(db, tmp_path, "a", {"S1": priya.id, "S2": tom.id})
+    db.save_voiceprint(priya.id, _print(1), "system", meeting_id)
+
+    db.delete_person(priya.id)
+
+    assert _kept(folder) == ["S2"]  # Tom's voice stays; renaming S1 later cannot learn Priya's voice again
+    assert not (folder / "live" / "system.prints.npz").exists() and (folder / "live" / "hints.json").exists()
+    assert json_speakers(folder) == {"S1": priya.id, "S2": tom.id}  # the transcript keeps its names
+
+
+def json_speakers(folder):
+    import json
+
+    data = json.loads((folder / "transcript.json").read_text(encoding="utf-8"))
+    return {speaker["id"]: speaker["person_id"] for speaker in data["speakers"]}
+
+
+def test_deleting_one_voiceprint_removes_that_voice_from_its_meeting(db, tmp_path):
+    priya = db.get_or_add_person("Priya")
+    folder, meeting_id = _meeting_with_voices(db, tmp_path, "a", {"S1": priya.id, "S2": None})
+    db.save_voiceprint(priya.id, _print(1), "system", meeting_id)
+    other, _ = _meeting_with_voices(db, tmp_path, "b", {"S1": priya.id})
+
+    db.delete_voiceprint(db.person_voices(priya.id)[0].id)
+
+    assert _kept(folder) == ["S2"] and _kept(other) == ["S1"]  # only the meeting it was learned from
+
+
+def test_deleting_voiceprints_also_drops_the_copy_saved_before_an_upgrade(db, tmp_path):
+    data = tmp_path / "data"
+    copy = data / "app-layout-2.db"
+    copy.write_bytes(b"an old copy, voiceprints and all")
+    priya = db.get_or_add_person("Priya")
+    db.save_voiceprint(priya.id, _print(1), "system")
+    db.delete_voiceprints(priya.id)
+    assert not copy.exists()
+
+
+def test_old_upgrade_copies_go_after_thirty_days_and_new_ones_stay(tmp_path):
+    import os
+    import time
+
+    data = tmp_path / "data"
+    data.mkdir()
+    old, new = data / "app-layout-1.db", data / "app-layout-2.db"
+    old.write_bytes(b"old")
+    new.write_bytes(b"new")
+    month_ago = time.time() - 31 * 86_400
+    os.utime(old, (month_ago, month_ago))
+    Database(data / "app.db").close()
+    assert not old.exists() and new.exists()
+
+
+def test_deleted_rows_are_overwritten_in_the_file(db):
+    assert db._db.execute("PRAGMA secure_delete").fetchone()[0] == 1
+    priya = db.get_or_add_person("Priya")
+    marker = np.frombuffer(b"VOICE-MARK-1234!" * 4, dtype="float32")
+    db.save_voiceprint(priya.id, marker, "system")
+    db.delete_person(priya.id)
+    db._db.execute("PRAGMA wal_checkpoint")
+    assert b"VOICE-MARK-1234!" not in db._path.read_bytes()

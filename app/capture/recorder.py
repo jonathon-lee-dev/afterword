@@ -66,6 +66,7 @@ class TrackWriter(threading.Thread):
         self.path = path
         self.sample_rate = sample_rate
         self.error: str | None = None
+        self._finishing = False
         self._tap = tap
         self._zero = started
         self._clock = clock
@@ -77,12 +78,17 @@ class TrackWriter(threading.Thread):
         self._lock = threading.Lock()
 
     def push(self, frames: np.ndarray) -> None:
-        """Called from the sound system's thread."""
-        self._queue.put((self._clock() - self._zero, frames))
+        """Called from the sound system's thread. Once writing has failed nothing more is queued, so the
+        sound of a long meeting does not pile up in memory with nothing left to write it."""
+        if self.error is None and not self._finishing:
+            self._queue.put((self._clock() - self._zero, frames))
 
-    def finish(self) -> None:
-        """Stop after everything queued is written, padded to the moment of this call."""
-        self._queue.put((self._clock() - self._zero, None))
+    def finish(self, at: float | None = None) -> None:
+        """Stop after everything queued is written, padded to the moment of this call (or to the clock
+        reading `at`, so several tracks end together). Sound pushed after this (from a device that would
+        not stop) is let go."""
+        self._finishing = True
+        self._queue.put(((self._clock() if at is None else at) - self._zero, None))
         self.join()
 
     def level_dbfs(self) -> float:
@@ -165,6 +171,7 @@ class Recorder:
             self._sources["system"] = system
         self._live = live
         self._writers: dict[str, TrackWriter] = {}
+        self._stop_errors: dict[str, str] = {}  # a device that would not stop cleanly
         self._started: float | None = None
         self._awake = _KeepAwake()
 
@@ -173,7 +180,8 @@ class Recorder:
         return {name: source.device_name for name, source in self._sources.items()}
 
     def start(self) -> None:
-        """Start both tracks from one clock reading. Raises CaptureError if a device will not open."""
+        """Start both tracks from one clock reading. Raises CaptureError if a device will not open, or
+        a file cannot be made; whatever had started is stopped again first, so nothing goes on recording."""
         self.folder.mkdir(parents=True, exist_ok=True)
         if self._live is not None and not self._live.start({n: s.sample_rate for n, s in self._sources.items()}):
             self._live = None
@@ -185,21 +193,30 @@ class Recorder:
                 self._writers[name] = writer
                 writer.start()
                 source.start(writer.push)
-        except CaptureError:
+        except Exception as error:
             self.stop()
             if self._live is not None:
                 self._live.close()  # nothing was recorded, so there is nothing for it to finish
                 self._live = None
-            raise
+            if isinstance(error, CaptureError):
+                raise
+            raise CaptureError(f"Recording could not start: {error}") from error
         self._awake.start()
 
     def stop(self) -> float:
-        """Stop recording and close the files. Returns the length of the recording in seconds."""
+        """Stop recording and close the files. Returns the length of the recording in seconds.
+
+        Every device is told to stop and every file is closed even if one device fails to stop (one
+        unplugged mid-meeting, say): that failure is reported in errors(), never left recording."""
         self._awake.stop()
-        for source in self._sources.values():
-            source.stop()
+        for name, source in self._sources.items():
+            try:
+                source.stop()
+            except Exception as error:  # noqa: BLE001 - the files must still be closed
+                self._stop_errors[name] = f"the device did not stop cleanly ({error})"
+        stopped = time.monotonic()  # one reading for every track, so they all end at the same moment
         for writer in self._writers.values():
-            writer.finish()
+            writer.finish(at=stopped)
         if self._live is not None:
             self._live.recording_stopped()
         return self.elapsed()
@@ -230,7 +247,9 @@ class Recorder:
         return writer.silent_seconds() if writer else 0.0
 
     def errors(self) -> dict[str, str]:
-        return {name: writer.error for name, writer in self._writers.items() if writer.error}
+        found = dict(self._stop_errors)
+        found.update({name: writer.error for name, writer in self._writers.items() if writer.error})
+        return found
 
 
 class _KeepAwake:

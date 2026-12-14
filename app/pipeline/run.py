@@ -241,7 +241,7 @@ def run(
             track_meta[name] = {"status": "missing"}
             continue
         progress(stage="load", track=name)
-        track = load_track(path, name)
+        track = load_track(path, name, repair_unfinished=True)  # the meeting's own recording: mended in place after a crash
         peak = None if track.peak_dbfs == float("-inf") else round(track.peak_dbfs, 1)
         track_meta[name] = {"status": "processed", "duration": round(track.duration, 2), "peak_dbfs": peak}
         if track.is_silent:

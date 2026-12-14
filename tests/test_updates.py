@@ -26,6 +26,22 @@ def test_check_reads_the_latest_release():
     assert updates.check("0.2.6", fetch=lambda: None) == updates.UpdateCheck("0.2.6")
 
 
+def test_only_a_page_of_this_repository_is_ever_opened():
+    elsewhere = {"tag_name": "v0.2.7", "html_url": "https://evil.example/download"}
+    assert updates.check("0.2.6", fetch=lambda: elsewhere).page == updates.RELEASES_PAGE
+    sneaky = {"tag_name": "v0.2.7", "html_url": "file:///C:/Windows/System32/calc.exe"}
+    assert updates.check("0.2.6", fetch=lambda: sneaky).page == updates.RELEASES_PAGE
+    assert updates.release_page(None) == updates.RELEASES_PAGE
+
+
+def test_a_strange_answer_cannot_stop_the_check():
+    huge = {"tag_name": "v" + "9" * 5000, "html_url": updates.RELEASES_PAGE}  # past Python's limit on digits
+    assert updates.check("0.2.6", fetch=lambda: huge).newer_available
+    with pytest.raises(updates.UpdateCheckError):
+        updates.check("0.2.6", fetch=lambda: ["not", "a", "release"])
+    assert updates.check("0.2.6", fetch=lambda: {"tag_name": 7}).latest is None
+
+
 def test_messages_for_each_outcome():
     assert "0.2.7 is available" in settings_module.update_message(updates.UpdateCheck("0.2.6", "0.2.7"))
     assert settings_module.update_message(updates.UpdateCheck("0.2.7", "0.2.7")) == "This is the latest version."

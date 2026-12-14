@@ -15,7 +15,10 @@ where uv >nul 2>nul
 if not errorlevel 1 goto have_uv
 
 echo  Step 1 of 3: installing uv, the tool that installs everything else...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://astral.sh/uv/install.ps1 | iex"
+rem The installer of one fixed version of uv, the one Afterword is tested with, so a new uv release
+rem (or a changed installer) cannot change what setup runs. Keep it in step with required-version in pyproject.toml.
+set "UV_VERSION=0.13.10"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://astral.sh/uv/%UV_VERSION%/install.ps1 | iex"
 if errorlevel 1 goto failed
 set "PATH=%USERPROFILE%\.local\bin;%PATH%"
 where uv >nul 2>nul

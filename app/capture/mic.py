@@ -78,7 +78,9 @@ class MicSource:
             raise CaptureError(f"Could not open the microphone \"{self.device_name}\": {error}") from error
 
     def stop(self) -> None:
-        if self._stream is not None:
-            self._stream.stop()
-            self._stream.close()
-            self._stream = None
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            try:
+                stream.stop()
+            finally:
+                stream.close()  # even if stopping failed (the device unplugged), so it stops delivering sound

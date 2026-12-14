@@ -76,7 +76,7 @@ from app.store.db import FROM_FILE, FROM_SAMPLE, MAX_VOICEPRINTS_PER_PERSON, Dat
 from app.store.paths import REPO_ROOT
 from app.store.transcript import MeetingTranscript
 
-from . import theme
+from . import plain_tip, theme
 from .badges import badge_height, badge_width, draw_badge, tint
 from .processing import pipeline_python
 from .transcript_view import initials
@@ -578,7 +578,7 @@ class FaceButton(QAbstractButton):
         self.playing = False
         self.setCursor(Qt.CursorShape.PointingHandCursor if playable else Qt.CursorShape.ArrowCursor)
         self.setAccessibleName(f"Hear {person.name}" if playable else f"{person.name}: no voice to play yet")
-        self.setToolTip(f"Play {person.name}'s voice" if playable else "No voice to play yet")
+        self.setToolTip(plain_tip(f"Play {person.name}'s voice") if playable else "No voice to play yet")
         self.setFixedSize(self.WIDTH, self.AVATAR + 44)
 
     def set_playing(self, playing: bool) -> None:
@@ -1287,7 +1287,7 @@ class PeopleView(QWidget):
             item.setData(_NAME_ROLE, person.name)
             item.setData(_OWNER_ROLE, person.is_owner)
             item.setData(_SEARCH_ROLE, f"{person.name} {person.email or ''}".lower())
-            item.setToolTip(f"{person.name}\n{_count(voices)}")
+            item.setToolTip(plain_tip(f"{person.name}\n{_count(voices)}"))
             self._list.addItem(item)
         ids = [person.id for person in people]
         if people:
@@ -1555,7 +1555,7 @@ class PeopleView(QWidget):
             self,
             "Delete voiceprints",
             f"Delete every saved voiceprint for {person.name}? The app will no longer recognise this voice. "
-            "Transcripts already made are not changed.",
+            "The voice is also removed from the files of past meetings; their transcripts keep the name and lines.",
         )
         if answer == QMessageBox.StandardButton.Yes:
             self._player.stop()
@@ -1570,7 +1570,7 @@ class PeopleView(QWidget):
             self,
             "Delete person",
             f"Delete {person.name} and their saved voiceprints? The app will no longer recognise this voice. "
-            "Transcripts already made are not changed.",
+            "The voice is also removed from the files of past meetings; their transcripts keep the name and lines.",
         )
         if answer == QMessageBox.StandardButton.Yes:
             self._player.stop()

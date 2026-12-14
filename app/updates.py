@@ -38,8 +38,17 @@ class UpdateCheckError(Exception):
 
 
 def version_key(version: str) -> tuple[int, ...]:
-    """'v0.2.10' -> (0, 2, 10), so versions compare as numbers and 0.2.10 comes after 0.2.9."""
-    return tuple(int(number) for number in re.findall(r"\d+", version))
+    """'v0.2.10' -> (0, 2, 10), so versions compare as numbers and 0.2.10 comes after 0.2.9.
+    Each number is cut to 9 digits, so no tag, however long, can stop the comparison."""
+    return tuple(int(number[:9]) for number in re.findall(r"\d+", version))
+
+
+def release_page(url) -> str:
+    """The page to open for a new version: the one GitHub names, if it is this repository's own release
+    page, and otherwise the Releases page. Only a page under the repository is ever opened."""
+    if isinstance(url, str) and url.startswith(f"https://github.com/{REPOSITORY}/releases/"):
+        return url
+    return RELEASES_PAGE
 
 
 def _fetch_latest() -> dict | None:
@@ -68,4 +77,7 @@ def check(installed: str = __version__, fetch=_fetch_latest) -> UpdateCheck:
     release = fetch()
     if not release:
         return UpdateCheck(installed)
-    return UpdateCheck(installed, release.get("tag_name", "").lstrip("v") or None, release.get("html_url") or RELEASES_PAGE)
+    if not isinstance(release, dict):
+        raise UpdateCheckError("GitHub's answer could not be read. Try again later.")
+    tag = release.get("tag_name")
+    return UpdateCheck(installed, (tag if isinstance(tag, str) else "").lstrip("v") or None, release_page(release.get("html_url")))

@@ -124,11 +124,57 @@ def test_recorder_writes_both_tracks_at_each_devices_own_rate(tmp_path):
     assert abs(mic_info.duration - seconds) < 0.5
 
 
+class _StuckSource(_FakeSource):
+    """A device that fails to stop, as one unplugged mid-meeting can."""
+
+    def stop(self):
+        raise RuntimeError("Unanticipated host error")
+
+
+def test_a_device_that_will_not_stop_still_lets_the_files_close(tmp_path):
+    mic, system = _StuckSource("USB mic", RATE), _FakeSource("Speakers", RATE)
+    recorder = Recorder(tmp_path / "meeting", mic, system)
+    recorder.start()
+    mic.on_audio(np.full(4800, 0.1, dtype=np.float32))
+    recorder.stop()  # does not raise
+    assert "did not stop cleanly" in recorder.errors()["mic"]
+    assert system.on_audio is None  # the other device was stopped too
+    assert sf.info(tmp_path / "meeting" / "mic.flac").frames > 0  # closed properly: readable
+    mic.on_audio(np.full(4800, 0.1, dtype=np.float32))  # it keeps delivering: let go, not queued
+    assert recorder._writers["mic"]._queue.empty()
+
+
+def test_a_track_that_failed_to_write_stops_queueing_sound(tmp_path):
+    clock = _Clock()
+    writer = TrackWriter(tmp_path / "mic.flac", RATE, started=clock.now, clock=clock)
+    writer.error = "No space left on the disk"
+    writer.push(np.full(4800, 0.1, dtype=np.float32))
+    assert writer._queue.empty()  # nothing piles up in memory for an hour
+
+
+def test_a_file_that_cannot_be_made_stops_whatever_had_started(tmp_path, monkeypatch):
+    import app.capture.recorder as recorder_module
+
+    mic, system = _FakeSource("Mic", RATE), _FakeSource("Speakers", RATE)
+    made = []
+
+    def writer(path, *args, **kwargs):
+        if made:
+            raise OSError("Disk full")
+        made.append(path)
+        return TrackWriter(path, *args, **kwargs)
+
+    monkeypatch.setattr(recorder_module, "TrackWriter", writer)
+    with pytest.raises(CaptureError, match="could not start"):
+        Recorder(tmp_path / "meeting", mic, system).start()
+    assert mic.on_audio is None  # the microphone that had started is not left recording
+
+
 def test_a_recording_cut_short_by_a_crash_can_still_be_processed(tmp_path):
     path = _crashed_recording(tmp_path / "mic.flac")
     assert unfinished(path)  # the crash left it without its length, which libsndfile cannot read past
 
-    track = load_track(path, "mic")  # what processing does: it is repaired first
+    track = load_track(path, "mic", repair_unfinished=True)  # what processing does: it is repaired first
 
     assert not unfinished(path)
     # All but the block the encoder was still filling when it died (4096 frames, under 0.1 s).
@@ -151,6 +197,34 @@ def test_repair_keeps_every_sample_and_drops_only_a_block_cut_off_part_way(tmp_p
     kept, _ = sf.read(path, dtype="int32")
     original, _ = sf.read(whole, dtype="int32")
     assert np.array_equal(kept, original[: len(kept)])
+
+
+def test_a_file_chosen_by_the_user_is_only_read_even_without_its_length(tmp_path):
+    path = _crashed_recording(tmp_path / "sample.flac")  # like a file from a streaming encoder
+    before = path.read_bytes()
+
+    track = load_track(path, "sample")  # what a voice sample from a file does
+
+    assert 2.9 <= track.duration <= 3.0
+    assert path.read_bytes() == before and unfinished(path)
+    assert sorted(item.name for item in tmp_path.iterdir()) == ["sample.flac"]
+
+
+def test_repair_keeps_the_original_when_it_stops_at_damage_part_way(tmp_path):
+    path = tmp_path / "mic.flac"
+    noise = np.random.default_rng(1).uniform(-0.5, 0.5, RATE * 90).astype(np.float32)  # noise packs badly: a big file
+    sf.write(path, noise, RATE, format="FLAC")
+    size = path.stat().st_size
+    assert size > 1_000_000
+    with open(path, "r+b") as f:  # damage a third of the way in
+        f.seek(size // 3)
+        f.write(b"\xff" * 4096)
+
+    repair(path)
+
+    kept = tmp_path / "mic.before-repair.flac"
+    assert kept.is_file() and kept.stat().st_size == size
+    assert path.stat().st_size < size * 0.9
 
 
 def test_a_finished_recording_is_not_touched(tmp_path):
