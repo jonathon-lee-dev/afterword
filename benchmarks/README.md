@@ -49,6 +49,11 @@ Every test worth comparing against later goes in here, whatever it measured.
 | `live-worker-finishes-the-meeting` | As nemotron-short-second-pass, and the live worker is not closed when the recording stops. It is told, finishes what it can, saves, and waits up to 5 minutes with its models in memory; when the app asks, it runs the pipeline itself at normal priority with those models (`finish` in app/pipeline/live.py, `Loaded` in app/pipeline/run.py), so nothing is loaded twice. The processing panel reads its progress from the worker's log and starts the usual program if the worker has gone or goes part way. | The default from version 0.2.16. Tested 14 Dec 2026 (some runs are stamped 13 Dec, the date in UTC) and merged the same day (pull request 56). Wait after Stop, kept worker against a new program on the same live work: Teams call 8.7 s against 19.2 s; 2-minute board room 11.6 s against 21.1 s; hour board room 70.6 s against 79 s. Transcripts identical, times included. The worker's memory (3.5 to 4.1 GB) is held until it has finished instead of being freed and loaded again. | From version 0.2.16, with PYTHONPATH on the code: `python play_keep.py <test-data folder> <work folder>`, from test-data/benchmark-runs/2026-12-14-keep-worker-after-stop/scripts. It plays the recording at meeting speed (61 minutes for the hour), has the worker finish it, then runs a new program on the same live work. play_panel.py beside it does the same through the app's processing panel. |
 | `speech-found-during-the-meeting` | As live-worker-finishes-the-meeting, and the speech detector's reading of each several-speaker track is made during the meeting. The detector (Silero) only looks backwards, so the live worker scores its 32 ms frames as the sound arrives, five seconds at a time, and saves the scores and the model's memory (transcribe.SpeechPass, <track>.speech.npz in the live folder); after Stop the pipeline scores what is left and gets the same stretches of speech as a reading of the whole track. The detector also runs on one processor thread instead of all of them. | The default from version 0.2.17. Tested 14 Dec 2026 and merged the same day (pull request 58). Wait after Stop with the kept worker, against 0.2.16 the same day: hour board room 49.2 s against 70.6 s; 2-minute board room 10.4 s against 11.6 s; Teams call 5.6 s against 8.7 s (about 1 s of that is this change; the rest is a quieter PC). Transcripts identical to a run without it, times included. | From version 0.2.17, with PYTHONPATH on the code: `python play_keep.py <test-data folder> <work folder>`, from test-data/benchmark-runs/2026-12-14-ideas-3-and-4/scripts. It plays the recording at meeting speed (61 minutes for the hour), has the worker finish it, then runs a new program on the same live work. profile_vp.py beside it gives the step-by-step timing of one run. |
 | `nemotron-transformer-in-onnx-runtime` | The speaker model's 31 transformer layers run in ONNX Runtime instead of PyTorch, from a file exported from the model; the model's memory of voices and everything else stay as they are. | Tried 14 Dec 2026 and not adopted. Transcripts identical on the three recordings, and no time saved after Stop: on the hour the speaker step took 31.6 s against 28.5 s, and the whole wait 72.1 s against 69.1 s. It would need a 396 MB file made on each computer. An 8-bit copy is 14% quicker per piece and changes the model's output; not taken further. | With PYTHONPATH on main at ffe7813: `python nemo_onnx.py <folder>` exports and times the transformer; `python inproc_onnx.py <saved live folder> <test-data folder> <work folder> --onnx <folder>/tower.onnx` runs a meeting with it. Both in test-data/benchmark-runs/2026-12-14-ideas-3-and-4/scripts. |
+| `faster-sound-reading` | A track is decoded by 4 threads, 30-second blocks side by side, and resampled in order, so the samples are the same; digital silence at the start of a track is not resampled until something follows it, and a track silent throughout not at all. The two tracks are read at the same time. | Trial, 14 Dec 2026, on branch faster-sound-reading, with a pull request opened the same day. Hour, worker kept: 48.6 and 45.0 s after Stop against 54.1 and 49.5 s (reading 1.6 s against 4.8 to 6.2 s); 2-minute recordings unchanged. Same samples on every file tried, same transcripts. | On branch faster-sound-reading (or main once it is merged), with the scripts in test-data/benchmark-runs/2026-12-14-five-more-speed-ideas/scripts: check_read.py and abc.ps1 there. |
+| `voiceprints-beside-speech-to-text` | With the live worker's speech model in memory, speech to text starts beside the voiceprints, on the speaker stretches as they are before the voiceprint check marks any segment. The pipeline then takes the engine's words for every exact piece already given to it (pieces.heard engine_said) and gives it only the pieces the check cut differently. | Trial, 14 Dec 2026; part of branch speech-to-text-during-speaker-pass, with a pull request opened the same day. Same transcripts on every run. On a quieter PC, worker kept: hour 47.4 s after Stop against 51.5 s (medians of three); 2-minute board room 8.2 and 8.8 s against 11.3 and 9.4 s; Teams call 6.8 and 6.9 s against 7.7 and 8.3 s. On a busy PC it saved little: it needs free processor cores. | On branch speech-to-text-during-speaker-pass (or main once it is merged), with the scripts in test-data/benchmark-runs/2026-12-14-five-more-speed-ideas/scripts: abc.ps1 there. |
+| `speech-to-text-during-speaker-pass` | As voiceprints-beside-speech-to-text, and also beside the speaker step: tracks holding one person are finished while the speakers of the others are separated, and once the first speaker pass is done its pieces are transcribed while the second pass runs (the end of the meeting keeps the first pass's labels whenever the second pass stops early). | Trial, 14 Dec 2026, on branch speech-to-text-during-speaker-pass, with a pull request opened the same day. Same transcripts on every run. On a quieter PC, worker kept: hour 46.1 s against 51.5 s (medians of three; 47.4 s with idea 4 alone); 2-minute board room 8.0 and 8.2 s; Teams call 7.8 and 6.8 s. On a busy PC the second speaker pass slowed by as much as speech to text saved. | On branch speech-to-text-during-speaker-pass (or main once it is merged), with the scripts in test-data/benchmark-runs/2026-12-14-five-more-speed-ideas/scripts: abc.ps1 there. |
+| `second-pass-during-meeting` | The live worker makes the second speaker pass during the meeting: as soon as the first pass has met everyone it has heard, from the memory of voices then, starting again whenever someone new is met, and keeping the sound from the start (up to 30 minutes) for it. Once it has caught up, the pieces to transcribe and print follow its labels. The pipeline uses it if nobody new was met after it started (nemotron.SecondPass, <track>.second.npz). | Trial, 14 Dec 2026, on branch second-pass-during-meeting, with a pull request opened the same day. Wait after Stop, worker kept: hour 19.8 s against 49.2 s (speaker step 0.8 s); 2-minute board room 8.0 s against 10.4 s; Teams call 4.0 s against 5.6 s. Scores unchanged (268/269, 12, 13 word errors; 15, 0, 0 wrong-speaker words). The worker uses about 1 core during an hour's meeting instead of 0.7. | On branch second-pass-during-meeting (or main once it is merged), with the scripts in test-data/benchmark-runs/2026-12-14-five-more-speed-ideas/scripts: play_keep.py and snap_exp.py there. |
+| `draft-transcript-at-stop` | The live worker saves a draft of the transcript (live/draft.json) every time it saves, and at Stop: the words found so far, under the speakers of the first speaker pass. The page of a meeting being processed shows it under the progress card, updated as it changes. | Trial, 14 Dec 2026, on branch draft-transcript-at-stop, with a pull request opened the same day. Ready 0.02 to 0.6 s after Stop. Holds 99.5 % of the hour's final words (97.4 % under the same speaker), 97.5 % of the Teams call's (99.0 %), 72 % of the 2-minute board room's (99.1 %), where the worker was 35 s behind. Making it takes 0.25 s on the hour. | On branch draft-transcript-at-stop (or main once it is merged), with the scripts in test-data/benchmark-runs/2026-12-14-five-more-speed-ideas/scripts: draft_check.py there. |
 
 ## Whole pipeline
 
@@ -94,6 +99,10 @@ Synthetic Teams call, 2.1 minutes (123.2 s), two tracks: Alex on the microphone,
 | 2026-12-13 | The same live work finished by a new program, as 0.2.15 does | 0.2.15 | `nemotron-short-second-pass` | Parakeet v2 | 17.5 | 0.142 | 10.9 | 1.9 | 4.0 |  | 3.95 | 0.0 | 0.0 | 1.76 | `2026-12-13-01-teams-call-the-same-live-work-finished-by-a-new-program-as-0.2.15-does` |
 | 2026-12-14 | Meeting finished by its live worker, speech found during the meeting | 0.2.16 | `speech-found-during-the-meeting` | Parakeet v2 | 5.5 | 0.045 | 3.1 | 1.0 | 0.7 | 3.62 | 3.95 | 0.0 | 0.0 | 1.76 | `2026-12-14-01-teams-call-meeting-finished-by-its-live-worker-speech-found-during-the-meeting` |
 | 2026-12-14 | The same live work, speech reading included, finished by a new program | 0.2.16 | `speech-found-during-the-meeting` | Parakeet v2 | 14.3 | 0.116 | 8.9 | 1.1 | 3.7 |  | 3.95 | 0.0 | 0.0 | 1.76 | `2026-12-14-01-teams-call-the-same-live-work-speech-reading-included-finished-by-a-new-program` |
+| 2026-12-14 | Meeting finished by its live worker, draft transcript saved at Stop | 0.2.18 | `draft-transcript-at-stop` | Parakeet v2 | 10.4 | 0.084 | 6.7 | 1.6 | 1.1 | 3.62 | 3.95 | 0.0 | 0.0 | 1.76 | `2026-12-14-01-teams-call-meeting-finished-by-its-live-worker-draft-transcript-saved-at-stop` |
+| 2026-12-14 | The same live work, draft included, finished by a new program | 0.2.18 | `draft-transcript-at-stop` | Parakeet v2 | 25.8 | 0.209 | 14.3 | 1.8 | 9.0 |  | 3.95 | 0.0 | 0.0 | 1.76 | `2026-12-14-01-teams-call-the-same-live-work-draft-included-finished-by-a-new-program` |
+| 2026-12-14 | Meeting finished by its live worker, second speaker pass made during the meeting | 0.2.18 | `second-pass-during-meeting` | Parakeet v2 | 3.8 | 0.031 | 0.6 | 1.5 | 0.8 | 3.62 | 3.95 | 0.0 | 0.0 | 1.83 | `2026-12-14-01-teams-call-meeting-finished-by-its-live-worker-second-speaker-pass-made-during-the-meeting` |
+| 2026-12-14 | The same live work, second pass included, finished by a new program | 0.2.18 | `second-pass-during-meeting` | Parakeet v2 | 13.3 | 0.108 | 7.7 | 1.2 | 3.7 |  | 3.95 | 0.0 | 0.0 | 1.83 | `2026-12-14-01-teams-call-the-same-live-work-second-pass-included-finished-by-a-new-program` |
 
 ### 01-teams-call-bleed-12db
 
@@ -162,6 +171,10 @@ Synthetic board-room meeting, 1.9 minutes (112.1 s), five voices on one micropho
 | 2026-12-14 | The same live work finished by a new program, as 0.2.15 does, second run, quiet PC | 0.2.15 | `nemotron-short-second-pass` | Parakeet v2 | 19.8 | 0.177 | 10.7 | 2.7 | 6.2 |  | 3.79 | 0.0 | 0.0 | 4.27 | `2026-12-14-02-board-room-the-same-live-work-finished-by-a-new-program-as-0.2.15-does-second-run-quiet-pc` |
 | 2026-12-14 | Meeting finished by its live worker, speech found during the meeting | 0.2.16 | `speech-found-during-the-meeting` | Parakeet v2 | 10.1 | 0.09 | 3.4 | 2.6 | 3.9 | 3.42 | 3.79 | 0.0 | 0.0 | 4.27 | `2026-12-14-02-board-room-meeting-finished-by-its-live-worker-speech-found-during-the-meeting` |
 | 2026-12-14 | The same live work, speech reading included, finished by a new program | 0.2.16 | `speech-found-during-the-meeting` | Parakeet v2 | 19.1 | 0.17 | 10.6 | 2.1 | 6.3 |  | 3.79 | 0.0 | 0.0 | 4.27 | `2026-12-14-02-board-room-the-same-live-work-speech-reading-included-finished-by-a-new-program` |
+| 2026-12-14 | Meeting finished by its live worker, draft transcript saved at Stop | 0.2.18 | `draft-transcript-at-stop` | Parakeet v2 | 11.4 | 0.102 | 3.8 | 2.7 | 4.7 | 3.42 | 3.79 | 0.0 | 0.0 | 4.27 | `2026-12-14-02-board-room-meeting-finished-by-its-live-worker-draft-transcript-saved-at-stop` |
+| 2026-12-14 | The same live work, draft included, finished by a new program | 0.2.18 | `draft-transcript-at-stop` | Parakeet v2 | 28.0 | 0.25 | 13.4 | 2.4 | 12.0 |  | 3.79 | 0.0 | 0.0 | 4.27 | `2026-12-14-02-board-room-the-same-live-work-draft-included-finished-by-a-new-program` |
+| 2026-12-14 | Meeting finished by its live worker, second speaker pass made during the meeting | 0.2.18 | `second-pass-during-meeting` | Parakeet v2 | 7.7 | 0.069 | 1.1 | 2.6 | 3.8 | 3.42 | 3.79 | 0.0 | 0.0 | 4.45 | `2026-12-14-02-board-room-meeting-finished-by-its-live-worker-second-speaker-pass-made-during-the-meeting` |
+| 2026-12-14 | The same live work, second pass included, finished by a new program | 0.2.18 | `second-pass-during-meeting` | Parakeet v2 | 16.8 | 0.15 | 8.0 | 2.1 | 6.5 |  | 3.79 | 0.0 | 0.0 | 4.45 | `2026-12-14-02-board-room-the-same-live-work-second-pass-included-finished-by-a-new-program` |
 
 ### 02-board-room-count
 
@@ -205,6 +218,8 @@ Synthetic board-room meeting, 61 minutes (3,649 s), the same five voices on one 
 | 2026-12-14 | The same live work finished by a new program, as 0.2.15 does, second repeat | 0.2.15 | `nemotron-short-second-pass` | Parakeet v2 | 77.2 | 0.021 | 37.5 | 25.7 | 9.0 |  | 3.01 | 0.17 | 0.02 | 9.56 | `2026-12-14-03-board-room-hour-the-same-live-work-finished-by-a-new-program-as-0.2.15-does-second-repeat` |
 | 2026-12-14 | Meeting finished by its live worker, speech found during the meeting | 0.2.16 | `speech-found-during-the-meeting` | Parakeet v2 | 48.5 | 0.013 | 29.7 | 5.4 | 8.4 | 4.53 | 3.01 | 0.17 | 0.02 | 9.56 | `2026-12-14-03-board-room-hour-meeting-finished-by-its-live-worker-speech-found-during-the-meeting` |
 | 2026-12-14 | The same live work, speech reading included, finished by a new program | 0.2.16 | `speech-found-during-the-meeting` | Parakeet v2 | 56.9 | 0.016 | 38.0 | 4.2 | 9.6 |  | 3.01 | 0.17 | 0.02 | 9.56 | `2026-12-14-03-board-room-hour-the-same-live-work-speech-reading-included-finished-by-a-new-program` |
+| 2026-12-14 | Meeting finished by its live worker, second speaker pass made during the meeting | 0.2.18 | `second-pass-during-meeting` | Parakeet v2 | 18.5 | 0.005 | 0.8 | 4.7 | 5.1 | 4.01 | 3.0 | 0.17 | 0.02 | 9.56 | `2026-12-14-03-board-room-hour-meeting-finished-by-its-live-worker-second-speaker-pass-made-during-the-meeting` |
+| 2026-12-14 | The same live work, second pass included, finished by a new program | 0.2.18 | `second-pass-during-meeting` | Parakeet v2 | 60.6 | 0.017 | 36.7 | 4.2 | 13.8 |  | 3.0 | 0.17 | 0.02 | 9.56 | `2026-12-14-03-board-room-hour-the-same-live-work-second-pass-included-finished-by-a-new-program` |
 
 ### 03-board-room-hour-count
 
@@ -1118,6 +1133,445 @@ play_keep.py feeds the two tracks to app.pipeline.live through the app's LiveFee
 - Note: The 'new program' comparison here is the same new code started fresh on the saved live work, so it also has the detector's reading from the meeting: 58.5 s against 79 s for 0.2.16's new program that morning.
 - Note: cores_busy_with_other_programs_at_stop is every program on the PC over the second before Stop, the worker itself included (it is still working through the last of the recording then); the figure before the recording is the one that shows what else was running.
 
+### Where the wait after Stop goes on 0.2.17, worker kept, step by step: 03-board-room-hour
+
+`2026-12-14-where-the-wait-after-stop-goes-on-0.2.17-worker-kept-step-by-step-03-board-room-hour` · 2026-12-14 · 03-board-room-hour · `speech-found-during-the-meeting`
+
+profile_kept.py: as inproc_onnx.py (the models loaded on the worker's threads before the clock starts, the live work saved by that morning's 0.2.17 playback), with a stopwatch on the functions each stage calls, and a list of every piece speech to text had to do after Stop with the nearest piece done during the meeting.
+
+- start to end seconds: 47.5
+- stage seconds: load 5.4; diarize 30.6; voiceprints 4.3; transcribe 6.5; total 47.1
+- cores busy before: 2.7
+- steps: ["30.55 s, 1 call: speaker model, both passes", "30.29 s, 41 calls: speaker model, one piece", "29.98 s, 1 call: speaker model, second pass", "6.44 s, 1 call: speech to text by speaker stretch", "6.35 s, 27 calls: speech-to-text model (every call) (79.6 s of sound)", "5.44 s, 2 calls: read and resample a track", "3.41 s, 20 calls: voiceprint model (every call) (195.1 s of sound)", "2.52 s, 5 calls: one voiceprint per speaker", "0.93 s, 1 call: check each segment against the speakers", "0.57 s, 1 call: drop segments without speech", "0.37 s, 1 call: speaker model, first pass: the rest", "0.26 s, 1 call: write Word file", "0.25 s, 1 call: flag turns", "0.14 s, 2 calls: write json", "0.14 s, 1 call: join segments into stretches"]
+- transcribed again after stop: count 27; speech pieces 15; gap pieces 12; audio seconds 79.6; seconds 6.35; with no piece from meeting 6
+- Note: Code: main at 0fbe405 (0.2.17).
+- Note: Other programs kept 2 to 3 cores busy (other sessions' tests).
+- Note: The pieces transcribed after Stop are the last ~30 s of the meeting (not yet scored by the first speaker pass at Stop, as it reads 27-second pieces), pieces the second pass labelled differently, and on the 2-minute board room the ~35 s the worker had not reached.
+
+### Faster sound reading against 0.2.17, worker kept: the three recordings
+
+`2026-12-14-faster-sound-reading-against-0.2.17-worker-kept-the-three-recordings` · 2026-12-14 · `faster-sound-reading`
+
+inproc_onnx.py (without --onnx) stands in for a live worker kept after Stop: the four models are loaded on the worker's 3 threads before the clock starts, the recording and the live work saved by that morning's playback on 0.2.17 (v-01, v-02, v-03) are copied, and the pipeline runs in the same program. abc.ps1 runs the code trees in rotating order each round; then each tree's transcript is compared with unchanged main's of the same round.
+
+- 01-teams-call: base {"median_clock_seconds": 6.5, "runs": [{"round": 1, "clock_seconds": 7.0, "stage_seconds": {"load": 0.2, "diarize": 3.5, "voiceprints": 1.4, "transcribe": 1.0, "total": 6.8}, "cores_busy_before": 1.5, "word_errors": 13, "wrong_speaker_words": 0}, {"round": 2, "clock_seconds": 5.9, "stage_seconds": {"load": 0.2, "diarize": 3.2, "voiceprints": 1.1, "transcribe": 0.7, "total": 5.7}, "cores_busy_before": 1.6, "word_errors": 13, "wrong_speaker_words": 0}]}; i3 {"median_clock_seconds": 6.5, "runs": [{"round": 1, "clock_seconds": 7.1, "stage_seconds": {"load": 0.1, "diarize": 3.7, "voiceprints": 1.5, "transcribe": 1.0, "total": 6.9}, "cores_busy_before": 2.1, "word_errors": 13, "wrong_speaker_words": 0}, {"round": 2, "clock_seconds": 6.0, "stage_seconds": {"load": 0.1, "diarize": 3.1, "voiceprints": 1.3, "transcribe": 0.8, "total": 5.8}, "cores_busy_before": 0.6, "word_errors": 13, "wrong_speaker_words": 0}]}
+- 02-board-room: base {"median_clock_seconds": 8.9, "runs": [{"round": 1, "clock_seconds": 9.6, "stage_seconds": {"load": 0.2, "diarize": 3.5, "voiceprints": 2.6, "transcribe": 3.1, "total": 9.4}, "cores_busy_before": 1.7, "word_errors": 12, "wrong_speaker_words": 0}, {"round": 2, "clock_seconds": 8.2, "stage_seconds": {"load": 0.2, "diarize": 3.1, "voiceprints": 2.1, "transcribe": 2.8, "total": 8.1}, "cores_busy_before": 0.8, "word_errors": 12, "wrong_speaker_words": 0}]}; i3 {"median_clock_seconds": 9.4, "runs": [{"round": 1, "clock_seconds": 10.3, "stage_seconds": {"load": 0.1, "diarize": 3.5, "voiceprints": 2.7, "transcribe": 3.8, "total": 10.1}, "cores_busy_before": 1.6, "word_errors": 12, "wrong_speaker_words": 0}, {"round": 2, "clock_seconds": 8.6, "stage_seconds": {"load": 0.1, "diarize": 3.3, "voiceprints": 2.2, "transcribe": 2.8, "total": 8.4}, "cores_busy_before": 1.3, "word_errors": 12, "wrong_speaker_words": 0}]}
+- 03-board-room-hour: base {"median_clock_seconds": 51.8, "runs": [{"round": 1, "clock_seconds": 54.1, "stage_seconds": {"load": 6.2, "diarize": 32.7, "voiceprints": 5.4, "transcribe": 8.8, "total": 53.4}, "cores_busy_before": 4.4, "word_errors": 269, "wrong_speaker_words": 15}, {"round": 2, "clock_seconds": 49.5, "stage_seconds": {"load": 4.8, "diarize": 31.4, "voiceprints": 4.4, "transcribe": 8.3, "total": 49.1}, "cores_busy_before": 1.3, "word_errors": 269, "wrong_speaker_words": 15}]}; i3 {"median_clock_seconds": 46.8, "runs": [{"round": 1, "clock_seconds": 48.6, "stage_seconds": {"load": 1.6, "diarize": 32.3, "voiceprints": 5.3, "transcribe": 8.7, "total": 48.2}, "cores_busy_before": 1.5, "word_errors": 269, "wrong_speaker_words": 15}, {"round": 2, "clock_seconds": 45.0, "stage_seconds": {"load": 1.5, "diarize": 32.4, "voiceprints": 4.6, "transcribe": 5.9, "total": 44.5}, "cores_busy_before": 1.6, "word_errors": 269, "wrong_speaker_words": 15}]}
+- same transcript: i3 01-teams-call round 1 identical, times included; i3 01-teams-call round 2 identical, times included; i3 02-board-room round 1 identical, times included; i3 02-board-room round 2 identical, times included; i3 03-board-room-hour round 1 identical, times included; i3 03-board-room-hour round 2 identical, times included
+- Note: Code: local branch faster-sound-reading (worktree i3), not committed. Unchanged main: 0fbe405 (0.2.17) for the in-process timings, 17d8cb6 (0.2.18, which changed only the app's windows and comments) for idea 1 and 5.
+- Note: Two rounds. Other programs kept 1 to 4 cores busy.
+
+### Reading a track in blocks decoded side by side, silence not resampled: same samples?
+
+`2026-12-14-reading-a-track-in-blocks-decoded-side-by-side-silence-not-resampled-same-samples` · 2026-12-14 · `faster-sound-reading`
+
+check_read.py reads each file with main's load_track and the new one and compares the samples, length, duration and peak exactly. Besides the six test tracks (the hour's twice), eight made files: stereo, silence then sound, an exact number of 30-second blocks, very short, silent at 48 and 32 kHz, very quiet, and 16 kHz.
+
+- files:
+
+| file | same | old seconds | new seconds |
+|---|---|---|---|
+| stereo.flac | True | 0.13 | 0.07 |
+| silence-then-sound.flac | True | 0.07 | 0.04 |
+| exact-blocks.flac | True | 0.09 | 0.05 |
+| short.flac | True | 0.01 | 0.0 |
+| silent.flac | True | 0.06 | 0.02 |
+| silent-exact.flac | True | 0.03 | 0.01 |
+| quiet.flac | True | 0.05 | 0.04 |
+| rate-16k.flac | True | 0.02 | 0.01 |
+| mic.flac | True | 2.97 | 1.15 |
+| system.flac | True | 1.62 | 0.52 |
+| mic.flac | True | 0.1 | 0.07 |
+| system.flac | True | 0.06 | 0.02 |
+| mic.flac | True | 0.09 | 0.05 |
+| system.flac | True | 0.08 | 0.05 |
+| mic.flac | True | 2.93 | 1.26 |
+| system.flac | True | 1.62 | 0.5 |
+
+- Note: Code: local branch faster-sound-reading (worktree i3), not committed.
+- Note: Decoding the hour's microphone file is 2.25 s of its 3.0 s; resampling a silent track to silence was 0.77 s (read_parts.py).
+
+### Speech to text beside the voiceprints (i4) and beside the speaker step too (i2), against 0.2.17: 01-teams-call, 02-board-room, 03-board-room-hour, first try, abandoned
+
+`2026-12-14-speech-to-text-beside-the-voiceprints-i4-and-beside-the-speaker-step-too-i2-against-0.2.17-01-teams-call-02-board-room-03-board-room-hour-first-try-abandoned` · 2026-12-14 · `voiceprints-beside-speech-to-text`
+
+inproc_onnx.py (without --onnx) stands in for a live worker kept after Stop: the four models are loaded on the worker's 3 threads before the clock starts, the recording and the live work saved by that morning's playback on 0.2.17 (v-01, v-02, v-03) are copied, and the pipeline runs in the same program. abc.ps1 runs the code trees in rotating order each round; then each tree's transcript is compared with unchanged main's of the same round.
+
+- 01-teams-call: base {"median_clock_seconds": 11.4, "runs": [{"round": 1, "clock_seconds": 11.4, "stage_seconds": {"load": 0.7, "diarize": 6.1, "voiceprints": 2.2, "transcribe": 1.3, "total": 10.9}, "cores_busy_before": 10.4, "word_errors": 13, "wrong_speaker_words": 0}]}; i4 {"median_clock_seconds": 6.4, "runs": [{"round": 1, "clock_seconds": 6.4, "stage_seconds": {"load": 0.2, "diarize": 3.5, "voiceprints": 1.8, "transcribe": 0.0, "total": 6.2}, "cores_busy_before": 1.9, "word_errors": 13, "wrong_speaker_words": 0}]}
+- 02-board-room: base {"median_clock_seconds": 10.0, "runs": [{"round": 1, "clock_seconds": 10.0, "stage_seconds": {"load": 0.2, "diarize": 3.8, "voiceprints": 2.4, "transcribe": 3.5, "total": 9.9}, "cores_busy_before": 1.7, "word_errors": 12, "wrong_speaker_words": 0}]}; i4 {"median_clock_seconds": 10.4, "runs": [{"round": 1, "clock_seconds": 10.4, "stage_seconds": {"load": 0.3, "diarize": 4.4, "voiceprints": 4.4, "transcribe": 1.1, "total": 10.2}, "cores_busy_before": 8.3, "word_errors": 12, "wrong_speaker_words": 0}]}
+- 03-board-room-hour: base {"median_clock_seconds": 58.8, "runs": [{"round": 1, "clock_seconds": 58.8, "stage_seconds": {"load": 5.7, "diarize": 37.4, "voiceprints": 5.5, "transcribe": 9.2, "total": 58.2}, "cores_busy_before": 3.4, "word_errors": 269, "wrong_speaker_words": 15}]}; i4 {"median_clock_seconds": 59.8, "runs": [{"round": 1, "clock_seconds": 59.8, "stage_seconds": {"load": 7.9, "diarize": 39.1, "voiceprints": 7.3, "transcribe": 4.6, "total": 59.2}, "cores_busy_before": 7.5, "word_errors": 269, "wrong_speaker_words": 15}]}
+- same transcript: i4 01-teams-call round 1 identical, times included; i4 02-board-room round 1 identical, times included; i4 03-board-room-hour round 1 identical, times included
+- Note: Code: local branches voiceprints-beside-speech-to-text (i4) and speech-to-text-during-speaker-pass (i2, which holds i4's change too), not committed. Unchanged main: 0fbe405 (0.2.17) for the in-process timings, 17d8cb6 (0.2.18, which changed only the app's windows and comments) for idea 1 and 5.
+- Note: Stopped after one round: idea 1's hour playback was making its second pass and other sessions' tests ran, 3 to 10 cores busy.
+
+### Where the wait after Stop goes on 0.2.17, worker kept, step by step: 01-teams-call
+
+`2026-12-14-where-the-wait-after-stop-goes-on-0.2.17-worker-kept-step-by-step-01-teams-call` · 2026-12-14 · 01-teams-call · `speech-found-during-the-meeting`
+
+profile_kept.py: as inproc_onnx.py (the models loaded on the worker's threads before the clock starts, the live work saved by that morning's 0.2.17 playback), with a stopwatch on the functions each stage calls, and a list of every piece speech to text had to do after Stop with the nearest piece done during the meeting.
+
+- start to end seconds: 6.7
+- stage seconds: load 0.2; diarize 3.6; voiceprints 1.2; transcribe 0.9; total 6.5
+- cores busy before: 2.1
+- steps: ["3.59 s, 1 call: speaker model, both passes", "3.58 s, 5 calls: speaker model, one piece", "3.01 s, 1 call: speaker model, second pass", "1.71 s, 6 calls: voiceprint model (every call) (92.0 s of sound)", "1.65 s, 4 calls: one voiceprint per speaker", "0.83 s, 7 calls: speech-to-text model (every call) (28.4 s of sound)", "0.8 s, 1 call: speech to text by speaker stretch", "0.57 s, 1 call: speaker model, first pass: the rest", "0.23 s, 2 calls: read and resample a track", "0.17 s, 1 call: write Word file", "0.07 s, 1 call: check each segment against the speakers"]
+- transcribed again after stop: count 6; speech pieces 3; gap pieces 3; audio seconds 24.2; seconds 0.8; with no piece from meeting 1
+- Note: Code: main at 0fbe405 (0.2.17).
+- Note: Other programs kept 2 to 3 cores busy (other sessions' tests).
+- Note: The pieces transcribed after Stop are the last ~30 s of the meeting (not yet scored by the first speaker pass at Stop, as it reads 27-second pieces), pieces the second pass labelled differently, and on the 2-minute board room the ~35 s the worker had not reached.
+
+### Where the wait after Stop goes on 0.2.17, worker kept, step by step: 02-board-room
+
+`2026-12-14-where-the-wait-after-stop-goes-on-0.2.17-worker-kept-step-by-step-02-board-room` · 2026-12-14 · 02-board-room · `speech-found-during-the-meeting`
+
+profile_kept.py: as inproc_onnx.py (the models loaded on the worker's threads before the clock starts, the live work saved by that morning's 0.2.17 playback), with a stopwatch on the functions each stage calls, and a list of every piece speech to text had to do after Stop with the nearest piece done during the meeting.
+
+- start to end seconds: 10.0
+- stage seconds: load 0.2; diarize 3.7; voiceprints 2.4; transcribe 3.5; total 9.8
+- cores busy before: 2.0
+- steps: ["3.65 s, 1 call: speaker model, both passes", "3.65 s, 5 calls: speaker model, one piece", "3.49 s, 1 call: speech to text by speaker stretch", "3.49 s, 14 calls: speech-to-text model (every call) (37.7 s of sound)", "3.25 s, 1 call: speaker model, second pass", "2.38 s, 15 calls: voiceprint model (every call) (122.3 s of sound)", "1.69 s, 5 calls: one voiceprint per speaker", "0.69 s, 1 call: check each segment against the speakers", "0.4 s, 1 call: speaker model, first pass: the rest", "0.18 s, 2 calls: read and resample a track", "0.16 s, 1 call: write Word file"]
+- transcribed again after stop: count 14; speech pieces 8; gap pieces 6; audio seconds 37.7; seconds 3.49; with no piece from meeting 6
+- Note: Code: main at 0fbe405 (0.2.17).
+- Note: Other programs kept 2 to 3 cores busy (other sessions' tests).
+- Note: The pieces transcribed after Stop are the last ~30 s of the meeting (not yet scored by the first speaker pass at Stop, as it reads 27-second pieces), pieces the second pass labelled differently, and on the 2-minute board room the ~35 s the worker had not reached.
+
+### Speech to text beside the voiceprints (i4) and beside the speaker step too (i2), against 0.2.17: 01-teams-call, 02-board-room, busy PC
+
+`2026-12-14-speech-to-text-beside-the-voiceprints-i4-and-beside-the-speaker-step-too-i2-against-0.2.17-01-teams-call-02-board-room-busy-pc` · 2026-12-14 · `speech-to-text-during-speaker-pass`
+
+inproc_onnx.py (without --onnx) stands in for a live worker kept after Stop: the four models are loaded on the worker's 3 threads before the clock starts, the recording and the live work saved by that morning's playback on 0.2.17 (v-01, v-02, v-03) are copied, and the pipeline runs in the same program. abc.ps1 runs the code trees in rotating order each round; then each tree's transcript is compared with unchanged main's of the same round.
+
+- 01-teams-call: base {"median_clock_seconds": 7.0, "runs": [{"round": 1, "clock_seconds": 6.4, "stage_seconds": {"load": 0.2, "diarize": 3.4, "voiceprints": 1.2, "transcribe": 0.9, "total": 6.2}, "cores_busy_before": 6.0, "word_errors": 13, "wrong_speaker_words": 0}, {"round": 2, "clock_seconds": 7.6, "stage_seconds": {"load": 0.3, "diarize": 3.8, "voiceprints": 1.6, "transcribe": 1.1, "total": 7.5}, "cores_busy_before": 4.7, "word_errors": 13, "wrong_speaker_words": 0}]}; i4 {"median_clock_seconds": 7.2, "runs": [{"round": 1, "clock_seconds": 7.6, "stage_seconds": {"load": 0.3, "diarize": 4.4, "voiceprints": 1.9, "transcribe": 0.0, "total": 7.4}, "cores_busy_before": 4.0, "word_errors": 13, "wrong_speaker_words": 0}, {"round": 2, "clock_seconds": 6.8, "stage_seconds": {"load": 0.2, "diarize": 4.0, "voiceprints": 1.9, "transcribe": 0.0, "total": 6.7}, "cores_busy_before": 3.6, "word_errors": 13, "wrong_speaker_words": 0}]}; i2 {"median_clock_seconds": 6.8, "runs": [{"round": 1, "clock_seconds": 7.0, "stage_seconds": {"load": 0.2, "diarize": 4.3, "voiceprints": 1.6, "transcribe": 0.0, "total": 6.8}, "cores_busy_before": 1.9, "word_errors": 13, "wrong_speaker_words": 0}, {"round": 2, "clock_seconds": 6.5, "stage_seconds": {"load": 0.2, "diarize": 4.1, "voiceprints": 1.4, "transcribe": 0.0, "total": 6.4}, "cores_busy_before": 9.5, "word_errors": 13, "wrong_speaker_words": 0}]}
+- 02-board-room: base {"median_clock_seconds": 13.2, "runs": [{"round": 1, "clock_seconds": 16.8, "stage_seconds": {"load": 0.3, "diarize": 6.9, "voiceprints": 3.7, "transcribe": 5.5, "total": 16.5}, "cores_busy_before": 11.7, "word_errors": 12, "wrong_speaker_words": 0}, {"round": 2, "clock_seconds": 9.7, "stage_seconds": {"load": 0.2, "diarize": 3.7, "voiceprints": 2.4, "transcribe": 3.3, "total": 9.5}, "cores_busy_before": 3.0, "word_errors": 12, "wrong_speaker_words": 0}]}; i4 {"median_clock_seconds": 10.2, "runs": [{"round": 1, "clock_seconds": 11.3, "stage_seconds": {"load": 0.2, "diarize": 5.8, "voiceprints": 3.9, "transcribe": 1.1, "total": 11.0}, "cores_busy_before": 9.8, "word_errors": 12, "wrong_speaker_words": 0}, {"round": 2, "clock_seconds": 9.0, "stage_seconds": {"load": 0.3, "diarize": 4.0, "voiceprints": 3.4, "transcribe": 1.1, "total": 8.9}, "cores_busy_before": 5.9, "word_errors": 12, "wrong_speaker_words": 0}]}; i2 {"median_clock_seconds": 9.5, "runs": [{"round": 1, "clock_seconds": 11.1, "stage_seconds": {"load": 0.2, "diarize": 6.8, "voiceprints": 3.7, "transcribe": 0.0, "total": 10.7}, "cores_busy_before": 5.4, "word_errors": 12, "wrong_speaker_words": 0}, {"round": 2, "clock_seconds": 7.9, "stage_seconds": {"load": 0.2, "diarize": 4.2, "voiceprints": 3.4, "transcribe": 0.0, "total": 7.8}, "cores_busy_before": 2.8, "word_errors": 12, "wrong_speaker_words": 0}]}
+- same transcript: i2 01-teams-call round 1 identical, times included; i2 01-teams-call round 2 identical, times included; i2 02-board-room round 1 identical, times included; i2 02-board-room round 2 identical, times included; i4 01-teams-call round 1 identical, times included; i4 01-teams-call round 2 identical, times included; i4 02-board-room round 1 identical, times included; i4 02-board-room round 2 identical, times included
+- Note: Code: local branches voiceprints-beside-speech-to-text (i4) and speech-to-text-during-speaker-pass (i2, which holds i4's change too), not committed. Unchanged main: 0fbe405 (0.2.17) for the in-process timings, 17d8cb6 (0.2.18, which changed only the app's windows and comments) for idea 1 and 5.
+- Note: Other sessions' tests and idea 1's hour playback kept 2 to 12 cores busy.
+
+### Speech to text beside the voiceprints (i4) and beside the speaker step too (i2), against 0.2.17: 03-board-room-hour, busy PC
+
+`2026-12-14-speech-to-text-beside-the-voiceprints-i4-and-beside-the-speaker-step-too-i2-against-0.2.17-03-board-room-hour-busy-pc` · 2026-12-14 · `speech-to-text-during-speaker-pass`
+
+inproc_onnx.py (without --onnx) stands in for a live worker kept after Stop: the four models are loaded on the worker's 3 threads before the clock starts, the recording and the live work saved by that morning's playback on 0.2.17 (v-01, v-02, v-03) are copied, and the pipeline runs in the same program. abc.ps1 runs the code trees in rotating order each round; then each tree's transcript is compared with unchanged main's of the same round.
+
+- 03-board-room-hour: base {"median_clock_seconds": 69.7, "runs": [{"round": 1, "clock_seconds": 69.7, "stage_seconds": {"load": 8.7, "diarize": 43.1, "voiceprints": 5.0, "transcribe": 11.7, "total": 68.9}, "cores_busy_before": 4.8, "word_errors": 269, "wrong_speaker_words": 15}, {"round": 2, "clock_seconds": 69.4, "stage_seconds": {"load": 7.4, "diarize": 44.2, "voiceprints": 5.8, "transcribe": 10.9, "total": 68.6}, "cores_busy_before": 6.3, "word_errors": 269, "wrong_speaker_words": 15}, {"round": 3, "clock_seconds": 73.2, "stage_seconds": {"load": 7.8, "diarize": 45.9, "voiceprints": 6.6, "transcribe": 11.9, "total": 72.5}, "cores_busy_before": 6.1, "word_errors": 269, "wrong_speaker_words": 15}]}; i4 {"median_clock_seconds": 69.1, "runs": [{"round": 1, "clock_seconds": 69.1, "stage_seconds": {"load": 7.5, "diarize": 45.4, "voiceprints": 7.6, "transcribe": 7.2, "total": 68.1}, "cores_busy_before": 7.0, "word_errors": 269, "wrong_speaker_words": 15}, {"round": 2, "clock_seconds": 65.5, "stage_seconds": {"load": 6.3, "diarize": 43.3, "voiceprints": 7.8, "transcribe": 7.0, "total": 64.7}, "cores_busy_before": 3.7, "word_errors": 269, "wrong_speaker_words": 15}, {"round": 3, "clock_seconds": 93.8, "stage_seconds": {"load": 7.7, "diarize": 68.5, "voiceprints": 9.9, "transcribe": 6.4, "total": 93.0}, "cores_busy_before": 8.2, "word_errors": 269, "wrong_speaker_words": 15}]}; i2 {"median_clock_seconds": 70.0, "runs": [{"round": 1, "clock_seconds": 71.1, "stage_seconds": {"load": 7.0, "diarize": 52.5, "voiceprints": 8.9, "transcribe": 1.5, "total": 70.1}, "cores_busy_before": 3.6, "word_errors": 269, "wrong_speaker_words": 15}, {"round": 2, "clock_seconds": 70.0, "stage_seconds": {"load": 6.2, "diarize": 51.0, "voiceprints": 9.0, "transcribe": 2.6, "total": 69.1}, "cores_busy_before": 9.8, "word_errors": 269, "wrong_speaker_words": 15}, {"round": 3, "clock_seconds": 60.7, "stage_seconds": {"load": 7.3, "diarize": 43.5, "voiceprints": 7.6, "transcribe": 1.3, "total": 60.1}, "cores_busy_before": 2.7, "word_errors": 269, "wrong_speaker_words": 15}]}
+- same transcript: i2 03-board-room-hour round 1 identical, times included; i2 03-board-room-hour round 2 identical, times included; i2 03-board-room-hour round 3 identical, times included; i4 03-board-room-hour round 1 identical, times included; i4 03-board-room-hour round 2 identical, times included; i4 03-board-room-hour round 3 identical, times included
+- Note: Code: local branches voiceprints-beside-speech-to-text (i4) and speech-to-text-during-speaker-pass (i2, which holds i4's change too), not committed. Unchanged main: 0fbe405 (0.2.17) for the in-process timings, 17d8cb6 (0.2.18, which changed only the app's windows and comments) for idea 1 and 5.
+- Note: Other sessions' tests and idea 1's hour playback kept 3 to 10 cores busy.
+
+### Speech to text beside the voiceprints (i4) and beside the speaker step too (i2), against 0.2.17: 03-board-room-hour, quieter PC
+
+`2026-12-14-speech-to-text-beside-the-voiceprints-i4-and-beside-the-speaker-step-too-i2-against-0.2.17-03-board-room-hour-quieter-pc` · 2026-12-14 · `speech-to-text-during-speaker-pass`
+
+inproc_onnx.py (without --onnx) stands in for a live worker kept after Stop: the four models are loaded on the worker's 3 threads before the clock starts, the recording and the live work saved by that morning's playback on 0.2.17 (v-01, v-02, v-03) are copied, and the pipeline runs in the same program. abc.ps1 runs the code trees in rotating order each round; then each tree's transcript is compared with unchanged main's of the same round.
+
+- 03-board-room-hour: base {"median_clock_seconds": 51.5, "runs": [{"round": 1, "clock_seconds": 50.9, "stage_seconds": {"load": 5.7, "diarize": 31.2, "voiceprints": 5.3, "transcribe": 8.0, "total": 50.4}, "cores_busy_before": 1.3, "word_errors": 269, "wrong_speaker_words": 15}, {"round": 2, "clock_seconds": 52.7, "stage_seconds": {"load": 6.2, "diarize": 31.7, "voiceprints": 5.7, "transcribe": 8.3, "total": 52.2}, "cores_busy_before": 2.2, "word_errors": 269, "wrong_speaker_words": 15}, {"round": 3, "clock_seconds": 51.5, "stage_seconds": {"load": 5.3, "diarize": 31.3, "voiceprints": 5.6, "transcribe": 8.4, "total": 50.8}, "cores_busy_before": 2.0, "word_errors": 269, "wrong_speaker_words": 15}]}; i4 {"median_clock_seconds": 47.4, "runs": [{"round": 1, "clock_seconds": 46.8, "stage_seconds": {"load": 5.7, "diarize": 30.9, "voiceprints": 6.2, "transcribe": 3.4, "total": 46.4}, "cores_busy_before": 0.7, "word_errors": 269, "wrong_speaker_words": 15}, {"round": 2, "clock_seconds": 47.9, "stage_seconds": {"load": 5.2, "diarize": 32.2, "voiceprints": 6.0, "transcribe": 3.8, "total": 47.5}, "cores_busy_before": 0.9, "word_errors": 269, "wrong_speaker_words": 15}, {"round": 3, "clock_seconds": 47.4, "stage_seconds": {"load": 5.9, "diarize": 30.5, "voiceprints": 6.4, "transcribe": 3.5, "total": 46.8}, "cores_busy_before": 1.6, "word_errors": 269, "wrong_speaker_words": 15}]}; i2 {"median_clock_seconds": 46.1, "runs": [{"round": 1, "clock_seconds": 46.1, "stage_seconds": {"load": 4.8, "diarize": 32.6, "voiceprints": 7.0, "transcribe": 1.0, "total": 45.6}, "cores_busy_before": 1.3, "word_errors": 269, "wrong_speaker_words": 15}, {"round": 2, "clock_seconds": 51.7, "stage_seconds": {"load": 7.0, "diarize": 35.9, "voiceprints": 6.9, "transcribe": 1.0, "total": 51.1}, "cores_busy_before": 4.4, "word_errors": 269, "wrong_speaker_words": 15}, {"round": 3, "clock_seconds": 46.1, "stage_seconds": {"load": 5.0, "diarize": 32.9, "voiceprints": 6.6, "transcribe": 0.8, "total": 45.6}, "cores_busy_before": 2.9, "word_errors": 269, "wrong_speaker_words": 15}]}
+- same transcript: i2 03-board-room-hour round 1 identical, times included; i2 03-board-room-hour round 2 identical, times included; i2 03-board-room-hour round 3 identical, times included; i4 03-board-room-hour round 1 identical, times included; i4 03-board-room-hour round 2 identical, times included; i4 03-board-room-hour round 3 identical, times included
+- Note: Code: local branches voiceprints-beside-speech-to-text (i4) and speech-to-text-during-speaker-pass (i2, which holds i4's change too), not committed. Unchanged main: 0fbe405 (0.2.17) for the in-process timings, 17d8cb6 (0.2.18, which changed only the app's windows and comments) for idea 1 and 5.
+- Note: Run after idea 1's playback; other programs' load as shown per run.
+
+### Second speaker pass from the memory part way through the meeting, offline: 02-board-room
+
+`2026-12-14-second-speaker-pass-from-the-memory-part-way-through-the-meeting-offline-02-board-room` · 2026-12-14 · 02-board-room · `second-pass-during-meeting`
+
+snap_exp.py runs the first speaker pass over the whole track once, keeping the memory after every piece. For each wait (`margin`) it finds the memory the live worker would have started the second pass from: once the first pass has met everyone it has heard and the wait has gone by, started again whenever someone new is met. It runs the second pass from it with the app's stopping rule, then the rest of the pipeline, and scores the transcript. `end` is the app as it is: the memory at the end of the meeting.
+
+- by wait after the last new voice:
+
+| margin | early second pass used | snapshot at seconds | met everyone at seconds | restarts | second pass seconds | speakers | word errors | wrong speaker words | speaker error percent |
+|---|---|---|---|---|---|---|---|---|---|
+|  | False |  | 53.5 | 0 | 108.8 | 5 | 12 | 0 | {"mic": {"no_collar": {"der": 4.27, "missed": 3.79, "false_alarm": 0.49, "confusion": 0.0}, "collar_0.25": {"der": 2.71, "missed": 2.71, "false_alarm": 0.0, "confusion": 0.0}}} |
+| 0.0 | True | 54.4 | 53.5 | 1 | 108.8 | 5 | 12 | 0 | {"mic": {"no_collar": {"der": 4.45, "missed": 4.08, "false_alarm": 0.37, "confusion": 0.0}, "collar_0.25": {"der": 2.97, "missed": 2.97, "false_alarm": 0.0, "confusion": 0.0}}} |
+| 30.0 | True | 108.8 | 53.5 | 0 | 108.8 | 5 | 12 | 0 | {"mic": {"no_collar": {"der": 4.29, "missed": 3.83, "false_alarm": 0.46, "confusion": 0.0}, "collar_0.25": {"der": 2.73, "missed": 2.73, "false_alarm": 0.0, "confusion": 0.0}}} |
+| 60.0 | False |  | 53.5 | 0 | 108.8 | 5 | 12 | 0 | {"mic": {"no_collar": {"der": 4.27, "missed": 3.79, "false_alarm": 0.49, "confusion": 0.0}, "collar_0.25": {"der": 2.71, "missed": 2.71, "false_alarm": 0.0, "confusion": 0.0}}} |
+| 120.0 | False |  | 53.5 | 0 | 108.8 | 5 | 12 | 0 | {"mic": {"no_collar": {"der": 4.27, "missed": 3.79, "false_alarm": 0.49, "confusion": 0.0}, "collar_0.25": {"der": 2.71, "missed": 2.71, "false_alarm": 0.0, "confusion": 0.0}}} |
+| 300.0 | False |  | 53.5 | 0 | 108.8 | 5 | 12 | 0 | {"mic": {"no_collar": {"der": 4.27, "missed": 3.79, "false_alarm": 0.49, "confusion": 0.0}, "collar_0.25": {"der": 2.71, "missed": 2.71, "false_alarm": 0.0, "confusion": 0.0}}} |
+
+- same transcript as end: wait 0 s same speakers and words; some times differ; wait 120 s identical, times included; wait 30 s same speakers and words; some times differ; wait 300 s identical, times included; wait 60 s identical, times included
+- Note: Code: main at 0fbe405 (0.2.17); the speaker step is replaced by the script.
+- Note: Chosen: no wait (0). Waits of 120 s and more changed more of the hour's transcript.
+
+### Second speaker pass from the memory part way through the meeting, offline: 03-board-room-hour
+
+`2026-12-14-second-speaker-pass-from-the-memory-part-way-through-the-meeting-offline-03-board-room-hour` · 2026-12-14 · 03-board-room-hour · `second-pass-during-meeting`
+
+snap_exp.py runs the first speaker pass over the whole track once, keeping the memory after every piece. For each wait (`margin`) it finds the memory the live worker would have started the second pass from: once the first pass has met everyone it has heard and the wait has gone by, started again whenever someone new is met. It runs the second pass from it with the app's stopping rule, then the rest of the pipeline, and scores the transcript. `end` is the app as it is: the memory at the end of the meeting.
+
+- by wait after the last new voice:
+
+| margin | early second pass used | snapshot at seconds | met everyone at seconds | restarts | second pass seconds | speakers | word errors | wrong speaker words | speaker error percent |
+|---|---|---|---|---|---|---|---|---|---|
+|  | False |  | 1009.1 | 0 | 1088.0 | 5 | 269 | 15 | {"mic": {"no_collar": {"der": 9.56, "missed": 9.14, "false_alarm": 0.37, "confusion": 0.06}, "collar_0.25": {"der": 9.18, "missed": 9.0, "false_alarm": 0.12, "confusion": 0.06}}} |
+| 0.0 | True | 1033.6 | 1009.1 | 4 | 1088.0 | 5 | 268 | 15 | {"mic": {"no_collar": {"der": 9.56, "missed": 9.14, "false_alarm": 0.37, "confusion": 0.06}, "collar_0.25": {"der": 9.18, "missed": 9.01, "false_alarm": 0.11, "confusion": 0.06}}} |
+| 30.0 | True | 1060.8 | 1009.1 | 1 | 1088.0 | 5 | 268 | 15 | {"mic": {"no_collar": {"der": 9.58, "missed": 9.16, "false_alarm": 0.36, "confusion": 0.06}, "collar_0.25": {"der": 9.2, "missed": 9.02, "false_alarm": 0.11, "confusion": 0.06}}} |
+| 60.0 | True | 1088.0 | 1009.1 | 1 | 1088.0 | 5 | 269 | 15 | {"mic": {"no_collar": {"der": 9.58, "missed": 9.16, "false_alarm": 0.36, "confusion": 0.06}, "collar_0.25": {"der": 9.2, "missed": 9.02, "false_alarm": 0.12, "confusion": 0.06}}} |
+| 120.0 | True | 1142.4 | 1009.1 | 1 | 1088.0 | 5 | 269 | 16 | {"mic": {"no_collar": {"der": 9.64, "missed": 9.18, "false_alarm": 0.38, "confusion": 0.07}, "collar_0.25": {"der": 9.25, "missed": 9.04, "false_alarm": 0.13, "confusion": 0.08}}} |
+| 300.0 | True | 1332.8 | 1009.1 | 1 | 1088.0 | 5 | 268 | 16 | {"mic": {"no_collar": {"der": 9.58, "missed": 9.14, "false_alarm": 0.38, "confusion": 0.07}, "collar_0.25": {"der": 9.19, "missed": 9.0, "false_alarm": 0.12, "confusion": 0.07}}} |
+
+- same transcript as end: wait 0 s 2 of 571 turns differ; wait 120 s 480 of 571 turns differ; wait 30 s 2 of 571 turns differ; wait 300 s 559 of 571 turns differ; wait 60 s 1 of 571 turns differ
+- Note: Code: main at 0fbe405 (0.2.17); the speaker step is replaced by the script.
+- Note: Chosen: no wait (0). Waits of 120 s and more changed more of the hour's transcript.
+
+### Speech to text beside the voiceprints (i4) and beside the speaker step too (i2), against 0.2.17: 01-teams-call, 02-board-room, quieter PC
+
+`2026-12-14-speech-to-text-beside-the-voiceprints-i4-and-beside-the-speaker-step-too-i2-against-0.2.17-01-teams-call-02-board-room-quieter-pc` · 2026-12-14 · `speech-to-text-during-speaker-pass`
+
+inproc_onnx.py (without --onnx) stands in for a live worker kept after Stop: the four models are loaded on the worker's 3 threads before the clock starts, the recording and the live work saved by that morning's playback on 0.2.17 (v-01, v-02, v-03) are copied, and the pipeline runs in the same program. abc.ps1 runs the code trees in rotating order each round; then each tree's transcript is compared with unchanged main's of the same round.
+
+- 01-teams-call: base {"median_clock_seconds": 8.0, "runs": [{"round": 1, "clock_seconds": 7.7, "stage_seconds": {"load": 0.3, "diarize": 3.9, "voiceprints": 1.6, "transcribe": 1.0, "total": 7.5}, "cores_busy_before": 2.8, "word_errors": 13, "wrong_speaker_words": 0}, {"round": 2, "clock_seconds": 8.3, "stage_seconds": {"load": 0.2, "diarize": 3.7, "voiceprints": 1.8, "transcribe": 1.5, "total": 8.1}, "cores_busy_before": 1.2, "word_errors": 13, "wrong_speaker_words": 0}]}; i4 {"median_clock_seconds": 6.8, "runs": [{"round": 1, "clock_seconds": 6.8, "stage_seconds": {"load": 0.2, "diarize": 3.9, "voiceprints": 1.7, "transcribe": 0.0, "total": 6.7}, "cores_busy_before": 1.6, "word_errors": 13, "wrong_speaker_words": 0}, {"round": 2, "clock_seconds": 6.9, "stage_seconds": {"load": 0.2, "diarize": 4.3, "voiceprints": 1.7, "transcribe": 0.0, "total": 6.8}, "cores_busy_before": 2.5, "word_errors": 13, "wrong_speaker_words": 0}]}; i2 {"median_clock_seconds": 7.3, "runs": [{"round": 1, "clock_seconds": 7.8, "stage_seconds": {"load": 0.3, "diarize": 5.2, "voiceprints": 1.5, "transcribe": 0.0, "total": 7.6}, "cores_busy_before": 1.8, "word_errors": 13, "wrong_speaker_words": 0}, {"round": 2, "clock_seconds": 6.8, "stage_seconds": {"load": 0.3, "diarize": 4.5, "voiceprints": 1.4, "transcribe": 0.0, "total": 6.6}, "cores_busy_before": 1.7, "word_errors": 13, "wrong_speaker_words": 0}]}
+- 02-board-room: base {"median_clock_seconds": 10.4, "runs": [{"round": 1, "clock_seconds": 11.3, "stage_seconds": {"load": 0.2, "diarize": 4.2, "voiceprints": 2.6, "transcribe": 4.1, "total": 11.1}, "cores_busy_before": 3.2, "word_errors": 12, "wrong_speaker_words": 0}, {"round": 2, "clock_seconds": 9.4, "stage_seconds": {"load": 0.4, "diarize": 3.6, "voiceprints": 2.4, "transcribe": 3.0, "total": 9.3}, "cores_busy_before": 4.5, "word_errors": 12, "wrong_speaker_words": 0}]}; i4 {"median_clock_seconds": 8.5, "runs": [{"round": 1, "clock_seconds": 8.2, "stage_seconds": {"load": 0.2, "diarize": 3.3, "voiceprints": 3.3, "transcribe": 1.3, "total": 8.1}, "cores_busy_before": 2.0, "word_errors": 12, "wrong_speaker_words": 0}, {"round": 2, "clock_seconds": 8.8, "stage_seconds": {"load": 0.2, "diarize": 3.6, "voiceprints": 3.7, "transcribe": 1.1, "total": 8.6}, "cores_busy_before": 2.1, "word_errors": 12, "wrong_speaker_words": 0}]}; i2 {"median_clock_seconds": 8.1, "runs": [{"round": 1, "clock_seconds": 8.0, "stage_seconds": {"load": 0.2, "diarize": 4.1, "voiceprints": 3.5, "transcribe": 0.0, "total": 7.8}, "cores_busy_before": 2.0, "word_errors": 12, "wrong_speaker_words": 0}, {"round": 2, "clock_seconds": 8.2, "stage_seconds": {"load": 0.2, "diarize": 4.5, "voiceprints": 3.3, "transcribe": 0.0, "total": 8.0}, "cores_busy_before": 2.2, "word_errors": 12, "wrong_speaker_words": 0}]}
+- same transcript: i2 01-teams-call round 1 identical, times included; i2 01-teams-call round 2 identical, times included; i2 02-board-room round 1 identical, times included; i2 02-board-room round 2 identical, times included; i4 01-teams-call round 1 identical, times included; i4 01-teams-call round 2 identical, times included; i4 02-board-room round 1 identical, times included; i4 02-board-room round 2 identical, times included
+- Note: Code: local branches voiceprints-beside-speech-to-text (i4) and speech-to-text-during-speaker-pass (i2, which holds i4's change too), not committed. Unchanged main: 0fbe405 (0.2.17) for the in-process timings, 17d8cb6 (0.2.18, which changed only the app's windows and comments) for idea 1 and 5.
+- Note: Run after idea 1's playback; other programs' load as shown per run.
+
+### Second speaker pass during the meeting, first playback: stopped at 26 minutes
+
+`2026-12-14-second-speaker-pass-during-the-meeting-first-playback-stopped-at-26-minutes` · 2026-12-14 · 03-board-room-hour · `second-pass-during-meeting`
+
+play_keep.py on the first version of the change, watched through the worker's reports.
+
+- second pass caught up at minutes: 2.7
+- fifth voice met at minutes: 16.8
+- second pass after that: 
+- Note: The worker let go of the sound from the start of the meeting once its second pass had caught up (at 2 minutes 43 seconds, when three voices had been met). When the fifth voice was met at 17 minutes the pass could not start again, so all of it would have been left for after Stop. The playback was stopped and the sound is now kept from the start for up to 30 minutes, caught up or not (SECOND_PASS_KEEP_SECONDS).
+
+### Second speaker pass from the memory part way through the meeting, offline: 01-teams-call
+
+`2026-12-14-second-speaker-pass-from-the-memory-part-way-through-the-meeting-offline-01-teams-call` · 2026-12-14 · 01-teams-call · `second-pass-during-meeting`
+
+snap_exp.py runs the first speaker pass over the whole track once, keeping the memory after every piece. For each wait (`margin`) it finds the memory the live worker would have started the second pass from: once the first pass has met everyone it has heard and the wait has gone by, started again whenever someone new is met. It runs the second pass from it with the app's stopping rule, then the rest of the pipeline, and scores the transcript. `end` is the app as it is: the memory at the end of the meeting.
+
+- by wait after the last new voice:
+
+| margin | early second pass used | snapshot at seconds | met everyone at seconds | restarts | second pass seconds | speakers | word errors | wrong speaker words | speaker error percent |
+|---|---|---|---|---|---|---|---|---|---|
+|  | False |  | 44.0 | 0 | 108.8 | 3 | 13 | 0 | {"system": {"no_collar": {"der": 1.76, "missed": 1.11, "false_alarm": 0.65, "confusion": 0.0}, "collar_0.25": {"der": 0.0, "missed": 0.0, "false_alarm": 0.0, "confusion": 0.0}}} |
+| 0.0 | True | 54.4 | 44.0 | 1 | 108.8 | 3 | 13 | 0 | {"system": {"no_collar": {"der": 1.83, "missed": 1.23, "false_alarm": 0.61, "confusion": 0.0}, "collar_0.25": {"der": 0.07, "missed": 0.07, "false_alarm": 0.0, "confusion": 0.0}}} |
+| 30.0 | True | 81.6 | 44.0 | 0 | 108.8 | 3 | 13 | 0 | {"system": {"no_collar": {"der": 1.76, "missed": 1.1, "false_alarm": 0.66, "confusion": 0.0}, "collar_0.25": {"der": 0.0, "missed": 0.0, "false_alarm": 0.0, "confusion": 0.0}}} |
+| 60.0 | True | 108.8 | 44.0 | 0 | 108.8 | 3 | 13 | 0 | {"system": {"no_collar": {"der": 1.76, "missed": 1.1, "false_alarm": 0.66, "confusion": 0.0}, "collar_0.25": {"der": 0.0, "missed": 0.0, "false_alarm": 0.0, "confusion": 0.0}}} |
+| 120.0 | False |  | 44.0 | 0 | 108.8 | 3 | 13 | 0 | {"system": {"no_collar": {"der": 1.76, "missed": 1.11, "false_alarm": 0.65, "confusion": 0.0}, "collar_0.25": {"der": 0.0, "missed": 0.0, "false_alarm": 0.0, "confusion": 0.0}}} |
+| 300.0 | False |  | 44.0 | 0 | 108.8 | 3 | 13 | 0 | {"system": {"no_collar": {"der": 1.76, "missed": 1.11, "false_alarm": 0.65, "confusion": 0.0}, "collar_0.25": {"der": 0.0, "missed": 0.0, "false_alarm": 0.0, "confusion": 0.0}}} |
+
+- same transcript as end: wait 0 s identical, times included; wait 120 s identical, times included; wait 30 s same speakers and words; some times differ; wait 300 s identical, times included; wait 60 s identical, times included
+- Note: Code: main at 0fbe405 (0.2.17); the speaker step is replaced by the script.
+- Note: Chosen: no wait (0). Waits of 120 s and more changed more of the hour's transcript.
+
+### Second speaker pass during the meeting, live worker kept after Stop: 03-board-room-hour
+
+`2026-12-14-second-speaker-pass-during-the-meeting-live-worker-kept-after-stop-03-board-room-hour` · 2026-12-14 · 03-board-room-hour · `second-pass-during-meeting`
+
+play_keep.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, tells the worker the recording has stopped, asks it to finish the meeting and times Stop to its 'done'. It then copies the recording and the live work that worker saved to a clean folder, runs `python -m app.pipeline` on it (the same new code, started fresh), and compares the two transcripts.
+
+- recording seconds: 3648.9
+- played at speed: 1.0
+- stop to done seconds kept worker: 19.81
+- start to exit seconds new program: 62.7
+- seconds saved: 42.9
+- stage seconds kept worker: load 7.5; diarize 0.8; voiceprints 4.7; transcribe 5.1; total 18.5
+- stage seconds new program: load 5.6; diarize 36.7; voiceprints 4.2; transcribe 13.8; total 60.6
+- worker gone seconds after done: 2.25
+- worker exit code: 0
+- worker share of one core during meeting: 0.987
+- worker peak memory gb: 4.01
+- sound dropped: False
+- cores busy with other programs at stop: 10.0
+- worker report at stop: stage stopped; mic {"speech_found": 3643.0, "speakers_scored": 3644.8, "second_pass": 1088.0, "second_pass_done": true, "transcribed": 3782.5, "pieces": 1082, "voiceprints": 1113}; system {"speech_found": 3646.3, "speakers_scored": 0.0, "second_pass": null, "second_pass_done": false, "transcribed": 0.0, "pieces": 0, "voiceprints": 0}
+- word errors kept worker: 268
+- word errors new program: 268
+- wrong speaker words kept worker: 15
+- wrong speaker words new program: 15
+- same transcript: turns [571, 571]; words [8782, 8782]; same speakers and text True; same with times True; turns that differ 0; same diarization True
+- Note: Code: local branch second-pass-during-meeting (worktree i1, on 17d8cb6), not committed.
+- Note: Processor cores busy with other programs: 3.0 before the recording, 4.1 before the new program's run.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: Baseline, 0.2.17 that morning: 49.2 s after Stop (stages: load 4.6, speakers 29.7, voiceprints 5.4, speech to text 8.4).
+- Note: The second pass caught up at 2 min 43 s, started again when the fifth voice was met at 17 min and caught up again by 19 min, stopping at 18 min 8 s as the pass after Stop does. After Stop the speaker step took 0.8 s.
+- Note: Other sessions' tests ran throughout: about 10 cores busy at Stop, which is why reading the sound took 7.5 s. The worker's processor time, logged each minute: 14:57:39 366.1 s, 15:07:40 928.9 s, 15:17:40 1933 s, 15:27:41 2555.7 s, 15:37:41 3040.2 s, 15:47:41 3440.3 s.
+- Note: Memory: the sound kept from the start for the second pass is up to 30 minutes, about 115 MB; the peak was 4.1 GB.
+- Note: cores_busy_with_other_programs_at_stop is every program on the PC over the second before Stop, the worker itself included (it is still working through the last of the recording then); the figure before the recording is the one that shows what else was running.
+
+### Second speaker pass during the meeting, live worker kept after Stop: 02-board-room
+
+`2026-12-14-second-speaker-pass-during-the-meeting-live-worker-kept-after-stop-02-board-room` · 2026-12-14 · 02-board-room · `second-pass-during-meeting`
+
+play_keep.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, tells the worker the recording has stopped, asks it to finish the meeting and times Stop to its 'done'. It then copies the recording and the live work that worker saved to a clean folder, runs `python -m app.pipeline` on it (the same new code, started fresh), and compares the two transcripts.
+
+- recording seconds: 112.1
+- played at speed: 1.0
+- stop to done seconds kept worker: 7.96
+- start to exit seconds new program: 18.0
+- seconds saved: 10.0
+- stage seconds kept worker: load 0.2; diarize 1.1; voiceprints 2.6; transcribe 3.8; total 7.7
+- stage seconds new program: load 0.2; diarize 8.0; voiceprints 2.1; transcribe 6.5; total 16.8
+- worker gone seconds after done: 0.98
+- worker exit code: 0
+- worker share of one core during meeting: 0.755
+- worker peak memory gb: 3.42
+- sound dropped: False
+- cores busy with other programs at stop: 3.4
+- worker report at stop: stage stopped; mic {"speech_found": 107.5, "speakers_scored": 108.8, "second_pass": 81.6, "second_pass_done": false, "transcribed": 78.1, "pieces": 32, "voiceprints": 20}; system {"speech_found": 111.6, "speakers_scored": 0.0, "second_pass": null, "second_pass_done": false, "transcribed": 0.0, "pieces": 0, "voiceprints": 0}
+- word errors kept worker: 12
+- word errors new program: 12
+- wrong speaker words kept worker: 0
+- wrong speaker words new program: 0
+- same transcript: turns [27, 27]; words [311, 311]; same speakers and text True; same with times True; turns that differ 0; same diarization True
+- Note: Code: local branch second-pass-during-meeting (worktree i1, on 17d8cb6), not committed.
+- Note: Processor cores busy with other programs: 3.5 before the recording, 0.6 before the new program's run.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: Baseline, 0.2.17 that morning: 10.4 s after Stop. Here the second pass had reached 81.6 s of 108.8 at Stop; it could go no further during the meeting, as the first pass had not scored the end yet.
+- Note: cores_busy_with_other_programs_at_stop is every program on the PC over the second before Stop, the worker itself included (it is still working through the last of the recording then); the figure before the recording is the one that shows what else was running.
+
+### Second speaker pass during the meeting, live worker kept after Stop: 01-teams-call
+
+`2026-12-14-second-speaker-pass-during-the-meeting-live-worker-kept-after-stop-01-teams-call` · 2026-12-14 · 01-teams-call · `second-pass-during-meeting`
+
+play_keep.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, tells the worker the recording has stopped, asks it to finish the meeting and times Stop to its 'done'. It then copies the recording and the live work that worker saved to a clean folder, runs `python -m app.pipeline` on it (the same new code, started fresh), and compares the two transcripts.
+
+- recording seconds: 123.2
+- played at speed: 1.0
+- stop to done seconds kept worker: 4.0
+- start to exit seconds new program: 14.7
+- seconds saved: 10.7
+- stage seconds kept worker: load 0.2; diarize 0.6; voiceprints 1.5; transcribe 0.8; total 3.8
+- stage seconds new program: load 0.2; diarize 7.7; voiceprints 1.2; transcribe 3.7; total 13.3
+- worker gone seconds after done: 1.0
+- worker exit code: 0
+- worker share of one core during meeting: 0.907
+- worker peak memory gb: 3.62
+- sound dropped: False
+- cores busy with other programs at stop: 3.1
+- worker report at stop: stage waiting; mic {"transcribed": 119.0, "words": 122}; system {"speech_found": 123.2, "speakers_scored": 108.8, "second_pass": 108.8, "second_pass_done": true, "transcribed": 103.3, "pieces": 30, "voiceprints": 22}
+- word errors kept worker: 13
+- word errors new program: 13
+- wrong speaker words kept worker: 0
+- wrong speaker words new program: 0
+- same transcript: turns [32, 32]; words [320, 320]; same speakers and text True; same with times True; turns that differ 0; same diarization True
+- Note: Code: local branch second-pass-during-meeting (worktree i1, on 17d8cb6), not committed.
+- Note: Processor cores busy with other programs: 0.7 before the recording, 0.7 before the new program's run.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: Baseline, 0.2.17 that morning: 5.6 s after Stop. The second pass had caught up at Stop.
+- Note: cores_busy_with_other_programs_at_stop is every program on the PC over the second before Stop, the worker itself included (it is still working through the last of the recording then); the figure before the recording is the one that shows what else was running.
+
+### Draft transcript at Stop, live worker kept after Stop: 01-teams-call
+
+`2026-12-14-draft-transcript-at-stop-live-worker-kept-after-stop-01-teams-call` · 2026-12-14 · 01-teams-call · `draft-transcript-at-stop`
+
+play_keep.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, tells the worker the recording has stopped, asks it to finish the meeting and times Stop to its 'done'. It then copies the recording and the live work that worker saved to a clean folder, runs `python -m app.pipeline` on it (the same new code, started fresh), and compares the two transcripts.
+
+- recording seconds: 123.2
+- played at speed: 1.0
+- stop to done seconds kept worker: 10.68
+- start to exit seconds new program: 27.9
+- seconds saved: 17.2
+- stage seconds kept worker: load 0.3; diarize 6.7; voiceprints 1.6; transcribe 1.1; total 10.4
+- stage seconds new program: load 0.2; diarize 14.3; voiceprints 1.8; transcribe 9.0; total 25.8
+- worker gone seconds after done: 1.14
+- worker exit code: 0
+- worker share of one core during meeting: 0.79
+- worker peak memory gb: 3.62
+- sound dropped: False
+- cores busy with other programs at stop: 9.5
+- worker report at stop: stage waiting; mic {"transcribed": 119.0, "words": 122}; system {"speech_found": 118.7, "speakers_scored": 108.8, "transcribed": 103.3, "pieces": 30, "voiceprints": 14}
+- word errors kept worker: 13
+- word errors new program: 13
+- wrong speaker words kept worker: 0
+- wrong speaker words new program: 0
+- same transcript: turns [32, 32]; words [320, 320]; same speakers and text True; same with times True; turns that differ 0; same diarization True
+- Note: Code: local branch draft-transcript-at-stop (worktree i5, on 17d8cb6), not committed.
+- Note: Processor cores busy with other programs: 2.6 before the recording, 3.8 before the new program's run.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: The wait after Stop is not what this change is about (it adds 0.02 s of work at Stop on these); other sessions' tests and idea 1's hour playback ran alongside.
+- Note: cores_busy_with_other_programs_at_stop is every program on the PC over the second before Stop, the worker itself included (it is still working through the last of the recording then); the figure before the recording is the one that shows what else was running.
+
+### Draft transcript at Stop, live worker kept after Stop: 02-board-room
+
+`2026-12-14-draft-transcript-at-stop-live-worker-kept-after-stop-02-board-room` · 2026-12-14 · 02-board-room · `draft-transcript-at-stop`
+
+play_keep.py feeds the two tracks to app.pipeline.live through the app's LiveFeed at meeting speed, tells the worker the recording has stopped, asks it to finish the meeting and times Stop to its 'done'. It then copies the recording and the live work that worker saved to a clean folder, runs `python -m app.pipeline` on it (the same new code, started fresh), and compares the two transcripts.
+
+- recording seconds: 112.1
+- played at speed: 1.0
+- stop to done seconds kept worker: 12.25
+- start to exit seconds new program: 30.3
+- seconds saved: 18.1
+- stage seconds kept worker: load 0.2; diarize 3.8; voiceprints 2.7; transcribe 4.7; total 11.4
+- stage seconds new program: load 0.2; diarize 13.4; voiceprints 2.4; transcribe 12.0; total 28.0
+- worker gone seconds after done: 1.47
+- worker exit code: 0
+- worker share of one core during meeting: 0.69
+- worker peak memory gb: 3.42
+- sound dropped: False
+- cores busy with other programs at stop: 9.3
+- worker report at stop: stage stopped; mic {"speech_found": 107.8, "speakers_scored": 108.8, "transcribed": 78.1, "pieces": 32, "voiceprints": 20}; system {"speech_found": 107.0, "speakers_scored": 0.0, "transcribed": 0.0, "pieces": 0, "voiceprints": 0}
+- word errors kept worker: 12
+- word errors new program: 12
+- wrong speaker words kept worker: 0
+- wrong speaker words new program: 0
+- same transcript: turns [27, 27]; words [311, 311]; same speakers and text True; same with times True; turns that differ 0; same diarization True
+- Note: Code: local branch draft-transcript-at-stop (worktree i5, on 17d8cb6), not committed.
+- Note: Processor cores busy with other programs: 3.8 before the recording, 7.5 before the new program's run.
+- Note: transformers 5.27.0, PyTorch on the processor.
+- Note: The wait after Stop is not what this change is about (it adds 0.02 s of work at Stop on these); other sessions' tests and idea 1's hour playback ran alongside.
+- Note: cores_busy_with_other_programs_at_stop is every program on the PC over the second before Stop, the worker itself included (it is still working through the last of the recording then); the figure before the recording is the one that shows what else was running.
+
+### Draft transcript at Stop against the final one: 01-teams-call
+
+`2026-12-14-draft-transcript-at-stop-against-the-final-one-01-teams-call` · 2026-12-14 · 01-teams-call · `draft-transcript-at-stop`
+
+draft_check.py: a word of the final transcript is in the draft when a draft line on the same track, within half a second, holds the same word; each draft speaker is taken to be the final speaker most of its words belong to. From the playback above.
+
+- meeting: 01-teams-call
+- draft written seconds after stop: 0.02
+- draft lines: 29
+- draft words: 312
+- draft reaches seconds: 118.0
+- final words: 320
+- final words in draft: 312
+- final words in draft percent: 97.5
+- same speaker percent of those: 99.0
+- draft speakers: 4
+- final speakers: 4
+- making the draft seconds: [0.017, 18, "own-laptop"]
+- Note: Code: local branch draft-transcript-at-stop (worktree i5, on 17d8cb6), not committed.
+
+### Draft transcript at Stop against the final one: 02-board-room
+
+`2026-12-14-draft-transcript-at-stop-against-the-final-one-02-board-room` · 2026-12-14 · 02-board-room · `draft-transcript-at-stop`
+
+draft_check.py: a word of the final transcript is in the draft when a draft line on the same track, within half a second, holds the same word; each draft speaker is taken to be the final speaker most of its words belong to. From the playback above.
+
+- meeting: 02-board-room
+- draft written seconds after stop: 0.61
+- draft lines: 19
+- draft words: 223
+- draft reaches seconds: 76.2
+- final words: 311
+- final words in draft: 224
+- final words in draft percent: 72.0
+- same speaker percent of those: 99.1
+- draft speakers: 5
+- final speakers: 5
+- making the draft seconds: [0.013, 19, "board-room"]
+- Note: Code: local branch draft-transcript-at-stop (worktree i5, on 17d8cb6), not committed.
+
+### Draft transcript at Stop against the final one: 03-board-room-hour
+
+`2026-12-14-draft-transcript-at-stop-against-the-final-one-03-board-room-hour` · 2026-12-14 · 03-board-room-hour · `draft-transcript-at-stop`
+
+draft_check.py: a word of the final transcript is in the draft when a draft line on the same track, within half a second, holds the same word; each draft speaker is taken to be the final speaker most of its words belong to. The hour's draft was made from the live work that morning's 0.2.17 playback saved at Stop (the same work the worker has at Stop), with the new code (draft_hour.py), so there is no time after Stop for it.
+
+- meeting: 03-board-room-hour
+- draft written seconds after stop: 
+- draft lines: 559
+- draft words: 8735
+- draft reaches seconds: 3620.5
+- final words: 8781
+- final words in draft: 8733
+- final words in draft percent: 99.5
+- same speaker percent of those: 97.4
+- draft speakers: 5
+- final speakers: 5
+- making the draft seconds: [0.248, 559, "board-room"]
+- Note: Code: local branch draft-transcript-at-stop (worktree i5, on 17d8cb6), not committed.
+
 ## Notes on runs
 
 - `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).
@@ -1233,6 +1687,16 @@ play_keep.py feeds the two tracks to app.pipeline.live through the app's LiveFee
 - `2026-12-14-02-board-room-nothing-nemotron-no-speaker-count-and-no-names`: Nemotron is not given the count; this checks whether leaving it (and the names) out changes anything. --no-live. Other sessions idle. Transcript identical, turn for turn (speakers, times and words), with the speaker count and with neither count nor names. The 'How many people spoke?' question on Stop was removed after this.
 - `2026-12-14-03-board-room-hour-count-nemotron-speaker-count-given`: Nemotron is not given the count; this checks whether leaving it (and the names) out changes anything. --no-live. Other sessions idle. Transcript identical, turn for turn (speakers, times and words), with the speaker count and with neither count nor names. The 'How many people spoke?' question on Stop was removed after this.
 - `2026-12-14-03-board-room-hour-nothing-nemotron-no-speaker-count-and-no-names`: Nemotron is not given the count; this checks whether leaving it (and the names) out changes anything. --no-live. Other sessions idle. Transcript identical, turn for turn (speakers, times and words), with the speaker count and with neither count nor names. The 'How many people spoke?' question on Stop was removed after this.
+- `2026-12-14-02-board-room-meeting-finished-by-its-live-worker-draft-transcript-saved-at-stop`: Code: local branch draft-transcript-at-stop (worktree i5, on 17d8cb6), not committed. Processor cores busy with other programs: 3.8 before the recording, 7.5 before the new program's run. transformers 5.27.0, PyTorch on the processor. The wait after Stop is not what this change is about (it adds 0.02 s of work at Stop on these); other sessions' tests and idea 1's hour playback ran alongside. Recording played to the live worker at 1.0 x meeting speed. At Stop the worker was told, then asked to finish the meeting; it reported done 12.25 s after Stop and was gone 1.47 s later. Its speech-to-text and voiceprint models stay on the 3 processor threads they were loaded with.
+- `2026-12-14-02-board-room-the-same-live-work-draft-included-finished-by-a-new-program`: Code: local branch draft-transcript-at-stop (worktree i5, on 17d8cb6), not committed. Processor cores busy with other programs: 3.8 before the recording, 7.5 before the new program's run. transformers 5.27.0, PyTorch on the processor. The wait after Stop is not what this change is about (it adds 0.02 s of work at Stop on these); other sessions' tests and idea 1's hour playback ran alongside. The comparison for the kept worker: a copy of the recording and of the live work that worker saved, processed by `python -m app.pipeline`. From start to exit it took 30.3 s.
+- `2026-12-14-01-teams-call-meeting-finished-by-its-live-worker-draft-transcript-saved-at-stop`: Code: local branch draft-transcript-at-stop (worktree i5, on 17d8cb6), not committed. Processor cores busy with other programs: 2.6 before the recording, 3.8 before the new program's run. transformers 5.27.0, PyTorch on the processor. The wait after Stop is not what this change is about (it adds 0.02 s of work at Stop on these); other sessions' tests and idea 1's hour playback ran alongside. Recording played to the live worker at 1.0 x meeting speed. At Stop the worker was told, then asked to finish the meeting; it reported done 10.68 s after Stop and was gone 1.14 s later. Its speech-to-text and voiceprint models stay on the 3 processor threads they were loaded with.
+- `2026-12-14-01-teams-call-the-same-live-work-draft-included-finished-by-a-new-program`: Code: local branch draft-transcript-at-stop (worktree i5, on 17d8cb6), not committed. Processor cores busy with other programs: 2.6 before the recording, 3.8 before the new program's run. transformers 5.27.0, PyTorch on the processor. The wait after Stop is not what this change is about (it adds 0.02 s of work at Stop on these); other sessions' tests and idea 1's hour playback ran alongside. The comparison for the kept worker: a copy of the recording and of the live work that worker saved, processed by `python -m app.pipeline`. From start to exit it took 27.9 s.
+- `2026-12-14-03-board-room-hour-meeting-finished-by-its-live-worker-second-speaker-pass-made-during-the-meeting`: Code: local branch second-pass-during-meeting (worktree i1, on 17d8cb6), not committed. Processor cores busy with other programs: 3.0 before the recording, 4.1 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.17 that morning: 49.2 s after Stop (stages: load 4.6, speakers 29.7, voiceprints 5.4, speech to text 8.4). The second pass caught up at 2 min 43 s, started again when the fifth voice was met at 17 min and caught up again by 19 min, stopping at 18 min 8 s as the pass after Stop does. After Stop the speaker step took 0.8 s. Other sessions' tests ran throughout: about 10 cores busy at Stop, which is why reading the sound took 7.5 s. The worker's processor time, logged each minute: 14:57:39 366.1 s, 15:07:40 928.9 s, 15:17:40 1933 s, 15:27:41 2555.7 s, 15:37:41 3040.2 s, 15:47:41 3440.3 s. Memory: the sound kept from the start for the second pass is up to 30 minutes, about 115 MB; the peak was 4.1 GB. Recording played to the live worker at 1.0 x meeting speed. At Stop the worker was told, then asked to finish the meeting; it reported done 19.81 s after Stop and was gone 2.25 s later. Its speech-to-text and voiceprint models stay on the 3 processor threads they were loaded with.
+- `2026-12-14-03-board-room-hour-the-same-live-work-second-pass-included-finished-by-a-new-program`: Code: local branch second-pass-during-meeting (worktree i1, on 17d8cb6), not committed. Processor cores busy with other programs: 3.0 before the recording, 4.1 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.17 that morning: 49.2 s after Stop (stages: load 4.6, speakers 29.7, voiceprints 5.4, speech to text 8.4). The second pass caught up at 2 min 43 s, started again when the fifth voice was met at 17 min and caught up again by 19 min, stopping at 18 min 8 s as the pass after Stop does. After Stop the speaker step took 0.8 s. Other sessions' tests ran throughout: about 10 cores busy at Stop, which is why reading the sound took 7.5 s. The worker's processor time, logged each minute: 14:57:39 366.1 s, 15:07:40 928.9 s, 15:17:40 1933 s, 15:27:41 2555.7 s, 15:37:41 3040.2 s, 15:47:41 3440.3 s. Memory: the sound kept from the start for the second pass is up to 30 minutes, about 115 MB; the peak was 4.1 GB. The comparison for the kept worker: a copy of the recording and of the live work that worker saved, processed by `python -m app.pipeline`. From start to exit it took 62.7 s.
+- `2026-12-14-02-board-room-meeting-finished-by-its-live-worker-second-speaker-pass-made-during-the-meeting`: Code: local branch second-pass-during-meeting (worktree i1, on 17d8cb6), not committed. Processor cores busy with other programs: 3.5 before the recording, 0.6 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.17 that morning: 10.4 s after Stop. Here the second pass had reached 81.6 s of 108.8 at Stop; it could go no further during the meeting, as the first pass had not scored the end yet. Recording played to the live worker at 1.0 x meeting speed. At Stop the worker was told, then asked to finish the meeting; it reported done 7.96 s after Stop and was gone 0.98 s later. Its speech-to-text and voiceprint models stay on the 3 processor threads they were loaded with.
+- `2026-12-14-02-board-room-the-same-live-work-second-pass-included-finished-by-a-new-program`: Code: local branch second-pass-during-meeting (worktree i1, on 17d8cb6), not committed. Processor cores busy with other programs: 3.5 before the recording, 0.6 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.17 that morning: 10.4 s after Stop. Here the second pass had reached 81.6 s of 108.8 at Stop; it could go no further during the meeting, as the first pass had not scored the end yet. The comparison for the kept worker: a copy of the recording and of the live work that worker saved, processed by `python -m app.pipeline`. From start to exit it took 18.0 s.
+- `2026-12-14-01-teams-call-meeting-finished-by-its-live-worker-second-speaker-pass-made-during-the-meeting`: Code: local branch second-pass-during-meeting (worktree i1, on 17d8cb6), not committed. Processor cores busy with other programs: 0.7 before the recording, 0.7 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.17 that morning: 5.6 s after Stop. The second pass had caught up at Stop. Recording played to the live worker at 1.0 x meeting speed. At Stop the worker was told, then asked to finish the meeting; it reported done 4.0 s after Stop and was gone 1.0 s later. Its speech-to-text and voiceprint models stay on the 3 processor threads they were loaded with.
+- `2026-12-14-01-teams-call-the-same-live-work-second-pass-included-finished-by-a-new-program`: Code: local branch second-pass-during-meeting (worktree i1, on 17d8cb6), not committed. Processor cores busy with other programs: 0.7 before the recording, 0.7 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.17 that morning: 5.6 s after Stop. The second pass had caught up at Stop. The comparison for the kept worker: a copy of the recording and of the live work that worker saved, processed by `python -m app.pipeline`. From start to exit it took 14.7 s.
 
 ## Computers
 
