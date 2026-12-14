@@ -45,8 +45,9 @@ from .transcribe import DEFAULT_ENGINE, PARAKEET_ENGINES
 from .types import Word
 from .run import _OWNER, MODES, Loaded, PipelineError, diarized_tracks, run
 
-# What has been found is written to the meeting folder at least this often.
-SAVE_EVERY_SECONDS = 15.0
+# What has been found is written to the meeting folder at least this often. The live
+# notes show the draft saved here, so this is part of how far behind they run.
+SAVE_EVERY_SECONDS = 5.0
 
 # The most sound kept in memory while waiting for one speaker stretch to end.
 MAX_KEPT_SECONDS = 900.0

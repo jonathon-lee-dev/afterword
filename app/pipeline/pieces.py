@@ -50,7 +50,9 @@ CLIP_TOLERANCE_SECONDS = 0.1
 _SETTLE_SECONDS = TURN_GAP_SECONDS + 0.5
 
 # One-speaker tracks: a cut is looked for every this many seconds of audio...
-CHECK_SECONDS = 30.0
+# (5 rather than 30 lets the live notes keep closer to the meeting, with the same
+# accuracy: solution sooner-live-notes in benchmarks/README.md.)
+CHECK_SECONDS = 5.0
 # ...at the last pause at least this long...
 MIN_PAUSE_SECONDS = 0.6
 # ...and when someone has talked this long without one, at the longest shorter pause.
