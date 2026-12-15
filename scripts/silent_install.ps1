@@ -9,7 +9,7 @@
 # when another tool makes them).
 #
 # Run it from an unzipped Afterword-<version> folder, as the person who will use Afterword: it installs
-# into that person's own folders, so Check for updates keeps working as it does after scripts\install.bat.
+# into that person's own folders, so Install update from file keeps working as it does after scripts\install.bat.
 # It copies the folder's files (the list in .afterword-files) to the destination, then runs the steps of
 # scripts\install.bat: uv, Python and the libraries, the speech models, Afterword.exe and the shortcuts.
 # Run again, it finishes what a cut-short run left, or updates an older copy. It never replaces a newer one.
@@ -113,7 +113,7 @@ function Invoke-Step([string]$Title, [string]$Program, [string[]]$Arguments, [bo
 }
 
 function Find-Uv {
-    # As app\updates.py's find_uv(), so Check for updates later finds the same uv.
+    # As app\updates.py's find_uv(), so Install update from file later finds the same uv.
     $onPath = Get-Command uv -ErrorAction SilentlyContinue
     if ($onPath) { return $onPath.Source }
     $installed = Join-Path $env:USERPROFILE ".local\bin\uv.exe"
@@ -206,7 +206,12 @@ try {
     foreach ($name in $names | Where-Object { -not $sameFolder }) {
         $from = Join-Path $Source ($name -replace "/", "\")
         $to = Join-Path $Destination ($name -replace "/", "\")
-        if (-not (Test-Path -LiteralPath $from -PathType Leaf)) { throw "$from is missing from the unzipped release." }
+        if (-not (Test-Path -LiteralPath $from -PathType Leaf)) {
+            # An update-only zip leaves out the speaker-separation model: the installed one stays, and the model
+            # check below makes sure it is the one this version needs.
+            if (Test-Path -LiteralPath $to -PathType Leaf) { continue }
+            throw "$from is missing from the unzipped release, and Afterword is not installed with it. Use the full Afterword-$version.zip."
+        }
         New-Item -ItemType Directory -Force -Path (Split-Path $to -Parent) | Out-Null
         Copy-Item -LiteralPath $from -Destination $to -Force
     }
