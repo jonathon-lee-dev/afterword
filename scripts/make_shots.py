@@ -14,6 +14,7 @@ import json
 import os
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"  # draw without opening a window
@@ -25,12 +26,16 @@ import numpy as np  # noqa: E402
 from PySide6.QtWidgets import QApplication, QInputDialog  # noqa: E402
 
 from app.capture import Device  # noqa: E402
+from app.ui import meeting_list  # noqa: E402
 from app.ui import record_view as record_module  # noqa: E402
 from app.ui import theme  # noqa: E402
 from app.ui.main_window import MainWindow  # noqa: E402
 from app.ui.settings_dialog import SettingsDialog  # noqa: E402
 
 DOCS_IMAGES = ROOT / "docs" / "images"
+# The day the pictures are "taken": the Monday of the made-up meetings' last week, so the list's groups
+# ("This week", "Last week") read the same whenever the pictures are drawn again.
+TODAY = date(2026, 11, 30)
 
 
 class _FakeSource:
@@ -58,6 +63,7 @@ def _stand_ins() -> None:
     record_module.input_devices = lambda: [Device("Headset (USB Audio Device)", True), Device("Microphone Array (Realtek Audio)", False)]
     record_module.system_capture = _FakeSystem
     record_module.MicSource = _FakeSource
+    meeting_list.today = lambda: TODAY
     QInputDialog.getText = staticmethod(lambda *a, **k: ("3", True))  # any question asking for text
 
 
@@ -112,6 +118,9 @@ def _settle(application: QApplication) -> None:
 
 def _shot(application, widget, path: Path, width: int, height: int) -> None:
     widget.resize(width, height)
+    focused = application.focusWidget()
+    if focused is not None:
+        focused.clearFocus()  # no keyboard-focus outline on whichever button happened to have it
     _settle(application)
     widget.grab().save(str(path))
     print(path)
