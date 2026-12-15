@@ -33,7 +33,7 @@ On a six-core desktop CPU, the transcript of a one-hour board-room meeting is re
 
 ## Install and use
 
-See **[docs/INSTALL.md](docs/INSTALL.md)**. Setup is a double-click, needs about 7 GB of disk and downloads about 4.5 GB once. After that the app works offline. To install it on many computers with Intune, Group Policy or another IT tool, see **[docs/IT-INSTALL.md](docs/IT-INSTALL.md)**.
+See **[docs/INSTALL.md](docs/INSTALL.md)**. Setup is a double-click, needs about 7 GB of disk and downloads about 4.5 GB once. After that the app works offline. To install it on many computers with Intune, Group Policy or another IT tool, see **[docs/IT-INSTALL.md](docs/IT-INSTALL.md)**. To update the people who use it, see **[docs/UPDATING-CLIENTS.md](docs/UPDATING-CLIENTS.md)**.
 
 ## For developers
 
