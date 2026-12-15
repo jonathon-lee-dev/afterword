@@ -15,6 +15,7 @@ import numpy as np
 from app import __version__
 from app.export.docx import write_docx
 from app.export.txt import header_lines, write_txt
+from app.store.files import write_json
 from app.store.paths import (
     EMBEDDINGS_NPZ,
     EXPORT_DIR,
@@ -780,4 +781,4 @@ def _turn_rows(turns: list[Turn], ids: dict[tuple[str, str], str]) -> list[dict]
 
 
 def _write_json(path: Path, data: dict) -> None:
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    write_json(path, data)  # through a second file: a run stopped part-way never leaves half a transcript

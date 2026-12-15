@@ -25,6 +25,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app import ai
+from app.store.files import write_json
 from app.store.paths import TRANSCRIPT_JSON
 
 SummaryError = ai.AIError  # the name the summary code has always used
@@ -170,7 +171,7 @@ def save(folder: Path, summary: Summary) -> bool:
     folder = Path(folder)
     if not (folder / TRANSCRIPT_JSON).is_file():
         return False
-    (folder / SUMMARY_JSON).write_text(json.dumps(asdict(summary), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    write_json(folder / SUMMARY_JSON, asdict(summary))
     clear_pending(folder)
     return True
 

@@ -1020,12 +1020,25 @@ def test_process_again_asks_first_then_saves_the_count_and_starts_processing(win
     assert processed == [str(folder)]
     assert asked[0][1]["again"] and asked[0][1]["count_prompt"] == record_module.COUNT_PROMPTS["own-laptop"]
     assert json.loads((folder / "meeting.json").read_text(encoding="utf-8"))["speaker_count"] == 1
+    # The transcript about to be replaced is not left open to edit: its progress is shown instead.
+    assert window._stack.currentWidget() is window.pending_view and window.pending_view.folder == str(folder)
+    window._queue.append(str(folder))
+    window.open_transcript(str(folder))  # while it waits its turn, opening it shows the progress too
+    assert window._stack.currentWidget() is window.pending_view
+    window._queue.clear()
+    window.open_transcript(str(folder))
 
     # Cancelling changes nothing.
     monkeypatch.setattr(main_module, "ask_to_process", lambda *a, **k: (False, "3"))
     window.transcript_view.process_again()
     assert processed == [str(folder)]
     assert json.loads((folder / "meeting.json").read_text(encoding="utf-8"))["speaker_count"] == 1
+    # A damaged meeting.json is said, not a crash.
+    (folder / "meeting.json").write_text("{ not json", encoding="utf-8")
+    warned = []
+    monkeypatch.setattr(main_module.QMessageBox, "warning", staticmethod(lambda parent, title, text: warned.append(text)))
+    window.transcript_view.process_again()
+    assert processed == [str(folder)] and "could not be read" in warned[0]
 
 
 def test_an_unprocessed_meeting_asks_before_processing(window, tmp_path, monkeypatch):
