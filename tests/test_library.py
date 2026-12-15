@@ -457,7 +457,7 @@ def test_a_library_from_the_first_server_with_one_is_brought_up_to_date(config, 
         listed = changes(client, keys["a"])
         assert [person["name"] for person in listed["people"]] == ["Priya"] and listed["library"].startswith("l_")
     with sqlite3.connect(config.library_dir / "library.db") as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == library_module.LAYOUT == 2
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == library_module.LAYOUT == 3
 
 
 # ---------------------------------------------------------------- libraries are apart
@@ -606,10 +606,12 @@ def test_the_command_line_adds_a_laptop_to_a_library_and_lists_what_each_holds(c
             ["Everyone", "Laptop A"], ["Everyone", "Laptop B"], ["Board", "Board laptop"], ["Board", "Chair's laptop"],
         ]  # fmt: skip
         assert main(["list-libraries"]) == 0  # asked while the server runs
-        assert capsys.readouterr().out.splitlines() == [
-            "Board: 0 meetings (0 MB), 0 people, 0 voiceprints. Laptops: Board laptop, Chair's laptop.",
-            "Everyone: 1 meetings (3 MB), 1 people, 1 voiceprints. Laptops: Laptop A, Laptop B.",
+        listed = capsys.readouterr().out.splitlines()
+        assert listed[:2] == [
+            "Board: 0 meetings (0 MB, of which sound 0 MB), 0 people, 0 voiceprints. Laptops: Board laptop, Chair's laptop.",
+            "Everyone: 1 meetings (3 MB, of which sound 3 MB), 1 people, 1 voiceprints. Laptops: Laptop A, Laptop B.",
         ]
+        assert listed[2].startswith("Free on the disk: ") and listed[3:] == ["Sound is kept until its meeting is deleted."]
     monkeypatch.setenv("AFTERWORD_SERVER_LIBRARY", "off")
     assert main(["list-libraries"]) == 0
     assert capsys.readouterr().out.splitlines()[0] == "This server keeps no shared library (AFTERWORD_SERVER_LIBRARY is off)."

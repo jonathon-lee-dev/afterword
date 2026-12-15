@@ -789,6 +789,11 @@ class Database:
             self._db.execute("DELETE FROM shared_files WHERE meeting = ?", (uid,))
             self._db.execute("DELETE FROM shared_deletions WHERE uid = ?", (uid,))
 
+    def sound_gone_from_library(self) -> set[str]:
+        """The meetings whose sound the library no longer keeps (the server deletes it after a set time)."""
+        rows = self._db.execute("SELECT DISTINCT meeting FROM shared_files WHERE name IN ('mic.flac', 'system.flac') AND sha256 = ''")
+        return {meeting for (meeting,) in rows}
+
     def meeting_numbers(self) -> dict[str, int]:
         """Each meeting's number here, by its permanent id."""
         return {uid: id for id, uid in self._db.execute("SELECT id, uid FROM meetings")}
