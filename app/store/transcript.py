@@ -19,7 +19,19 @@ from app.pipeline.voiceprints import MATCH_THRESHOLD, MIN_PRINT_SECONDS
 
 from . import voice_clips
 from .db import Database
+from .files import write_json
 from .paths import EMBEDDINGS_NPZ, EXPORT_DIR, EXPORT_DOCX, EXPORT_TXT, MEETING_JSON, TRACK_FILES, TRANSCRIPT_JSON
+
+
+class StaleTranscriptError(OSError):
+    """The file changed since this copy was read (the meeting was processed again, say): saving this copy
+    would write the old transcript over the new one, so it is not saved."""
+
+    def __init__(self):
+        super().__init__(
+            "This transcript has changed since it was opened (it may have been processed again), "
+            "so the change was not saved. Open the meeting again to see the transcript as it is now."
+        )
 
 
 # A Teams name the participant set themselves, or one from outside the organisation, carries one of these.
@@ -38,6 +50,7 @@ class MeetingTranscript:
     def __init__(self, folder: Path):
         self.folder = Path(folder)
         self._path = self.folder / TRANSCRIPT_JSON
+        self._read_as = self._stamp()
         self.data = json.loads(self._path.read_text(encoding="utf-8"))
         meeting_path = self.folder / MEETING_JSON
         self.meeting = json.loads(meeting_path.read_text(encoding="utf-8")) if meeting_path.is_file() else {}
@@ -66,8 +79,22 @@ class MeetingTranscript:
     def low_confidence_below(self) -> float:
         return float(self.data.get("meta", {}).get("low_confidence_below", 0.0))
 
+    def _stamp(self) -> tuple[int, int] | None:
+        """When the file was last written, and its size: what tells that someone else has written it since."""
+        try:
+            status = self._path.stat()
+        except OSError:
+            return None
+        return status.st_mtime_ns, status.st_size
+
     def save(self) -> None:
-        self._path.write_text(json.dumps(self.data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        """Write the transcript, through a second file so a crash never leaves half of it. Raises
+        StaleTranscriptError, and writes nothing, if the file was written by something else since this copy
+        was read, and OSError if it cannot be written."""
+        if self._stamp() != self._read_as:
+            raise StaleTranscriptError()
+        write_json(self._path, self.data)
+        self._read_as = self._stamp()
 
     # Review tools
 

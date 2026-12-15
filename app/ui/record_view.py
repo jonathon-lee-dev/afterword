@@ -11,7 +11,6 @@ time, because the worker transcribes a stretch once its speaker pauses. Without 
 off in Settings, or the models are not installed) there are no live notes.
 """
 
-import json
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -53,6 +52,7 @@ from app.pipeline.run import (
     speaker_hints,
 )
 from app.store.db import Database
+from app.store.files import write_json
 from app.pipeline.transcribe import DEFAULT_ENGINE, ENGINE_SETTING, usable_engine
 from app.store.paths import LIVE_DIR, MEETING_JSON, MEETINGS_DIR, MODELS_DIR, app_data_dir
 
@@ -597,7 +597,7 @@ class RecordView(QWidget):
         }
         if self._calendar_meeting is not None:
             meeting["calendar"] = self._calendar_meeting.to_json(self._me)
-        (self._folder / MEETING_JSON).write_text(json.dumps(meeting, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        write_json(self._folder / MEETING_JSON, meeting)
 
     def _write_hints(self) -> None:
         """Tell the live worker which tracks hold one person, from the names known now."""
