@@ -82,11 +82,12 @@ class FlowLayout(QLayout):
         return self._items[index] if 0 <= index < len(self._items) else None
 
     def takeAt(self, index: int):
+        # No invalidate() here. Qt invalidates after it takes an item, and it takes them as a widget in the
+        # layout is destroyed: at the app's close, that call reached back into a parent half torn down and
+        # crashed (access violation). Code that empties a layout itself calls invalidate() afterwards.
         if not 0 <= index < len(self._items):
             return None
-        item = self._items.pop(index)
-        self.invalidate()
-        return item
+        return self._items.pop(index)
 
     def expandingDirections(self):
         return Qt.Orientation(0)

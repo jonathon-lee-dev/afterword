@@ -138,7 +138,7 @@ def _negations(text: str) -> int:
     return sum(part in _NEGATIONS or part.endswith("n't") for part in parts)
 
 
-def _unsure(word: dict, threshold: float) -> bool:
+def unsure(word: dict, threshold: float) -> bool:
     return word.get("conf") is not None and word["conf"] < threshold
 
 
@@ -164,7 +164,7 @@ def apply(turn: dict, suggestion: dict, threshold: float) -> bool:
     new[0]["start"], new[-1]["end"] = start, end
     turn["words"][first:last] = new
     turn["text"] = " ".join(word["w"] for word in turn["words"])
-    still_unsure = any(_unsure(word, threshold) for word in turn["words"])
+    still_unsure = any(unsure(word, threshold) for word in turn["words"])
     flags = [flag for flag in turn.get("flags", []) if flag != LOW_CONFIDENCE]
     turn["flags"] = flags + [LOW_CONFIDENCE] if still_unsure else flags
     return True
@@ -197,7 +197,7 @@ def request_text(transcript, vocabulary: list[tuple[str, str]], owner: str | Non
     lines = []
     for number, turn in enumerate(transcript.turns, start=1):
         words = turn.get("words") or [{"w": word} for word in turn["text"].split()]
-        marked = " ".join(f"⟨{word['w']}⟩" if _unsure(word, threshold) else word["w"] for word in words)
+        marked = " ".join(f"⟨{word['w']}⟩" if unsure(word, threshold) else word["w"] for word in words)
         lines.append(f"{number}. {names.get(turn['speaker'], turn['speaker'])}: {marked}")
     about = "\n".join(known) or "Nothing is known about this meeting beyond the transcript."
     return f"<meeting>\n{about}\n</meeting>\n\n<transcript>\n" + "\n".join(lines) + f"\n</transcript>\n\n{INSTRUCTIONS}"
@@ -239,7 +239,7 @@ def valid(transcript, proposals) -> dict[int, list[dict]]:
         old = words[span[0]:span[1]]
         if any(word.get("conf") is None for word in old):
             continue  # spelled by the user or by the vocabulary list
-        engine_unsure = all(_unsure(word, threshold) for word in old)
+        engine_unsure = all(unsure(word, threshold) for word in old)
         if (_numeric(wrong) or _numeric(right)) and not engine_unsure:
             continue  # a number, amount or date the speech engine was sure of
         if _negations(wrong) != _negations(right) and not engine_unsure:

@@ -216,6 +216,7 @@ class MeetingPreview(QWidget):
             item = self._people.takeAt(0)
             if item.widget():
                 _discard(item.widget())
+        self._people.invalidate()
         if self._transcript is None:
             self._people_box.hide()
             return
