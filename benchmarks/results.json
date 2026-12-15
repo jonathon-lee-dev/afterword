@@ -184,6 +184,11 @@
    "what": "Live notes that keep closer to the meeting (option B): a one-speaker track looks for a cut every 5 or 10 s instead of every 30 s (pieces.CHECK_SECONDS), and the live worker saves its work and the draft every 5 s instead of 15 s (live.SAVE_EVERY_SECONDS).",
    "status": "Adopted 15 Dec 2026 with cuts every 5 s and saves every 5 s. Accuracy: no loss on the three test recordings (hour 4.23 % word errors with 30 s, 4.18 % with 10 s or 5 s). Delay, real-time playback: on the Teams call the notes ran 13 s behind instead of 31 s (median), first words at 24 s instead of 45 s; in the board room 25 s instead of 29 s, as there the speaker step sets the pace; over 30 minutes of the hour-long board room 34 s instead of 39 s, worst 63 s instead of 162 s. Processor use and memory the same, Stop to done the same or shorter (30 minutes: 8.3 s instead of 13.6 s), transcripts equally accurate. Not yet tried on a real (not synthetic) meeting.",
    "how_to_run": "Accuracy: test-data/benchmark-runs/2026-12-14-sooner-live-notes/scripts/acc_cuts.py <out.json> <recording folders> --checks 30 10 5. Delay: lag_play.py there, with trial_worker.py, which starts the live worker with the two timings changed."
+  },
+  "transcript-open-speed": {
+   "what": "The transcript page fits its row heights only when something they depend on has changed since the last fit (column widths, hidden columns, badges inline, the font, any cell), and remembers each time, name and badge cell's size, which depends only on its words, font and padding.",
+   "status": "Tested 15 Dec 2026; merged into main. Opening an hour's transcript (533 lines): first time about 1.22 -> 0.8 s, again about 0.7 -> 0.45-0.6 s. Every row height and column width the same as before.",
+   "to_run_again": "With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: ui_timings.py and layout_dump.py on a copy of the app's data folder."
   }
  },
  "runs": [
@@ -19954,6 +19959,64 @@
    "notes": [
     "First volume run read the models from disk; the 113.8 s run had a network watcher polling beside it.",
     "The first build's ONNX Runtime (Linux 1.32) connected to Microsoft addresses on model load; with ORT_DISABLE_TELEMETRY=1 a whole job made no outbound connection."
+   ]
+  },
+  {
+   "id": "2026-12-14-opening-a-long-transcript-row-heights-fitted-once-cell-sizes-remembered",
+   "when": "2026-12-14T23:59:38+00:00",
+   "kind": "timing",
+   "name": "Opening a long transcript: row heights fitted once, cell sizes remembered",
+   "solution": "transcript-open-speed",
+   "recording": "the user's own meetings (a copy of the app's data, no sound)",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "1708ea5 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "ui_timings.py: open each of the 4 largest transcripts 3 times after the People page, waiting for the paint; main and the change in turns, twice each. layout_dump.py compares every row height and column width at three window widths.",
+   "results": {
+    "hour_transcript_1222KB_533_lines": {
+     "main_first_open_s": [
+      1.227,
+      1.219
+     ],
+     "change_first_open_s": [
+      0.872,
+      0.763
+     ],
+     "main_repeat_open_s": [
+      0.72,
+      0.69,
+      0.695,
+      0.744
+     ],
+     "change_repeat_open_s": [
+      0.609,
+      0.464,
+      0.452,
+      0.452
+     ]
+    },
+    "small_transcripts_48_82KB": "slightly faster or the same (0.05-0.14 s)",
+    "full_row_passes_first_open": {
+     "main": 3,
+     "change": 2
+    },
+    "full_row_passes_repeat_open": {
+     "main": 1,
+     "change": 1
+    },
+    "layout_identical": "all 2073 row heights, column widths and hidden columns of 4 transcripts at 3 window widths"
+   },
+   "notes": [
+    "Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed."
    ]
   }
  ]
