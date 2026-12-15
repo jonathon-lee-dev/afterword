@@ -15,7 +15,8 @@ from ai_fakes import CLAUDE, GROK, LOCAL, FakeClaude, FakeOpenAI, connection_err
 from app import ai, corrections, summary
 from app.store.db import Database
 from app.store.transcript import MeetingTranscript
-from app.ui.ai_service import SUMMARY, AIService
+from app.ui.ai_service import SUMMARY, WORDS, AIService
+from app.ui.meeting_preview import MeetingPreview
 from app.ui.settings_dialog import SettingsDialog
 from app.ui.summary_dialog import PromptDialog, PromptEditor, SummaryDialog
 from app.ui.transcript_view import TranscriptView
@@ -493,6 +494,47 @@ def test_the_summary_dialog_summarises_shows_and_copies(qapp, db, data, tmp_path
     assert "changed since" in reopened.status.text()
     reopened.done(0)
     dialog.done(0)
+
+
+def test_the_summary_is_shown_while_it_is_written(qapp, db, data, tmp_path):
+    """The first words show after a few seconds, not once the whole summary has come (benchmarks/results.json)."""
+    switch_on(db, data)
+    folder = make_meeting(tmp_path)
+    claude = FakeClaude(answer=ANSWER)
+    service = service_for(db, data, claude)
+    service.writing_every = 0  # every piece, so the test sees each
+    dialog = SummaryDialog(MeetingTranscript(folder), db, service)
+    preview = MeetingPreview(db, service)
+    preview.show_meeting(str(folder))
+    seen = []
+
+    def during(written):
+        seen.append(written)
+        if written.startswith("## Overview\nThe budget") and "##" not in written[2:]:  # before the next heading
+            assert service.draft(str(folder)) == written
+            assert "The budget" in dialog.view.toPlainText() and "is writing the summary" in dialog.status.text()
+            assert not dialog.buttons["copy"].isEnabled() and not dialog.buttons["summarise"].isEnabled()
+            assert [name for name, _ in preview._cards] == ["overview"] and "is writing the summary" in preview.status.text()
+
+    claude.during = during
+    dialog.buttons["summarise"].click()
+    assert len(seen) > 3
+    assert service.draft(str(folder)) == ""  # dropped once the answer came
+    assert "Written by Claude Sonnet 5.5" in dialog.status.text() and dialog.buttons["copy"].isEnabled()
+    assert [name for name, _ in preview._cards] == ["overview", "action items"]
+    dialog.done(0)
+
+
+def test_only_the_summary_is_streamed(qapp, db, data, tmp_path):
+    switch_on(db, data, service="openai", words=True)
+    folder = make_meeting(tmp_path)
+    client = FakeOpenAI(answer='{"corrections": []}')
+    service = service_for(db, data, client)
+    service.request(WORDS, str(folder))
+    client.answer = ANSWER
+    service.request(SUMMARY, str(folder))
+    assert ["stream" in request for request in client.requests] == [False, True]
+    assert summary.saved(folder).text == ANSWER
 
 
 def test_the_summary_dialog_says_when_the_service_is_off(qapp, db, data, tmp_path):

@@ -21,6 +21,11 @@ a 30-minute meeting about 60 s in all, against 40 s side by side). If the check 
 goes ahead from the words as they are. Another meeting's check can run beside this one's summary.
 The summary is written from the transcript as it is when asked for; names added afterwards make it
 stale, and Summarise again includes them.
+
+A summary is shown while it is written: the service streams it, and `draft` holds the text so far
+(`writing` says when it grows, at most every WRITING_EVERY seconds). On a 30-minute meeting the first
+words came after about 9 s, against about 30 s for the whole summary. The draft is dropped when the
+answer comes; what is saved and shown then is the answer.
 """
 
 import threading
@@ -34,6 +39,7 @@ from app.store.paths import TRANSCRIPT_JSON
 from app.store.transcript import MeetingTranscript
 
 RETRY_MINUTES = 10
+WRITING_EVERY = 0.3  # seconds: how often the summary being written is shown again, at most
 WORDS, SUMMARY = "words", "summary"  # the two kinds of job
 
 
@@ -44,7 +50,9 @@ def _pending_file(kind: str, folder: Path) -> Path:
 class AIService(QObject):
     started = Signal(str, str)  # kind, meeting folder
     finished = Signal(str, str, bool, str)  # kind, meeting folder, whether it worked, and if not, why
+    writing = Signal(str)  # meeting folder: more of its summary has been written (draft)
     _answered = Signal(str, str, object, object)  # from the worker thread: kind, folder, what was sent, the answer or an AIError
+    _wrote = Signal(str, str)  # from the worker thread: folder, the summary written so far
 
     def __init__(self, db, data_dir: Path, parent: QObject | None = None, watch_network: bool = True):
         super().__init__(parent)
@@ -58,7 +66,10 @@ class AIService(QObject):
         self.errors: dict[tuple[str, str], str] = {}  # the last failure, by (kind, folder), shown when it is next looked at
         self.client = None  # tests put a stand-in for the SDK client here
         self.start_thread = lambda work: threading.Thread(target=work, name="ai", daemon=True).start()
+        self.writing_every = WRITING_EVERY
+        self._drafts: dict[str, str] = {}  # the summary written so far, by folder, while it is being written
         self._answered.connect(self._finish)  # queued onto the window's thread when emitted from the worker
+        self._wrote.connect(self._got_text)  # the same
         self._retry = QTimer(self)
         self._retry.setSingleShot(True)
         self._retry.setInterval(RETRY_MINUTES * 60_000)
@@ -131,6 +142,10 @@ class AIService(QObject):
     def waiting_behind(self, kind: str, folder: str) -> bool:
         """Queued while another job runs."""
         return (kind, folder) in self._queue
+
+    def draft(self, folder: str) -> str:
+        """The meeting's summary as far as it has been written, while it is being written; "" otherwise."""
+        return self._drafts.get(str(folder), "")
 
     # Asking
 
@@ -235,7 +250,19 @@ class AIService(QObject):
             text, prompt = summary.transcript_text(transcript), summary.prompt(self._db)
             self._own_prompt = summary.has_own_prompt(self._db)
             sent = text
-            work = lambda: summary.summarise(text, prompt, chosen, self.client, spent)
+            shown = [0.0]  # time.monotonic() when the draft was last passed on
+
+            def on_text(written: str) -> None:  # on the worker thread, as the summary is written
+                now = time.monotonic()
+                if now - shown[0] < self.writing_every:
+                    return
+                shown[0] = now
+                try:
+                    self._wrote.emit(folder, written)
+                except RuntimeError:
+                    pass  # the app closed while the service was writing
+
+            work = lambda: summary.summarise(text, prompt, chosen, self.client, spent, on_text)
         self._running[kind] = (kind, folder)
         self.started.emit(kind, folder)
         asked = time.monotonic()
@@ -254,9 +281,16 @@ class AIService(QObject):
         except RuntimeError:
             pass  # the app closed while the service was answering
 
+    def _got_text(self, folder: str, written: str) -> None:
+        if self._running.get(SUMMARY) == (SUMMARY, folder) and not self._shut:  # not after the answer came
+            self._drafts[folder] = written
+            self.writing.emit(folder)
+
     def _finish(self, kind: str, folder: str, sent, answer) -> None:
         self._running.pop(kind, None)
         chosen = self._chosen.pop(kind, None)
+        if kind == SUMMARY:
+            self._drafts.pop(folder, None)
         if self._shut:
             return
         if isinstance(answer, ai.AIError):

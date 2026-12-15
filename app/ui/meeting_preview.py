@@ -208,6 +208,7 @@ class MeetingPreview(QWidget):
 
         service.started.connect(self._service_changed)
         service.finished.connect(self._service_changed)
+        service.writing.connect(self._summary_grew)
         self.restyle()
 
     # Showing a meeting
@@ -256,14 +257,15 @@ class MeetingPreview(QWidget):
         ready = self._service.ready()
         busy = self._service.busy(SUMMARY, self.folder)
         error = self._service.errors.get((SUMMARY, self.folder))
+        draft = self._service.draft(self.folder) if busy else ""  # the summary being written, shown as it comes
         self.summarise_button.setText("Summarise again" if saved else "Summarise")
         self.summarise_button.setEnabled(ready and not busy and self._transcript is not None)
         self.summarise_button.setVisible(ready or saved is None)
-        self.copy_button.setVisible(saved is not None)
+        self.copy_button.setVisible(saved is not None and not draft)  # Copy takes the saved one, not the one on show
         self.prompt_button.setVisible(ready)
 
-        if saved:
-            for heading, markdown in split_sections(saved.text):
+        if draft or saved:
+            for heading, markdown in split_sections(draft or saved.text):
                 card = Card(heading)
                 text = QLabel()
                 text.setObjectName("section")
@@ -283,6 +285,8 @@ class MeetingPreview(QWidget):
 
         if busy and self._service.waiting_behind(SUMMARY, self.folder):
             words, role = "Waiting for the AI service to finish another request…", "small"
+        elif busy and draft:
+            words, role = f"{self._service.model_name()} is writing the summary…", "small"
         elif busy:
             words, role = f"{self._service.model_name()} is writing the summary. A long meeting takes a minute or two.", "small"
         elif error:
@@ -365,6 +369,10 @@ class MeetingPreview(QWidget):
 
     def _service_changed(self, kind: str, folder: str, *_) -> None:
         if folder == self.folder and kind == SUMMARY:
+            self.refresh()
+
+    def _summary_grew(self, folder: str) -> None:
+        if folder == self.folder:
             self.refresh()
 
     def restyle(self) -> None:
