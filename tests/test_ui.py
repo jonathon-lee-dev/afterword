@@ -632,6 +632,8 @@ def test_the_calendar_fills_in_the_attendees_and_tells_the_worker_about_a_one_to
     QApplication.processEvents()
     assert view._names.toPlainText() == "Sam Wu"
     assert pieces.load_hints(folder) == ["system"]  # one other person: no speaker separation needed
+    view._tick()  # the status is rewritten ten times a second: where the names came from stays in it
+    assert view._status.text() == "Attendees from the calendar: Budget catch-up."
     view.stop()
     saved = json.loads((folder / "meeting.json").read_text(encoding="utf-8"))
     assert saved["attendee_names"] == ["Sam Wu"]
@@ -653,8 +655,11 @@ def test_names_typed_before_recording_win_over_the_calendar_and_a_failed_lookup_
     QApplication.processEvents()
     assert view._names.toPlainText() == "Ana\nBo"
     assert "Could not reach Microsoft 365." in view._status.text()
+    view._tick()  # the next rewrite of the status once wiped this, a tenth of a second after it appeared
+    assert view._status.text() == "Calendar: Could not reach Microsoft 365."
     assert view.is_recording
     view.stop()
+    assert view._status.text() == "Ready."
 
 
 def test_signing_in_to_microsoft_365_from_settings(window, monkeypatch):
