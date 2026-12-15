@@ -98,7 +98,7 @@ _STACK_BELOW = 760
 _WRAP_BELOW = 520
 _STAGE_MIN_WIDTH = 340
 _CLOCK_AT_REST = "0:00:00"
-# How often the live notes look for a newer draft, in milliseconds. The worker saves one every 15 s.
+# How often the live notes look for a newer draft, in milliseconds. The worker saves one every 5 s.
 _NOTES_EVERY_MS = 2000
 _NOTES_WAITING = "Words appear here a little after they are said, a few sentences at a time."
 _NOTES_STOPPED = (
