@@ -2,6 +2,7 @@
 
 import base64
 import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -48,7 +49,8 @@ def test_written_database_reads_back_as_the_laptop_s(laptop_db, tmp_path):
     write_database(from_database(laptop_db), tmp_path / "server.db")
     server = Database(tmp_path / "server.db")
     try:
-        assert server.owner() == laptop_db.owner()
+        # The permanent ids are not sent: the pipeline reads people by number, and this copy goes with the job.
+        assert replace(server.owner(), uid=None) == replace(laptop_db.owner(), uid=None)
         assert [(v.person_id, v.name, v.email, v.track_type) for v in server.voiceprints()] == [
             (v.person_id, v.name, v.email, v.track_type) for v in laptop_db.voiceprints()
         ]

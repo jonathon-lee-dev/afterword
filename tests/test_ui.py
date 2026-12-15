@@ -217,6 +217,7 @@ def test_record_then_stop_writes_the_meeting_folder_and_starts_processing(window
     assert meeting["owner"] == "Alex"
     assert meeting["devices"] == {"mic": "Laptop mic", "system": "Speakers"}
     assert meeting["duration"] is not None
+    assert meeting["uid"] == window.db.meetings()[0].uid and meeting["uid"].startswith("m_")  # one permanent id, in both
     assert sf.info(os.path.join(folder, "mic.flac")).duration == pytest.approx(sf.info(os.path.join(folder, "system.flac")).duration, abs=0.05)
     assert [m.status for m in window.db.meetings()] == ["recorded"]
     assert not view.is_recording and view._button.text() == "Record"
