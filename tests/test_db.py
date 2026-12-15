@@ -178,8 +178,108 @@ def test_a_database_from_before_emails_is_upgraded_with_a_copy_kept(tmp_path):
     assert database.set_email(2, "priya@example.org")
     database.close()
     with sqlite3.connect(path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == db_module.LAYOUT == 3
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == db_module.LAYOUT == 4
     assert (path.parent / "app-layout-1.db").is_file()  # the data as it was, in case the upgrade went wrong
+
+
+# ---------------------------------------------------------------- permanent ids (layout 4)
+
+
+def test_every_person_voiceprint_and_meeting_gets_a_permanent_id_of_its_own(db, tmp_path):
+    from app.store.ids import MEETING, PERSON, VOICEPRINT, valid_uid
+
+    alex, priya = db.set_owner("Alex"), db.get_or_add_person("Priya")
+    db.save_voiceprint(priya.id, _print(1), "system")
+    db.save_voiceprint(priya.id, _print(2), "system")
+    first = db.add_meeting(tmp_path / "a", "2026-12-15T09:00:00+11:00", "own-laptop", "done")
+    db.add_meeting(tmp_path / "b", "2026-12-15T10:00:00+11:00", "own-laptop", "done")
+
+    people, prints, meetings = db.people(), db.voiceprints(), db.meetings()
+    assert all(valid_uid(PERSON, person.uid) for person in people) and len({person.uid for person in people}) == 2
+    assert all(valid_uid(VOICEPRINT, voice.uid) for voice in prints) and len({voice.uid for voice in prints}) == 2
+    assert all(valid_uid(MEETING, meeting.uid) for meeting in meetings) and len({meeting.uid for meeting in meetings}) == 2
+    assert (alex.uid, priya.uid) == (db.owner().uid, db.person(priya.id).uid)  # as handed back when they were made
+
+    # Nothing that changes them later changes the id: a new name, a new status, the same folder added again.
+    ids = {person.id: person.uid for person in people}, {meeting.id: meeting.uid for meeting in meetings}
+    db.rename_person(priya.id, "Priya Shah")
+    db.set_meeting_status(first, "failed")
+    db.add_meeting(tmp_path / "a", "2026-12-15T09:00:05+11:00", "board-room", "done", uid="m_" + "0" * 32)
+    assert ids == ({person.id: person.uid for person in db.people()}, {meeting.id: meeting.uid for meeting in db.meetings()})
+
+
+def test_a_voiceprint_moved_to_the_right_person_keeps_its_id(db):
+    priya, tom = db.get_or_add_person("Priya"), db.get_or_add_person("Tom")
+    db.save_voiceprint(priya.id, _print(1), "system")
+    before = db.voiceprints()[0].uid
+    db.save_voiceprint(tom.id, _print(1), "system")  # the automatic name was wrong
+    assert [(voice.person_id, voice.uid) for voice in db.voiceprints()] == [(tom.id, before)]
+
+
+def test_a_meeting_takes_the_id_in_its_own_file_unless_another_meeting_has_it(db, tmp_path):
+    def uid_of(meeting_id):
+        return next(meeting.uid for meeting in db.meetings() if meeting.id == meeting_id)
+
+    written = "m_" + "ab" * 16
+    original = db.add_meeting(tmp_path / "a", None, None, "done", uid=written)
+    copy = db.add_meeting(tmp_path / "a - Copy", None, None, "done", uid=written)  # a copied folder carries the same file
+    assert uid_of(original) == written and uid_of(copy) not in (None, written)
+    for unusable in ("m_short", "p_" + "ab" * 16, "M_" + "AB" * 16, 7, None):
+        made = uid_of(db.add_meeting(tmp_path / f"b{unusable}", None, None, "done", uid=unusable))
+        assert made != unusable and made.startswith("m_") and len(made) == 34
+
+    db.delete_meeting(original)
+    assert uid_of(db.add_meeting(tmp_path / "a", None, None, "done", uid=written)) == written  # back from the Recycle Bin
+
+
+def test_a_database_from_before_permanent_ids_is_given_them_once(tmp_path):
+    import sqlite3
+
+    from app.store import db as db_module
+    from app.store.ids import MEETING, PERSON, VOICEPRINT, valid_uid
+
+    path = tmp_path / "old" / "app.db"
+    path.parent.mkdir()
+    with sqlite3.connect(path) as old:  # as Afterword 0.2.39 left it: layout 3
+        old.executescript(db_module._SCHEMA + "".join(db_module._UPGRADES[:2]) + "PRAGMA user_version = 3;")
+        old.execute("INSERT INTO people (id, name, is_owner) VALUES (1, 'Alex', 1)")
+        old.execute("INSERT INTO people (id, name) VALUES (2, 'Priya')")
+        old.executemany(
+            "INSERT INTO voiceprints (person_id, embedding, created_at) VALUES (2, ?, '')", [(_print(1).tobytes(),), (_print(2).tobytes(),)]
+        )
+        old.execute("INSERT INTO meetings (folder, status) VALUES ('C:/meetings/a', 'done')")
+        old.execute("INSERT INTO meetings (folder, status) VALUES ('C:/meetings/b', 'done')")
+
+    def ids():
+        database = Database(path)
+        try:
+            return [p.uid for p in database.people()], [v.uid for v in database.voiceprints()], [m.uid for m in database.meetings()]
+        finally:
+            database.close()
+
+    people, prints, meetings = first = ids()
+    for kind, found in ((PERSON, people), (VOICEPRINT, prints), (MEETING, meetings)):
+        assert len(set(found)) == 2 and all(valid_uid(kind, uid) for uid in found)
+    assert ids() == first  # made once: opening again gives the same ids
+    assert (path.parent / "app-layout-3.db").is_file()
+
+
+def test_a_row_saved_without_an_id_is_given_one(db, tmp_path):
+    """The server's copy of the people for a job (job_context.py) and older code write rows their own way."""
+    import sqlite3
+
+    db.close()
+    with sqlite3.connect(tmp_path / "data" / "app.db") as raw:
+        raw.execute("INSERT INTO people (id, name, is_owner, email) VALUES (7, 'Sam', 0, NULL)")
+        raw.execute("INSERT INTO voiceprints (person_id, embedding, track_type, created_at) VALUES (7, ?, 'mic', '')", (_print(3).tobytes(),))
+        raw.execute("INSERT INTO people (id, name, uid) VALUES (8, 'Kim', ?)", ("p_12" + "0" * 28 + "ff",))
+    again = Database(tmp_path / "data" / "app.db")
+    try:
+        assert again.person(7).uid.startswith("p_") and len(again.person(7).uid) == 34
+        assert again.voiceprints()[0].uid.startswith("v_") and len(again.voiceprints()[0].uid) == 34
+        assert again.person(8).uid == "p_12" + "0" * 28 + "ff"  # one given is kept
+    finally:
+        again.close()
 
 
 def test_a_new_database_starts_at_the_current_layout_with_no_copy(tmp_path):

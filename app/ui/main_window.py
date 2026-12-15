@@ -50,6 +50,7 @@ from app.capture import teams
 from app.store.db import Database, Meeting
 from app.store.files import write_json
 from app.store.forget import forget_meeting
+from app.store.ids import meeting_uid_in
 from app.store.paths import DB_FILE, MEETING_JSON, MEETINGS_DIR, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir, meeting_folder_time
 from app.store.transcript import MeetingTranscript
 
@@ -245,7 +246,7 @@ def restore_returned_meetings(db: Database, meetings_dir: Path) -> list[str]:
                 pass
         mode = meeting.get("mode") if isinstance(meeting.get("mode"), str) else None
         status = "done" if (folder / TRANSCRIPT_JSON).is_file() else "recorded"
-        db.add_meeting(folder, started, mode, status)
+        db.add_meeting(folder, started, mode, status, uid=meeting.get("uid"))  # the same meeting as before it went
         restored.append(str(folder))
     return restored
 
@@ -1504,7 +1505,8 @@ class MainWindow(QMainWindow):
     # Recording, then processing with no further input (plan.md section 7)
 
     def _recording_started(self, folder: str) -> None:
-        self.db.add_meeting(Path(folder), datetime.now().astimezone().isoformat(timespec="seconds"), self.record_view.mode, "recording")
+        started = datetime.now().astimezone().isoformat(timespec="seconds")
+        self.db.add_meeting(Path(folder), started, self.record_view.mode, "recording", uid=meeting_uid_in(Path(folder)))
         self._recording_folder = folder
         self._name_new_button()
         self.refresh_meetings()
