@@ -1,3 +1,4 @@
+import pytest
 from docx import Document
 
 from app.export.docx import write_docx
@@ -68,3 +69,14 @@ def test_a_copy_that_cannot_be_written_does_not_fail_the_meeting(tmp_path, monke
     run_module.write_exports(TRANSCRIPT, {"duration": 3730.0}, tmp_path)
     assert (tmp_path / EXPORT_DIR / EXPORT_TXT).read_text(encoding="utf-8").endswith("Yes, loud and clear.\n")
     assert "transcript itself is saved" in capsys.readouterr().err
+
+
+def test_a_second_meeting_in_the_same_second_still_reads_its_date_from_its_folder(tmp_path):
+    """A recording started in the same second as the one before is in 2026-11-30_141500-2 (new_meeting_folder)."""
+    from app.store.paths import meeting_folder_time
+
+    said = {"speakers": [{"id": "S1", "name": "Helen"}], "turns": [{"speaker": "S1", "end": 60.0}]}
+    assert header_lines({}, said, tmp_path / "2026-11-30_141500-2")[1] == "Date: Monday 30 November 2026, 14:15"
+    assert meeting_folder_time("2026-11-30_141500").minute == 15
+    with pytest.raises(ValueError):
+        meeting_folder_time("2026-11-30")

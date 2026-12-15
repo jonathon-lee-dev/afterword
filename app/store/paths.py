@@ -38,6 +38,15 @@ def app_data_dir() -> Path:
 MEETING_FOLDER_FORMAT = "%Y-%m-%d_%H%M%S"  # a meeting's folder is named for when it started
 
 
+def meeting_folder_time(name: str) -> datetime:
+    """When the meeting in a folder of this name started, read from the name (new_meeting_folder), with
+    any -2, -3 added for a second meeting in the same second left out. Raises ValueError for another name."""
+    base, dash, number = name.rpartition("-")
+    if dash and number.isdigit() and "_" in base:
+        name = base
+    return datetime.strptime(name, MEETING_FOLDER_FORMAT)
+
+
 def new_meeting_folder(meetings: Path, started: datetime) -> Path:
     """Make a new, empty folder for a meeting that started at `started`, inside `meetings`, and return it.
 

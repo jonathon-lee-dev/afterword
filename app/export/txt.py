@@ -3,6 +3,8 @@
 from datetime import datetime
 from pathlib import Path
 
+from app.store.paths import meeting_folder_time
+
 TITLE = "Meeting transcript"
 
 
@@ -66,7 +68,7 @@ def started_at(meeting: dict, folder: Path | None = None) -> datetime | None:
         pass
     if folder is not None:
         try:
-            return datetime.strptime(Path(folder).name, "%Y-%m-%d_%H%M%S")
+            return meeting_folder_time(Path(folder).name)
         except ValueError:
             pass
     return None

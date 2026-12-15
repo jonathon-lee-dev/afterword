@@ -50,7 +50,7 @@ from app.capture import teams
 from app.store.db import Database, Meeting
 from app.store.files import write_json
 from app.store.forget import forget_meeting
-from app.store.paths import DB_FILE, MEETING_JSON, MEETINGS_DIR, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir
+from app.store.paths import DB_FILE, MEETING_JSON, MEETINGS_DIR, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir, meeting_folder_time
 from app.store.transcript import MeetingTranscript
 
 from . import meeting_list, plain_tip, rail, teams_naming, theme
@@ -239,7 +239,7 @@ def restore_returned_meetings(db: Database, meetings_dir: Path) -> list[str]:
         started = meeting.get("started_at") if isinstance(meeting.get("started_at"), str) else None
         if started is None:
             try:  # the folder is named after when the recording began (record_view.py)
-                started = datetime.strptime(folder.name, "%Y-%m-%d_%H%M%S").astimezone().isoformat(timespec="seconds")
+                started = meeting_folder_time(folder.name).astimezone().isoformat(timespec="seconds")
             except ValueError:
                 pass
         mode = meeting.get("mode") if isinstance(meeting.get("mode"), str) else None

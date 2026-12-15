@@ -27,6 +27,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLay
 
 from app import remote
 from app.capture.live_feed import models_ready
+from app.store.files import write_json
 from app.store.paths import APP_EXE, MEETING_JSON, PROCESSING_EXE, REPO_ROOT, TRACK_FILES
 
 from . import plain_tip, theme
@@ -268,7 +269,7 @@ def keep_error(folder: str | Path, message: str | None) -> None:
     else:
         meeting[LAST_ERROR] = message
     try:
-        path.write_text(json.dumps(meeting, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        write_json(path, meeting)  # through a second file, as every meeting.json is written
     except OSError:
         pass
 
