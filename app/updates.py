@@ -16,6 +16,7 @@ checkout, the check offers the download page instead, and the user follows docs/
 """
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -109,7 +110,8 @@ def _fetch_latest() -> dict | None:
         if error.code == 404:  # the repository has no published release yet
             return None
         raise UpdateCheckError(f"GitHub did not answer the check (error {error.code}). Try again later.") from error
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as error:
+        # HTTPException: the connection closed part-way through the answer (IncompleteRead and the like).
         raise UpdateCheckError(
             "Could not reach GitHub. Check the internet connection and try again. "
             "An office network may block it."
@@ -252,7 +254,7 @@ def download(
     except urllib.error.HTTPError as error:
         partial.unlink(missing_ok=True)
         raise UpdateError(f"GitHub did not send the new version (error {error.code}). Try again later.") from error
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as error:
         partial.unlink(missing_ok=True)
         raise UpdateError(
             "The download stopped. Check the internet connection and try again. An office network may block it."

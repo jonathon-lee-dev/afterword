@@ -2,6 +2,7 @@
 written by an older one. The installing itself is in test_update_runner.py."""
 
 import hashlib
+import http.client
 import io
 import json
 import sqlite3
@@ -9,6 +10,7 @@ import urllib.error
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 from test_ui import qapp, window  # noqa: F401 - the main window, as the UI tests make it
 
@@ -151,6 +153,41 @@ def test_a_cancelled_or_failed_download_leaves_nothing(tmp_path):
     assert list(tmp_path.iterdir()) == []
     with pytest.raises(updates.UpdateError):
         updates.download(updates.UpdateCheck("0.2.6", "0.2.7"), tmp_path)
+
+
+class _CutOff(_Response):
+    """An answer whose connection closes part-way, as http.client reports it."""
+
+    def read(self, *args):
+        raise http.client.IncompleteRead(b"half", 100)
+
+
+def test_a_connection_cut_part_way_is_reported_not_raised(tmp_path, monkeypatch):
+    with pytest.raises(updates.UpdateError, match="internet"):
+        updates.download(NEWER, tmp_path, opener=lambda request, timeout: _CutOff(b""))
+    assert list(tmp_path.iterdir()) == []
+    monkeypatch.setattr(updates.urllib.request, "urlopen", lambda request, timeout: _CutOff(b""))
+    with pytest.raises(updates.UpdateCheckError, match="Could not reach GitHub"):
+        updates.check("0.2.6")
+
+
+def test_the_update_workers_always_finish(qapp, monkeypatch):  # noqa: F811 - the fixture
+    """Whatever goes wrong, Settings hears back, so it never stays on "Checking…" or "Downloading…"."""
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("something nobody expected")
+
+    monkeypatch.setattr(updates, "check", broken)
+    monkeypatch.setattr(updates, "download", broken)
+    heard = []
+    check = settings_module._UpdateCheckWorker()
+    check.done.connect(heard.append, Qt.ConnectionType.DirectConnection)
+    check.run()
+    download = settings_module._DownloadWorker(NEWER)
+    download.done.connect(heard.append, Qt.ConnectionType.DirectConnection)
+    download.run()
+    assert [type(answer) for answer in heard] == [updates.UpdateCheckError, updates.UpdateError]
+    assert "did not finish" in str(heard[0]) and "did not finish" in str(heard[1])
 
 
 # Installing

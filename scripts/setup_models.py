@@ -11,8 +11,9 @@ environment variable before running this.
 Every model is the exact one Afterword was tested with: each download is pinned to a commit
 of its repository where the downloader allows it, and every file is checked against the
 SHA-256 in scripts/model_hashes.json, after downloading and each time this runs. A file that
-does not match is deleted and setup stops, so a model changed upstream (or damaged on the way)
-never reaches the app. That matters most for the pyannote files, which PyTorch loads with
+does not match is deleted and downloaded once more (a new release may have moved to a new model
+file); if it still does not match, setup stops, so a model changed upstream (or damaged on the
+way) never reaches the app. That matters most for the pyannote files, which PyTorch loads with
 pickle and which could run code if replaced.
 
 After moving to a new model version on purpose, record its hashes with --record-hashes.
@@ -104,6 +105,27 @@ def verify(folder: str, delete: bool = True) -> bool:
             print(f"  {name} {why}.", file=sys.stderr, flush=True)
             good = False
     return good
+
+
+def fetched(download, *folders: str, made_here: bool = False) -> bool:
+    """Download a model, check its files, and if any was wrong (and so deleted) download it once more.
+
+    A new release of Afterword can move to a new model file: the copy already here then no longer matches,
+    is deleted, and the second download fetches the new one, so updating never leaves the app without a
+    model. `made_here`: the folder also holds files made on this computer from the model (MADE_HERE),
+    which are deleted with it so they are made again from the new one. Returns whether all were right."""
+    for attempt in range(2):
+        if download() is False:  # it said it could not download (the optional ones say so)
+            return False
+        if all([verify(folder) for folder in folders]):
+            return True
+        if made_here:
+            for folder in folders:
+                for name in MADE_HERE:
+                    (MODELS_DIR / folder / name).unlink(missing_ok=True)
+        if attempt == 0:
+            print("  downloading it afresh ...", flush=True)
+    return False
 
 
 def record_hashes() -> None:
@@ -219,18 +241,15 @@ def main() -> int:
         return 0 if all([verify(folder, delete=False) for folder in MODEL_FOLDERS]) else 1
 
     MODELS_DIR.mkdir(exist_ok=True)
-    download_speech_models()
-    speech_ok = verify(PARAKEET_DIR) & verify(SILERO_VAD_DIR)
+    speech_ok = fetched(download_speech_models, PARAKEET_DIR, SILERO_VAD_DIR)
     if args.whisper:
-        download_whisper_model()
-        speech_ok &= verify(WHISPER_DIR)
-    if download_nemotron_model():  # optional: the pyannote model below covers for it
-        verify(NEMOTRON_DIR)  # a bad file is deleted, and speaker separation runs after the meeting instead
-    ok = download_diarization_model() and verify(DIARIZATION_DIR)
+        speech_ok &= fetched(download_whisper_model, WHISPER_DIR)
+    fetched(download_nemotron_model, NEMOTRON_DIR)  # optional: without it, speaker separation runs after the meeting
+    ok = fetched(download_diarization_model, DIARIZATION_DIR, made_here=True)
     if ok:
         convert_diarization_model()
     if not speech_ok:
-        print("A speech model file did not match and was deleted. Run setup again.", file=sys.stderr)
+        print("A speech model file did not match, even downloaded afresh, and was deleted. Run setup again.", file=sys.stderr)
         return 1
     print("All models are in place." if ok else "Speech models are in place; speaker separation is not.")
     return 0 if ok else 1
