@@ -24,6 +24,7 @@ stale, and Summarise again includes them.
 """
 
 import threading
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -219,7 +220,8 @@ class AIService(QObject):
         data_dir = self._data_dir
 
         def spent(usage: ai.Usage) -> None:  # on the worker thread, as soon as the service answers
-            ai_usage.record(data_dir, kind, folder, chosen, usage)  # kept in the background, never shown
+            seconds = time.monotonic() - asked  # how long the service took, recorded beside the tokens
+            ai_usage.record(data_dir, kind, folder, chosen, usage, seconds=seconds)  # kept in the background, never shown
 
         if kind == WORDS:
             owner = self._db.owner()
@@ -236,6 +238,7 @@ class AIService(QObject):
             work = lambda: summary.summarise(text, prompt, chosen, self.client, spent)
         self._running[kind] = (kind, folder)
         self.started.emit(kind, folder)
+        asked = time.monotonic()
         self.start_thread(lambda: self._work(kind, folder, sent, work))
 
     def _work(self, kind: str, folder: str, sent, work) -> None:

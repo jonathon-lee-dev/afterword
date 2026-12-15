@@ -2,8 +2,9 @@
 checks. It is kept in the background only: nothing in the app's windows or transcripts shows it.
 
 One line of JSON per request is added to ai-usage.jsonl in the app's data folder: when, which job
-(summary or words), the service and model, the meeting's folder name, and the tokens read and
-written, as the service counted them. A request that failed after the service answered (a refusal,
+(summary or words), the service and model, the meeting's folder name, the tokens read and
+written, as the service counted them, and how many seconds the service took to answer (from
+sending the request to the whole answer arriving), to see where the wait goes. A request that failed after the service answered (a refusal,
 an answer that could not be read) is still recorded: the service charged for it. Nothing from the
 transcript is kept here, and nothing here is sent anywhere.
 
@@ -34,8 +35,10 @@ class Total:
         return Total(self.requests + 1, self.input_tokens + input_tokens, self.output_tokens + output_tokens)
 
 
-def record(data_dir: Path, job: str, folder: str, chosen: ai.Choice, usage: ai.Usage, now: datetime | None = None) -> None:
-    """Add a request to the record. A record that cannot be written is skipped: the job itself still counts."""
+def record(data_dir: Path, job: str, folder: str, chosen: ai.Choice, usage: ai.Usage, now: datetime | None = None,
+           seconds: float | None = None) -> None:
+    """Add a request to the record. A record that cannot be written is skipped: the job itself still counts.
+    `seconds`: how long the service took to answer; left out of the line when not known."""
     line = {
         "at": (now or datetime.now()).astimezone().isoformat(timespec="seconds"),
         "job": job,
@@ -45,6 +48,8 @@ def record(data_dir: Path, job: str, folder: str, chosen: ai.Choice, usage: ai.U
         "input_tokens": usage.input_tokens,
         "output_tokens": usage.output_tokens,
     }
+    if seconds is not None:
+        line["seconds"] = round(seconds, 1)
     try:
         with _lock, open(Path(data_dir) / USAGE_FILE, "a", encoding="utf-8") as file:
             file.write(json.dumps(line, ensure_ascii=False) + "\n")
