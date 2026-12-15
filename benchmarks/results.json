@@ -186,8 +186,8 @@
    "how_to_run": "Accuracy: test-data/benchmark-runs/2026-12-14-sooner-live-notes/scripts/acc_cuts.py <out.json> <recording folders> --checks 30 10 5. Delay: lag_play.py there, with trial_worker.py, which starts the live worker with the two timings changed."
   },
   "transcript-open-speed": {
-   "what": "The transcript page fits its row heights only when something they depend on has changed since the last fit (column widths, hidden columns, badges inline, the font, any cell), and remembers each time, name and badge cell's size, which depends only on its words, font and padding.",
-   "status": "Tested 15 Dec 2026; merged into main. Opening an hour's transcript (533 lines): first time about 1.22 -> 0.8 s, again about 0.7 -> 0.45-0.6 s. Every row height and column width the same as before.",
+   "what": "The transcript page fits its row heights only when something they depend on has changed since the last fit (column widths, hidden columns, badges inline, the font, any cell), and remembers each time, name and badge cell's size, which depends only on its words, font and padding. Each line's wrapped words also remember their height, by the words, the column's width, the fonts and the badges that follow them.",
+   "status": "Tested 15 Dec 2026; merged into main. Opening an hour's transcript (533 lines): first time about 1.22 -> 0.8 s, again about 0.7 -> 0.45-0.6 s. Every row height and column width the same as before. With each line's height remembered as well (second pull request): reopening about 0.59 -> 0.43 s, the first time about 0.93 -> 0.82 s.",
    "to_run_again": "With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: ui_timings.py and layout_dump.py on a copy of the app's data folder."
   }
  },
@@ -20014,6 +20014,63 @@
      "change": 1
     },
     "layout_identical": "all 2073 row heights, column widths and hidden columns of 4 transcripts at 3 window widths"
+   },
+   "notes": [
+    "Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed."
+   ]
+  },
+  {
+   "id": "2026-12-15-opening-a-long-transcript-each-line-s-wrapped-height-remembered",
+   "when": "2026-12-15T01:12:55+00:00",
+   "kind": "timing",
+   "name": "Opening a long transcript: each line's wrapped height remembered",
+   "solution": "transcript-open-speed",
+   "recording": "the user's own meetings (a copy of the app's data, no sound)",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "13683e0 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "ui_timings.py: open each of the 4 largest transcripts 3 times after the People page, waiting for the paint; main (with pull request 101) and the change in turns, three times each. layout_dump.py compares every row height and column width at three window widths.",
+   "results": {
+    "hour_transcript_1222KB_533_lines": {
+     "main_first_open_s": [
+      0.865,
+      1.024,
+      0.929
+     ],
+     "change_first_open_s": [
+      0.82,
+      0.812,
+      0.859
+     ],
+     "main_repeat_open_s": [
+      0.559,
+      0.627,
+      0.684,
+      0.613,
+      0.496,
+      0.526
+     ],
+     "change_repeat_open_s": [
+      0.427,
+      0.398,
+      0.42,
+      0.425,
+      0.466,
+      0.594
+     ]
+    },
+    "main_includes": "PR 101",
+    "layout_identical": "all 2073 row heights, column widths and hidden columns of 4 transcripts at 3 window widths",
+    "note": "a 30-minute playback was running at the same time; main and the change in turns"
    },
    "notes": [
     "Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed."
