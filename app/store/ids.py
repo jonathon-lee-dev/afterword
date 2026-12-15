@@ -17,6 +17,10 @@ from .paths import MEETING_JSON
 
 PERSON, VOICEPRINT, MEETING = "p", "v", "m"
 
+# In a transcript that is shared, each named speaker carries the person's permanent id under this name, beside
+# person_id, which is the number of the computer that wrote it.
+PERSON_UID = "person_uid"
+
 _FORM = re.compile(r"[pvm]_[0-9a-f]{32}")
 
 

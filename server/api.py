@@ -3,11 +3,12 @@
 Every call but /healthz needs a device token: "Authorization: Bearer aw_...". A device sees only its
 own jobs; another device's job is answered as not found. Errors come back as {"error": "..."} with
 words meant for the person using the laptop.
+
+The shared library's calls, under /v1/library, are in library_api.py.
 """
 
 import asyncio
 import hashlib
-import json
 import time
 from contextlib import asynccontextmanager
 
@@ -18,25 +19,17 @@ from fastapi.responses import FileResponse, JSONResponse
 from app import __version__
 from app.job_context import voiceprint_model
 
+from .bodies import read_object
 from .config import Config
 from .devices import Device, Devices
 from .jobs import DONE, FINISHED, JobError, JobStore
+from .library import Library
+from .library_api import add_library_routes, free_bytes
 
 API_VERSION = 1
 LONGEST_WAIT = 25.0  # seconds a request for progress may wait for the next line
 POLL_SECONDS = 0.2  # how often a waiting request for progress looks again
 
-
-async def _read_body(request: Request, limit: int) -> bytes:
-    declared = request.headers.get("content-length")
-    if declared is not None and declared.isdigit() and int(declared) > limit:
-        raise JobError("The request is too large.", 413)
-    body = bytearray()
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > limit:
-            raise JobError("The request is too large.", 413)
-    return bytes(body)
 
 
 def _gpu() -> bool:
@@ -50,6 +43,7 @@ def _gpu() -> bool:
 def create_app(config: Config, start_workers: bool = True) -> FastAPI:
     devices = Devices(config.devices_file)
     store = JobStore(config)
+    library = Library(config) if config.library else None  # kept only when switched on (config.py)
     model = voiceprint_model()
     gpu = _gpu()
 
@@ -59,15 +53,18 @@ def create_app(config: Config, start_workers: bool = True) -> FastAPI:
             store.start()
         yield
         store.stop()
+        if library is not None:
+            library.close()
 
     app = FastAPI(title="Afterword processing server", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store = store
     app.state.devices = devices
+    app.state.library = library
 
     @app.exception_handler(JobError)
     async def job_error(_request: Request, error: JobError) -> JSONResponse:
         headers = {"WWW-Authenticate": "Bearer"} if error.status == 401 else None
-        return JSONResponse({"error": str(error)}, status_code=error.status, headers=headers)
+        return JSONResponse({"error": str(error), **getattr(error, "extra", {})}, status_code=error.status, headers=headers)
 
     def device(request: Request) -> Device:
         scheme, _, token = (request.headers.get("authorization") or "").partition(" ")
@@ -91,17 +88,14 @@ def create_app(config: Config, start_workers: bool = True) -> FastAPI:
             "gpu": gpu,
             "workers": config.workers,
             **store.counts(),
+            # Whether this server keeps a shared library, and how much room its disk has left for one.
+            "library": library is not None,
+            **({"library_free_bytes": free_bytes(config)} if library is not None else {}),
         }
 
     @app.post("/v1/jobs", status_code=201)
     async def create_job(request: Request, caller: Device = Depends(device)) -> dict:
-        raw = await _read_body(request, config.max_request_bytes)
-        try:
-            body = await run_in_threadpool(json.loads, raw)
-        except ValueError:
-            raise JobError("The request must be JSON.", 400) from None
-        if not isinstance(body, dict):
-            raise JobError("The request must be an object with meeting and context.", 400)
+        body = await read_object(request, config.max_request_bytes)
         job = await run_in_threadpool(store.create, caller.id, body.get("meeting"), body.get("context"))
         return {"id": job.id, "state": job.state}
 
@@ -166,4 +160,5 @@ def create_app(config: Config, start_workers: bool = True) -> FastAPI:
     def delete_job(job_id: str, caller: Device = Depends(device)) -> None:
         store.delete(store.get(caller.id, job_id))
 
+    add_library_routes(app, config, library, device, lambda: store.stopping)
     return app
