@@ -1,3 +1,3 @@
 """Afterword: records a meeting and produces a transcript of who said what."""
 
-__version__ = "0.2.38"
+__version__ = "0.2.39"

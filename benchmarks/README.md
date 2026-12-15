@@ -62,6 +62,7 @@ Every test worth comparing against later goes in here, whatever it measured.
 | `prints-during-meeting` | The live worker makes each speaker's voiceprint during the meeting, every 30 s of scored sound, from the audio the pipeline would choose for it among the settled segments, cut from its exact copy of the track (track-copy-from-worker). After Stop the pipeline uses one only when it chooses exactly the same samples, from that copy, with the worker's model. | Tested 15 Dec 2026; merged into main. Wait after Stop: 30-minute board room 6.5 -> 5.1 s, Teams call 3.5 -> 2.4 s, 2-minute board room within noise. Transcripts and voiceprints identical; a real 30-minute playback reused 4 of 5 prints. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: play_rec.py, then CONVERT24=1 TRY_RECORDED=1 TRY_MADE_PRINTS=1 abprof.ps1 and sumprof.py. |
 | `owner-print-early` | A track holding one person (the owner's microphone in an online meeting) gets its voiceprint from that person's longest turns, after speech to text and bleed removal. It is now made as soon as the track's words are known (finished beside the speaker step), beside the rest, and used after bleed removal when the turns choose exactly the same audio; otherwise it is made again as before. | Tested 15 Dec 2026; merged into main. Teams call: wait after Stop 2.55 -> 2.15 s (medians of 4). Transcripts and voiceprints identical. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: when_quiet.ps1 / abprof.ps1 with CONVERT24, TRY_RECORDED and TRY_MADE_PRINTS, then sumprof.py. |
 | `segment-checks-at-once` | The voiceprint check embeds the segments the live worker did not print during the meeting (mostly those near the end) four at once on the one model, instead of one after another; the flags are the same. | Tested 15 Dec 2026; merged into main. 30-minute board room: wait after Stop 6.4 -> 5.7 s (medians of 4). Transcripts and voiceprints identical. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: when_quiet.ps1 / abprof.ps1 with CONVERT24, TRY_RECORDED and TRY_MADE_PRINTS, then sumprof.py. |
+| `ai-check-and-summary-at-once` | When a meeting is checked and summarised automatically, the word check and the summary are asked for at once (one of each kind at a time) instead of the summary waiting for the check. The summary is written from the transcript as it is then; names added afterwards make it stale and Summarise again includes them (the user's choice, 15 Dec 2026). | Tested 15 Dec 2026; merged into main. On the 30-minute test meeting with the user's service (OpenAI): check 35-40 s, summary 24-28 s; one after the other 59-67 s, at once 35-44 s. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: when_quiet.ps1 / abprof.ps1 with CONVERT24, TRY_RECORDED and TRY_MADE_PRINTS, then sumprof.py. |
 
 ## Whole pipeline
 
@@ -1820,6 +1821,24 @@ profile_kept.py stand-in (CONVERT24, TRY_RECORDED, TRY_MADE_PRINTS), main and th
 - 30min board room: main [7.0, 6.7, 5.5, 6.1]; change [5.4, 15.6, 6.0, 5.3]; main median 6.4; change median 5.7; note one change run hit a load spike
 - transcripts identical: True
 - Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
+
+### AI word check and summary: one after the other or at once
+
+`2026-12-15-ai-word-check-and-summary-one-after-the-other-or-at-once` · 2026-12-15 · 04-board-room-30min (synthetic test meeting) · `ai-check-and-summary-at-once`
+
+ai_timing.py with the user's own settings (a copy): app.corrections.check and app.summary.summarise as the app calls them, timed apart, one after the other and on two threads at once; 2 rounds.
+
+- service: openai
+- model: gpt-6.1-terra
+- meeting: 04-board-room-30min (synthetic), 261 lines, 29468 characters
+- rounds:
+
+| check s | suggestions | summary s | one after the other s | both at once s |
+|---|---|---|---|---|
+| 34.69 | 29 | 24.18 | 58.87 | 35.23 |
+| 39.91 | 31 | 27.51 | 67.42 | 44.12 |
+
+- Note: Sent the synthetic test transcript to the AI service the user chose; the time is mostly the service's.
 
 ## Notes on runs
 
