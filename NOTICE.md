@@ -11,6 +11,7 @@ Afterword uses the models, libraries and fonts below. This file carries the attr
 | Parakeet TDT 0.6B v2 | Speech to text | NVIDIA | CC-BY-4.0 |
 | Silero VAD | Finding speech in audio | Silero Team | MIT |
 | Whisper large-v3 (optional comparison engine) | Speech to text | OpenAI, converted by Systran | MIT |
+| Cohere Transcribe 2 (optional, for the processing server) | Speech to text | Cohere and Cohere Labs | Apache-2.0 |
 
 The speaker-separation model is included in the install zip unchanged. The others are downloaded by the setup step.
 

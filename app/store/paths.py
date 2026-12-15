@@ -71,6 +71,7 @@ SILERO_VAD_DIR = "silero-vad"
 DIARIZATION_DIR = "speaker-diarization-community-1"  # also holds the voiceprint model
 NEMOTRON_DIR = "nemotron-3-diarization"  # speaker separation that can start while the meeting is recorded
 WHISPER_DIR = "faster-whisper-large-v3"  # comparison engine; only with setup_models.py --whisper
+COHERE_DIR = "cohere-transcribe-2.0"  # the processing server's engine; only with setup_models.py --cohere
 
 # Files inside one meeting folder.
 MEETING_JSON = "meeting.json"
