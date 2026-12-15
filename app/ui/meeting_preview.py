@@ -1,10 +1,9 @@
 """A meeting at a glance, beside the meetings list, as Outlook's reading pane shows a message.
 
-Picking a processed meeting in the list shows this, not the whole transcript: the subject (or the
-date), when it was, what kind and how long, who spoke, and the AI service's summary split into
-cards by its headings (Overview, Decisions, Action items...). Open transcript, or a double-click in
-the list, opens the transcript itself. With no summary yet, Summarise asks for one, as the summary
-window does.
+This is a processed meeting's Summary tab: who spoke, and the AI service's summary split into
+cards by its headings (Overview, Decisions, Action items...). The meeting's name and its tabs are
+in the heading over it (meeting_header.py), which it shares with the transcript. With no summary
+yet, Summarise asks for one, as the summary window does.
 
 It looks like the People page: white cards with 12 pixel corners on the page's pale background.
 The summary is the AI service's words, so it is shown only as text (summary_dialog.show_markdown):
@@ -15,8 +14,8 @@ import re
 from pathlib import Path
 from string import Template
 
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPixmap, QTextDocument
+from PySide6.QtCore import QMimeData, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPixmap, QTextDocument
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from app import ai, summary
@@ -26,7 +25,7 @@ from app.store.transcript import MeetingTranscript
 from . import theme
 from .ai_service import SUMMARY, AIService
 from .people_view import Card
-from .summary_dialog import made_when, show_markdown
+from .summary_dialog import PromptDialog, made_when, show_markdown
 from .transcript_view import initials
 from .widgets import FlowLayout, note
 
@@ -37,7 +36,6 @@ SIDE_BY_SIDE = ("decisions", "action items")
 
 _QSS = Template("""
 QWidget#preview_page { background: $bg; }
-QWidget#preview_page QFrame#bar { background: $panel; }
 QFrame#pcard { background: $panel; border: 1px solid $line; border-radius: 12px; }
 QFrame#chip { background: $panel; border: 1px solid $line; border-radius: 14px; }
 QLabel#section { color: $ink_2; }
@@ -130,10 +128,9 @@ class _Chip(QFrame):
 
 
 class MeetingPreview(QWidget):
-    """The reading pane. `open_transcript` asks the window to open the meeting's transcript; `try_again`
-    to process it again, after processing it again failed."""
+    """The reading pane. `try_again` asks the window to process the meeting again, after processing it
+    again failed."""
 
-    open_transcript = Signal(str)
     try_again = Signal(str)
 
     def __init__(self, db, service: AIService, parent: QWidget | None = None):
@@ -147,30 +144,19 @@ class MeetingPreview(QWidget):
         self._cards: list[tuple[str, Card]] = []
         self._two_columns: bool | None = None
 
-        self.title = QLabel()
-        self.title.setProperty("role", "title")
-        self.title.setWordWrap(True)
-        self.title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.details = QLabel()
-        self.details.setProperty("role", "muted")
-        self.details.setWordWrap(True)
-        self.open_button = QPushButton("Open transcript")
-        self.open_button.setProperty("kind", "primary")
-        self.open_button.clicked.connect(self._open)
         self.summarise_button = QPushButton("Summarise")
+        self.summarise_button.setProperty("small", "true")
         self.summarise_button.clicked.connect(self.summarise)
-        heading = QVBoxLayout()
-        heading.setSpacing(2)
-        heading.addWidget(self.title)
-        heading.addWidget(self.details)
-        bar = QFrame()
-        bar.setObjectName("bar")
-        top = QHBoxLayout(bar)
-        top.setContentsMargins(24, 14, 24, 14)
-        top.setSpacing(10)
-        top.addLayout(heading, 1)
-        top.addWidget(self.summarise_button, 0, Qt.AlignmentFlag.AlignTop)
-        top.addWidget(self.open_button, 0, Qt.AlignmentFlag.AlignTop)
+        # What the summary window offers, here too: the summary copied, formatted, for an email or the
+        # minutes, and the prompt the AI service is given.
+        self.copy_button = QPushButton("Copy")
+        self.copy_button.setProperty("small", "true")
+        self.copy_button.setToolTip("Copy the summary, formatted, for an email or the minutes")
+        self.copy_button.clicked.connect(self.copy)
+        self.prompt_button = QPushButton("Edit prompt…")
+        self.prompt_button.setProperty("small", "true")
+        self.prompt_button.setToolTip("Change what the AI service is asked to write")
+        self.prompt_button.clicked.connect(self.edit_prompt)
 
         # Processing it again failed: why, in the words kept with the meeting, and a way to try again.
         # The transcript from before is still there, so the rest of the page is as it was.
@@ -189,7 +175,14 @@ class MeetingPreview(QWidget):
         self._failure_box.hide()
         self._people_box = QWidget()
         self._people = FlowLayout(self._people_box, spacing=6)
+        # Under the cards: where the summary stands (who wrote it and when, or why there is none), and
+        # beside it Summarise, which asks for one, or a fresh one, Copy and Edit prompt.
         self.status = note("")
+        status_row = QHBoxLayout()
+        status_row.setSpacing(8)
+        status_row.addWidget(self.status, 1)
+        for button in (self.copy_button, self.prompt_button, self.summarise_button):
+            status_row.addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
         self._grid = QGridLayout()
         self._grid.setHorizontalSpacing(16)
         self._grid.setVerticalSpacing(16)
@@ -200,7 +193,7 @@ class MeetingPreview(QWidget):
         column.addWidget(self._failure_box)
         column.addWidget(self._people_box)
         column.addLayout(self._grid)
-        column.addWidget(self.status)
+        column.addLayout(status_row)
         column.addStretch(1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -211,7 +204,6 @@ class MeetingPreview(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        layout.addWidget(bar)
         layout.addWidget(scroll, 1)
 
         service.started.connect(self._service_changed)
@@ -220,17 +212,18 @@ class MeetingPreview(QWidget):
 
     # Showing a meeting
 
-    def show_meeting(self, folder: str, title: str, details: str, failure: str | None = None) -> None:
-        """Show this meeting: `title` is its subject or date, `details` the line under it, and `failure`
-        why processing it again failed, if it did."""
+    def show_meeting(self, folder: str, failure: str | None = None) -> None:
+        """Show this meeting, and `failure`, why processing it again failed, if it did."""
         self.folder = str(folder)
-        self.title.setText(title)
-        self.details.setText(details)
         self.failure.setText(failure or "")
         self._failure_box.setVisible(bool(failure))
         self._transcript = MeetingTranscript(Path(folder)) if (Path(folder) / TRANSCRIPT_JSON).is_file() else None
         self._show_people()
         self.refresh()
+
+    def flagged(self) -> int:
+        """How many of the meeting's lines are flagged for checking, for the Transcript tab."""
+        return len(self._transcript.flagged()) if self._transcript is not None else 0
 
     def _show_people(self) -> None:
         while self._people.count():
@@ -266,6 +259,8 @@ class MeetingPreview(QWidget):
         self.summarise_button.setText("Summarise again" if saved else "Summarise")
         self.summarise_button.setEnabled(ready and not busy and self._transcript is not None)
         self.summarise_button.setVisible(ready or saved is None)
+        self.copy_button.setVisible(saved is not None)
+        self.prompt_button.setVisible(ready)
 
         if saved:
             for heading, markdown in split_sections(saved.text):
@@ -338,10 +333,6 @@ class MeetingPreview(QWidget):
 
     # Acting
 
-    def _open(self) -> None:
-        if self.folder:
-            self.open_transcript.emit(self.folder)
-
     def _try_again(self) -> None:
         if self.folder:
             self.try_again.emit(self.folder)
@@ -350,6 +341,27 @@ class MeetingPreview(QWidget):
         if self.folder and self._transcript is not None:
             self._service.request(SUMMARY, self.folder)
             self.refresh()
+
+    def copy(self) -> None:
+        """The summary on the clipboard: formatted for an email or a document, with plain text for
+        anything that cannot take formatting. Shown only as text, as on the page (show_markdown)."""
+        saved = summary.saved(Path(self.folder)) if self.folder else None
+        if saved is None:
+            return
+        document = QTextDocument()
+        show_markdown(document, saved.text)
+        data = QMimeData()
+        data.setHtml(document.toHtml())
+        data.setText(document.toPlainText())
+        QGuiApplication.clipboard().setMimeData(data)
+        theme.restyle(self.status, role="ok")
+        self.status.setText("Copied the summary to the clipboard.")
+
+    def edit_prompt(self) -> None:
+        dialog = PromptDialog(self._db, self)
+        if dialog.exec():
+            self.refresh()
+        dialog.deleteLater()  # one is made each time: none is kept with the page
 
     def _service_changed(self, kind: str, folder: str, *_) -> None:
         if folder == self.folder and kind == SUMMARY:
