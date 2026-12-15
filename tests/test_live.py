@@ -536,7 +536,7 @@ def test_a_busy_track_does_not_keep_the_other_waiting(tmp_path, models, monkeypa
     made = []
 
     class Track(_FakeTrack):
-        def __init__(self, name, *models):
+        def __init__(self, name, *models, **_):
             super().__init__(name)
             self.done = 0
             made.append(self)

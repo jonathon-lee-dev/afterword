@@ -124,10 +124,26 @@ class _NoSpeakers:
         return False
 
 
+class _NoNotes:
+    """The live notes' words, worked elsewhere (streaming.StreamingTrack): nothing for this track's own loop to do."""
+
+    own_thread = True
+    behind = None
+
+    def receive(self, samples):
+        pass
+
+    def words_from(self, seconds):
+        return []
+
+    def close(self):
+        pass
+
+
 def test_the_live_worker_finds_the_speech_of_a_track_as_it_is_recorded(tmp_path, monkeypatch):
     monkeypatch.setattr(nemotron, "SpeakerPass", _NoSpeakers)
     detector, sound = _detector(), np.concatenate([np.zeros(2 * RATE, dtype=np.float32), _sound()])
-    track = live.SpeakersTrack("mic", None, type("Transcriber", (), {"name": "fake"})(), None, detector)
+    track = live.SpeakersTrack("mic", None, type("Transcriber", (), {"name": "fake"})(), None, detector, streaming=_NoNotes())
 
     worked = []
     for start in range(0, len(sound), RATE // 10):  # the sound arrives a tenth of a second at a time
@@ -142,7 +158,7 @@ def test_the_live_worker_finds_the_speech_of_a_track_as_it_is_recorded(tmp_path,
     assert begun.scored_seconds == 10.4
     assert begun.finish(sound) == detector.speech(sound, RATE)
 
-    without = live.SpeakersTrack("mic", None, type("Transcriber", (), {"name": "fake"})(), None)
+    without = live.SpeakersTrack("mic", None, type("Transcriber", (), {"name": "fake"})(), None, streaming=_NoNotes())
     without.receive(sound)
     assert not without.work() and without.report()["speech_found"] == 0.0
 
