@@ -9,7 +9,7 @@ Afterword records meetings on each person's computer, so every computer that rec
 `scripts\silent_install.cmd`, in the release zip, installs Afterword for the person signed in, without asking anything:
 
 - **It runs as that person, not as an administrator.** It installs into their own folders, so it needs no admin rights.
-- **Afterword goes into `%LOCALAPPDATA%\Programs\Afterword`.** Python and the tool that installs it ([uv](https://docs.astral.sh/uv/)) go into the person's profile, as the manual setup puts them. Shortcuts go on their desktop and in their Start menu.
+- **Afterword goes into `%LOCALAPPDATA%\Programs\Afterword`.** Python and the tool that installs it ([uv](https://docs.astral.sh/uv/)) go into the person's profile, as the manual setup puts them. Shortcuts go on their desktop and in their Start menu, and one in their Startup folder, so Afterword starts in the notification area at their next login without being opened first. Each person can switch that off in Afterword's Settings; a later install or update does not switch it back on.
 - **It appears in the person's installed apps list** (Settings, Apps) as Afterword, with its version, and can be removed from there.
 - **Each person keeps their recordings, transcripts and settings** in `%LOCALAPPDATA%\Afterword`. Nothing goes to a shared folder.
 - **Updates.** Each person can update their own copy from the new version's zip, with **Install update from file…** in Afterword's Settings, then **Restart to update**. Each version comes as a full zip (about 32 MB) and an update-only zip (about 2 MB) that leaves out the speaker-separation model. The update-only zip works only over an installed copy. The silent install takes either, but a first install needs the full zip. IT doesn't have to push each new version. If you do push a newer version, the script updates the copy that's there. It never replaces a newer copy with an older one.
@@ -44,7 +44,7 @@ Options:
 
 - `-Destination <folder>` installs somewhere else in the person's profile.
 - `-Log <file>` writes the log somewhere else.
-- `-NoShortcuts` makes no desktop or Start menu shortcut.
+- `-NoShortcuts` makes no desktop or Start menu shortcut, and does not switch on starting at login. Afterword then switches it on the first time the person opens it.
 
 Exit codes:
 

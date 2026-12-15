@@ -96,3 +96,54 @@ def test_the_shortcut_is_remade_only_when_the_folder_has_moved(startup, monkeypa
     startup["off"] = False
     autostart.keep_current(settings)
     assert remade == [1]
+
+
+@pytest.fixture
+def installed(tmp_path, startup, monkeypatch):
+    """An installed copy (no .git), whose shortcut-making is recorded rather than done."""
+    made = []
+    monkeypatch.setattr(autostart, "available", lambda: True)
+    monkeypatch.setattr(autostart, "turn_on", lambda db: made.append(1))
+    root = tmp_path / "Afterword"
+    root.mkdir()
+    return root, made
+
+
+def test_starting_at_login_is_switched_on_once_and_a_later_off_is_kept(installed):
+    root, made = installed
+    settings = _Settings()
+    assert autostart.switch_on_once(settings, root)
+    assert made == [1] and settings.values[autostart.SWITCHED_ON_ONCE_SETTING] == "1"
+    # Switched off in Settings since (no shortcut): the next start, setup or update leaves it off.
+    assert not autostart.switch_on_once(settings, root)
+    assert made == [1]
+
+
+def test_a_shortcut_already_there_is_left_as_it_is(installed):
+    root, made = installed
+    autostart.startup_folder().mkdir(parents=True)
+    autostart.shortcut_path().write_bytes(b"")  # made before, perhaps turned off in Task Manager since
+    settings = _Settings()
+    assert not autostart.switch_on_once(settings, root)
+    assert made == [] and settings.values[autostart.SWITCHED_ON_ONCE_SETTING] == "1"
+
+
+def test_a_developer_checkout_is_never_switched_on(installed):
+    root, made = installed
+    (root / ".git").mkdir()
+    settings = _Settings()
+    assert not autostart.switch_on_once(settings, root)
+    assert made == [] and autostart.SWITCHED_ON_ONCE_SETTING not in settings.values
+
+
+def test_a_shortcut_that_could_not_be_made_is_tried_again_next_time(installed, monkeypatch):
+    root, _ = installed
+
+    def fail(db):
+        raise autostart.AutostartError("The shortcut could not be made.")
+
+    monkeypatch.setattr(autostart, "turn_on", fail)
+    settings = _Settings()
+    with pytest.raises(autostart.AutostartError):
+        autostart.switch_on_once(settings, root)
+    assert autostart.SWITCHED_ON_ONCE_SETTING not in settings.values

@@ -14,7 +14,7 @@ from app import corrections
 from app.export.docx import write_docx
 from app.export.txt import display_names, header_lines, render_txt, voice_numbers, write_txt
 from app.graph_calendar import email_for
-from app.pipeline.flags import LOW_CONFIDENCE, SPEAKER_DOUBT, SUGGESTED_WORDS
+from app.pipeline.flags import CORRECTED_WORDS, FOR_INFORMATION, LOW_CONFIDENCE, SPEAKER_DOUBT, SUGGESTED_WORDS
 from app.pipeline.voiceprints import MATCH_THRESHOLD, MIN_PRINT_SECONDS
 
 from . import voice_clips
@@ -125,8 +125,8 @@ class MeetingTranscript:
     # Review tools
 
     def flagged(self) -> list[int]:
-        """Indexes of the turns that still carry a flag."""
-        return [i for i, turn in enumerate(self.turns) if turn.get("flags")]
+        """Indexes of the turns that still carry a flag calling for a look (a correction made only marks its line)."""
+        return [i for i, turn in enumerate(self.turns) if set(turn.get("flags", [])) - FOR_INFORMATION]
 
     def set_text(self, index: int, text: str) -> None:
         """Replace a line's words. Its doubtful-word flag goes: a person has now read it."""
@@ -140,11 +140,71 @@ class MeetingTranscript:
             {"w": w, "start": round(turn["start"] + i * step, 2), "end": round(turn["start"] + (i + 1) * step, 2), "conf": None}
             for i, w in enumerate(words)
         ]
-        turn["flags"] = [flag for flag in turn.get("flags", []) if flag not in (LOW_CONFIDENCE, SUGGESTED_WORDS)]
-        turn.pop("suggested_words", None)  # the person has rewritten the line: suggestions for the old words no longer fit
+        turn["flags"] = [flag for flag in turn.get("flags", []) if flag not in (LOW_CONFIDENCE, SUGGESTED_WORDS, CORRECTED_WORDS)]
+        # The person has rewritten the line: suggestions for the old words no longer fit, and the words corrected
+        # are now theirs, with nothing to put back.
+        turn.pop("suggested_words", None)
+        turn.pop("corrected_words", None)
         self.save()
 
-    # Suggested corrections to words (app/corrections.py)
+    # Corrections to words (app/corrections.py)
+
+    def correct_words(self, found: dict[int, list[dict]], model: str) -> int:
+        """Make the word check's corrections, by line index, each marked on its line with the words it replaced,
+        so it can be put back. Suggestions left from a check before 0.2.40 go: this check replaces them.
+        Returns how many corrections were made."""
+        for turn in self.turns:
+            self._drop_suggestions(turn)
+        threshold = self.low_confidence_below()
+        made = 0
+        for index, items in found.items():
+            if not 0 <= index < len(self.turns):
+                continue
+            turn = self.turns[index]
+            for item in items:
+                was = corrections.apply(turn, item, threshold)
+                if was is None:
+                    continue  # an earlier correction in the line already changed these words
+                turn.setdefault("corrected_words", []).append(
+                    {"wrong": item["wrong"], "right": item["right"], "reason": item.get("reason", ""), "was": was}
+                )
+                made += 1
+            if turn.get("corrected_words") and CORRECTED_WORDS not in turn["flags"]:
+                turn["flags"] = [*turn["flags"], CORRECTED_WORDS]
+        self.data.setdefault("meta", {})["words_checked"] = {
+            "model": model,
+            "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "corrected": made,
+        }
+        self.save()
+        return made
+
+    def word_corrections(self, index: int) -> list[dict]:
+        return self.turns[index].get("corrected_words") or []
+
+    def put_back_words(self, index: int, number: int) -> bool:
+        """Undo a correction the word check made: the line gets its old words back. False when the corrected
+        words are no longer in the line; then only the mark goes."""
+        turn = self.turns[index]
+        made = list(turn.get("corrected_words") or [])
+        if not 0 <= number < len(made):
+            return False
+        done = corrections.put_back(turn, made.pop(number), self.low_confidence_below())
+        self._set_corrected(turn, made)
+        self.save()
+        return done
+
+    @staticmethod
+    def _set_corrected(turn: dict, made: list[dict]) -> None:
+        if made:
+            turn["corrected_words"] = made
+            if CORRECTED_WORDS not in turn.get("flags", []):
+                turn["flags"] = [*turn.get("flags", []), CORRECTED_WORDS]
+        else:
+            turn.pop("corrected_words", None)
+            turn["flags"] = [flag for flag in turn.get("flags", []) if flag != CORRECTED_WORDS]
+
+    # Suggested corrections to words, from a check before 0.2.40 (app/corrections.py)
 
     def word_suggestions(self, index: int) -> list[dict]:
         return self.turns[index].get("suggested_words") or []
@@ -174,7 +234,7 @@ class MeetingTranscript:
         suggestions = list(turn.get("suggested_words") or [])
         if not 0 <= number < len(suggestions):
             return False
-        made = corrections.apply(turn, suggestions.pop(number), self.low_confidence_below())
+        made = corrections.apply(turn, suggestions.pop(number), self.low_confidence_below()) is not None
         # Another suggestion for the words just changed no longer fits.
         self._set_suggestions(turn, [item for item in suggestions if corrections.find(turn["words"], item["wrong"])])
         self.save()
@@ -219,7 +279,8 @@ class MeetingTranscript:
     def split(self, index: int, at: int) -> None:
         """Cut a line in two before its word number `at`, where a second voice starts in it, say. The two
         halves keep the speaker and the flags; the second starts at its first word's time. Each keeps
-        the suggested corrections whose words it holds, and is unsure only if its own words are."""
+        the suggested corrections and the corrections made whose words it holds, and is unsure only if its own
+        words are."""
         turn = self.turns[index]
         words = self._timed_words(turn)
         if not 0 < at < len(words):
@@ -233,6 +294,8 @@ class MeetingTranscript:
                 flags.append(LOW_CONFIDENCE)
             half["flags"] = flags
             self._set_suggestions(half, [item for item in half.get("suggested_words") or [] if corrections.find(part, item["wrong"])])
+            starts = {word.get("start") for word in part if word.get("conf") is None}
+            self._set_corrected(half, [item for item in half.get("corrected_words") or [] if (item.get("was") or [{}])[0].get("start") in starts])
             halves.append(half)
         self.turns[index:index + 1] = halves
         self.save()

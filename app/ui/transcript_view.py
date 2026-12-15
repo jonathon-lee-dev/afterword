@@ -50,7 +50,7 @@ from PySide6.QtWidgets import (
 
 from app import corrections, summary
 from app.export.txt import hhmmss
-from app.pipeline.flags import CROSSTALK, LOW_CONFIDENCE, SPEAKER_DOUBT, SUGGESTED_WORDS
+from app.pipeline.flags import CORRECTED_WORDS, CROSSTALK, LOW_CONFIDENCE, SPEAKER_DOUBT, SUGGESTED_WORDS
 from app.store.db import Database
 from app.store.paths import meeting_folder_time
 from app.store.transcript import MeetingTranscript
@@ -99,7 +99,9 @@ _BADGE_GAP, _BADGE_RISE = 5, 2
 _FLAG_LOOKS = {
     "doubt_ink": ("doubt_bg", "user"), "cross_ink": ("cross_bg", "people"), "unsure_ink": ("unsure_bg", "help"),
     "info_ink": ("info_bg", "pencil"),  # a suggested correction to words (app/corrections.py)
+    "ok_ink": (None, "check"),  # a correction the word check made: done, nothing to look at
 }
+_FOR_INFORMATION = {"ok_ink"}  # badges that put no stripe on their line: they say what was done, not what to check
 # The column headings and their icons, drawn in theme.py.
 _HEADINGS = (("Time", "clock"), ("Speaker", "user"), ("What was said", "said"), ("Check", "flag"))
 STRIPE_ROLE = Qt.ItemDataRole.UserRole + 1  # the colour of the stripe down a flagged line's left edge
@@ -122,9 +124,25 @@ _TRACE_COLOURS = {"mic": "wave_mic", "system": "wave_sys"}
 TRACE_BARS = 28
 
 
+def corrected_positions(turn: dict) -> set[int]:
+    """Which of a line's words the word check put in: those starting where a correction's old words did,
+    as many as it put in, while they still carry no confidence (a person has not rewritten them)."""
+    words = turn.get("words") or []
+    found: set[int] = set()
+    for item in turn.get("corrected_words") or []:
+        start = (item.get("was") or [{}])[0].get("start")
+        length = len(item.get("right", "").split())
+        for i, word in enumerate(words):
+            if word.get("start") == start and word.get("conf") is None:
+                found.update(j for j in range(i, min(i + length, len(words))) if words[j].get("conf") is None)
+                break
+    return found
+
+
 def turn_html(turn: dict, low_confidence_below: float, highlight: str, suggested: str | None = None) -> str:
-    """A line's words, with the ones the speech engine was unsure of highlighted, and the ones a suggested
-    correction would change underlined (on `suggested`, the colour of their badge)."""
+    """A line's words, with the ones the speech engine was unsure of highlighted, the ones a suggested
+    correction would change underlined (on `suggested`, the colour of their badge), and the ones the word
+    check corrected underlined."""
     flags = turn.get("flags", [])
     marked: set[int] = set()
     if suggested and SUGGESTED_WORDS in flags:
@@ -132,12 +150,15 @@ def turn_html(turn: dict, low_confidence_below: float, highlight: str, suggested
             span = corrections.find(turn["words"], item["wrong"])
             if span:
                 marked.update(range(*span))
-    if LOW_CONFIDENCE not in flags and not marked:
+    corrected = corrected_positions(turn) if CORRECTED_WORDS in flags else set()
+    if LOW_CONFIDENCE not in flags and not marked and not corrected:
         return escape(turn["text"])
     parts = []
     for i, word in enumerate(turn["words"]):
         text = escape(word["w"])
-        if i in marked:
+        if i in corrected:
+            text = f'<span style="text-decoration: underline">{text}</span>'
+        elif i in marked:
             text = f'<span style="background-color:{suggested}; text-decoration: underline">{text}</span>'
         elif word.get("conf") is not None and word["conf"] < low_confidence_below:
             text = f'<span style="background-color:{highlight}">{text}</span>'
@@ -160,6 +181,9 @@ def check_badges(turn: dict, names: dict[str, str]) -> list[tuple[str, str]]:
             badges.append((f"{item['wrong']} → {item['right']}?", "info_ink"))
     if LOW_CONFIDENCE in flags:
         badges.append(("Unsure words", "unsure_ink"))
+    if CORRECTED_WORDS in flags:  # done already: last, and no stripe
+        for item in turn.get("corrected_words") or []:
+            badges.append((f"{item['wrong']} → {item['right']}", "ok_ink"))
     return badges
 
 
@@ -743,7 +767,7 @@ class TranscriptView(QWidget):
             bars.append(bar)
         for key in ("words", "summary"):
             self._buttons[key].hide()  # until a transcript opens with the AI service switched on (_update_buttons)
-        self._buttons["words"].setToolTip("Ask the AI service for corrections to misheard names and words, to accept or keep one by one")
+        self._buttons["words"].setToolTip("Ask the AI service to correct misheard names and words; each correction is marked and can be put back")
         self._buttons["accept_words"].hide()  # only while there are suggested corrections
         self._buttons["split"].setToolTip("Cut the selected line in two, where another voice starts in it")
         self._buttons["edit"].setToolTip("Change the words of the selected line (F2 or Enter)")
@@ -1052,8 +1076,9 @@ class TranscriptView(QWidget):
                     item.setFont(time_font)
                     item.setForeground(theme.colour("muted"))
                     item.setToolTip("Double-click to hear this line")
-                    if badges:  # the stripe takes the colour of the most pressing flag
-                        item.setData(STRIPE_ROLE, theme.colour(badges[0][1]))
+                    pressing = [colour for _, colour in badges if colour not in _FOR_INFORMATION]
+                    if pressing:  # the stripe takes the colour of the most pressing flag
+                        item.setData(STRIPE_ROLE, theme.colour(pressing[0]))
                 elif column == SPEAKER:
                     # The name in the text colour: the voice's colour is in its avatar, not on its words.
                     item.setFont(name_font)
@@ -1072,9 +1097,12 @@ class TranscriptView(QWidget):
             old = self._table.cellWidget(i, TEXT)
             if old is not None:
                 old.hide()  # Qt deletes it a moment later; until then it must not show through
-            if SPEAKER_DOUBT in flags or turn.get("suggested_words"):
+            if SPEAKER_DOUBT in flags or turn.get("suggested_words") or turn.get("corrected_words"):
                 self._table.setCellWidget(
-                    i, TEXT, self._line_answers(i, SPEAKER_DOUBT in flags, bool(turn.get("suggested_speaker")), turn.get("suggested_words") or [])
+                    i, TEXT, self._line_answers(
+                        i, SPEAKER_DOUBT in flags, bool(turn.get("suggested_speaker")), turn.get("suggested_words") or [],
+                        turn.get("corrected_words") or [],
+                    )
                 )
             else:
                 self._table.removeCellWidget(i, TEXT)
@@ -1094,9 +1122,11 @@ class TranscriptView(QWidget):
         # with their buttons shown or hidden.
         self._arrange()
 
-    def _line_answers(self, row: int, doubted: bool, suggested: bool, word_suggestions: list[dict]) -> QWidget:
+    def _line_answers(self, row: int, doubted: bool, suggested: bool, word_suggestions: list[dict],
+                      corrected: list[dict] = ()) -> QWidget:
         """The answers to sit under a line's words: for a doubted speaker, Accept suggestion (when there is one)
-        and Speaker is right; for each suggested correction, Use the new words or Keep the old ones."""
+        and Speaker is right; for each suggested correction, Use the new words or Keep the old ones; for each
+        correction the word check made, Put back the old words."""
         answers = []
         if doubted:
             if suggested:
@@ -1106,6 +1136,10 @@ class TranscriptView(QWidget):
             reason = item.get("reason") or ""
             answers.append((f"Use “{item['right']}”", lambda n=number: self.accept_word_suggestion(n), "primary", reason))
             answers.append((f"Keep “{item['wrong']}”", lambda n=number: self.keep_words(n), "plain", reason))
+        for number, item in enumerate(corrected):
+            reason = item.get("reason") or ""
+            tip = f"Corrected from “{item['wrong']}”" + (f": {reason}" if reason else "")
+            answers.append((f"Put back “{item['wrong']}”", lambda n=number: self.put_back_words(n), "plain", tip))
         buttons = []
         for text, action, kind, tip in answers:
             button = QPushButton(text)
@@ -1491,7 +1525,7 @@ class TranscriptView(QWidget):
     # Suggested corrections to words (app/corrections.py)
 
     def check_words(self) -> None:
-        """Ask the AI service for corrections; they appear on their lines when the answer comes."""
+        """Ask the AI service for corrections; they are made, and marked on their lines, when the answer comes."""
         if not self._ai.ready():
             QMessageBox.information(
                 self, "Check words", "The AI service is off or not set up. Switch it on, and choose a service and add its key, under Settings."
@@ -1513,6 +1547,12 @@ class TranscriptView(QWidget):
 
     def accept_all_word_suggestions(self) -> None:
         self._change(self._transcript.accept_all_word_suggestions)
+        self.refresh()
+
+    def put_back_words(self, number: int) -> None:
+        """Undo a correction the word check made on the selected line."""
+        if self._change(self._transcript.put_back_words, self.current_row(), number) is False:
+            QMessageBox.information(self, "Correction", "These words have been changed since, so there was nothing to put back. The mark is gone.")
         self.refresh()
 
     def _showing(self, folder: str) -> bool:
@@ -1541,7 +1581,10 @@ class TranscriptView(QWidget):
         if asked:
             if ok:
                 found = not message.startswith("0 ")
-                text = f"{message} They are on their lines, marked in blue: use or keep each one." if found else "No corrections were suggested."
+                text = (
+                    f"{message} The corrected words are underlined, with a green mark beside the line. "
+                    "Put back undoes one." if found else "No words needed correcting."
+                )
                 QMessageBox.information(self, "Check words", text)
             else:
                 QMessageBox.warning(self, "Check words", message)
