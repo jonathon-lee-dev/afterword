@@ -528,6 +528,34 @@ class Library:
             ).fetchone()
         return {"uid": uid, "started_at": started_at, "mode": mode, "device": device, "deleted": False, "change": change}
 
+    def file_tracks(self, library: str, uid: str, started_at, mode, device: str, folder: Path) -> int:
+        """File the tracks of a meeting just processed for a laptop that shares its meetings, moved from the
+        job's folder (the job is done with them), so the laptop need not send them again. Returns how many.
+
+        A meeting deleted on another computer meanwhile, or an id this library cannot take, files nothing."""
+        try:
+            self.put_meeting(library, uid, started_at, mode, device)
+        except LibraryError as error:
+            log.info("library %s: meeting %s not filed: %s", library, uid, error)
+            return 0
+        filed = 0
+        for name in TRACK_FILES.values():
+            source = folder / name
+            if not source.is_file():
+                continue
+            try:
+                partial = self.partial_file(library, uid, name)
+                shutil.move(str(source), str(partial))
+                sha256, size = _digest(partial)
+                with self._lock:
+                    held = self._db.execute("SELECT version FROM files WHERE meeting = ? AND name = ?", (uid, name)).fetchone()
+                self.accept_file(library, uid, name, partial, sha256, size, held[0] if held else 0)
+                filed += 1
+            except LibraryError as error:
+                log.info("library %s: meeting %s %s not filed: %s", library, uid, name, error)
+        log.info("library %s: meeting %s filed from its job, %d tracks", library, uid, filed)
+        return filed
+
     def delete_meeting(self, library: str, uid: str, forget_voices: bool = False) -> None:
         """Delete a meeting and its files everywhere. The voiceprints learned from it are deleted too when
         `forget_voices`; otherwise they are kept, no longer tied to it, as on a computer."""

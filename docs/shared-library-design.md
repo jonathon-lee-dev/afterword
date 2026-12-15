@@ -115,6 +115,13 @@ Nothing a person does waits for the server.
 - **Processed on the laptop:** the laptop uploads the finished meeting.
 - **Voiceprints for a job** come from the library, so a voice named on any computer is matched. Until that is built, the laptop sends its own copy with each job, as now, and that copy is already the library's.
 
+As built (step 5; `server/jobs.py`, `Library.file_tracks`, `tests/test_shared_jobs.py`):
+
+- A laptop that shares its meetings says so when it creates a job (`"library": true`), with the meeting's permanent id and start as its list has them. When the job is done, the server moves the two tracks into the library under that meeting (adding the meeting if it is new), and deletes the rest of the job as before. The laptop then shares the transcript and the rest itself, with `person_uid` filled in (section 10.2), and finds the tracks already there by their SHA-256, so it never sends them.
+- Only the tracks are filed by the server: the transcript the pipeline writes on the server names people by the job's own numbers, which only the laptop can turn into permanent ids.
+- A meeting deleted on another computer while it was processed is not filed. Filing that fails for any other reason is logged, and the laptop sends the tracks itself.
+- Voiceprints for a job are still the laptop's own copy, sent with the job. For a laptop that shares people, that copy is the library's (section 10.1), so nothing more was needed.
+
 ## 8. The server
 
 ### 8.1 New calls
@@ -207,7 +214,7 @@ Each step is its own pull request and leaves the app working.
 2. **The library on the server.** Storage, the change list, the calls in section 8.1, libraries on device keys, tests. **Built** (section 8.1).
 3. **People and voiceprints in step,** with forgetting everywhere. Small, and the most useful part: every computer recognises everyone. **Built** (section 10.1).
 4. **Meetings in step:** transcripts and summaries first, then sound on demand, with deleting everywhere. The list and status changes. **Built** (section 10.2).
-5. **Jobs filed in the library** (section 7), and voiceprints for a job taken from it.
+5. **Jobs filed in the library** (section 7), and voiceprints for a job taken from it. **Built** (section 7).
 6. **Keeping sound for a set time, disk report, README, plan.md and server/README.md.**
 
 ## 12. Open questions
