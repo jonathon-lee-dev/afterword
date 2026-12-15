@@ -277,8 +277,10 @@ class Client:
             raise ServerError("That address is not an Afterword processing server.")
         return answer
 
-    def create_job(self, meeting: dict, context: dict) -> str:
-        body = json.dumps({"meeting": meeting, "context": context}).encode("utf-8")
+    def create_job(self, meeting: dict, context: dict, library: bool = False) -> str:
+        """`library`: this laptop shares its meetings, so the server files the tracks in the shared library
+        once the job is done, and the laptop need not send them again (app/library_meetings.py)."""
+        body = json.dumps({"meeting": meeting, "context": context, **({"library": True} if library else {})}).encode("utf-8")
         answer = self.call("POST", "/v1/jobs", body=body, headers={"Content-Type": "application/json"}, timeout=60)
         if not isinstance(answer, dict) or not isinstance(answer.get("id"), str):
             raise ServerError("The processing server's answer could not be read.")
@@ -458,10 +460,14 @@ class RemoteRun(threading.Thread):
                     pass
 
     def _run(self) -> None:
+        from app import library_sync  # here, as it uses this module
+
         db = Database(self._db_path)
         try:
             self._client = client_for(db, self._data_dir)
             context = job_context.from_database(db)
+            sharing = library_sync.meetings_on(db)
+            listed = next((m for m in db.meetings() if Path(m.folder) == self.folder), None)
         finally:
             db.close()
         self._say(stage="connect")
@@ -481,7 +487,11 @@ class RemoteRun(threading.Thread):
         if not tracks:
             raise JobFailed(f"No recording found in {self.folder} (expected {' and '.join(TRACK_FILES.values())})")
 
-        self._job = self._client.create_job(meeting, context)
+        if sharing and listed is not None and listed.uid:
+            # The meeting's permanent id and start as the list has them, which is what the laptop shares it under
+            # (a meeting recorded before ids were written has none in its meeting.json).
+            meeting = {**meeting, "uid": listed.uid, "started_at": listed.started_at or meeting.get("started_at")}
+        self._job = self._client.create_job(meeting, context, library=sharing and bool(meeting.get("uid")))
         self._say(stage="upload")
         for name, path in tracks.items():
             self._check_cancel()
