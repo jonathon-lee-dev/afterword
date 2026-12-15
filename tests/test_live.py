@@ -677,6 +677,19 @@ def test_the_quick_draft_skips_ahead_when_it_falls_far_behind():
     assert [round(w.start, 1) for w in quick.words_from(0.0)] == [35.1]  # nothing from the sound skipped
 
 
+def test_the_quick_draft_gives_way_while_the_track_s_own_work_is_behind():
+    behind = [True]
+    quick = live_module.QuickNotes(_Transcriber(), _Detector(), behind=lambda: behind[0])
+    quick.receive(np.full(4 * RATE, 0.1, dtype=np.float32))
+    assert not quick.work() and len(quick._tail.samples) == 0  # skipped to the newest sound, nothing transcribed
+    behind[0] = False
+    quick.receive(np.full(RATE, 0.1, dtype=np.float32))
+    quick.receive(np.zeros(3 * RATE, dtype=np.float32))
+    while quick.work():
+        pass
+    assert [round(w.start, 1) for w in quick.words_from(0.0)] == [4.1]
+
+
 def test_the_quick_draft_can_work_on_a_thread_of_its_own():
     quick = live_module.QuickNotes(_Transcriber(), _Detector(), own_thread=True)
     sound = np.zeros(6 * RATE, dtype=np.float32)

@@ -62,6 +62,14 @@ QUICK_MAX_WAIT_SECONDS = 8.0
 # show later, when the transcript proper reaches them.
 QUICK_MAX_BEHIND_SECONDS = 30.0
 
+# The quick draft also skips while the track's own work is this far behind the sound: the speaker pass
+# beyond the piece it reads at a time (27.2 s, and 3.2 s to look ahead), or the one-speaker transcript
+# beyond its own look for a cut. On a computer too busy for both, the transcript comes first: with
+# only a core to share, the quick draft once left the speaker pass two minutes behind and the wait
+# after Stop went from 4 to 57 s.
+QUICK_YIELD_SPEAKERS_SECONDS = 40.0
+QUICK_YIELD_ONE_SPEAKER_SECONDS = 30.0
+
 # The most sound kept in memory while waiting for one speaker stretch to end.
 MAX_KEPT_SECONDS = 900.0
 
@@ -161,7 +169,9 @@ class QuickNotes:
     Stop tripled (benchmarks, solution words-first-live-notes). The models allow it: ONNX Runtime
     runs a model for several threads at once."""
 
-    def __init__(self, transcriber, detector, own_thread: bool = False):
+    def __init__(self, transcriber, detector, own_thread: bool = False, behind=lambda: False):
+        """`behind` says when the track's own work is behind: the quick draft then skips to the newest sound."""
+        self._behind = behind
         self._transcript = pieces.PauseCutTranscript(
             transcriber,
             detector,
@@ -186,8 +196,9 @@ class QuickNotes:
     def work(self) -> bool:
         """Look for the next cut, and transcribe up to it. False when there is not yet the sound to look."""
         transcript = self._transcript
+        behind = self._behind()
         with self._lock:
-            if (self._tail.end - transcript.done) / MODEL_SAMPLE_RATE > QUICK_MAX_BEHIND_SECONDS:
+            if behind or (self._tail.end - transcript.done) / MODEL_SAMPLE_RATE > QUICK_MAX_BEHIND_SECONDS:
                 transcript.done = transcript.checked = self._tail.end
                 self._tail.drop_before(transcript.done)
             samples, start = self._tail.samples, self._tail.start
@@ -228,7 +239,10 @@ class SingleTrack:
         self._engine = transcriber.name
         self._tail = Tail()
         self._changed = False
-        self._quick = QuickNotes(transcriber, detector, own_thread=quick_thread)
+        self._quick = QuickNotes(
+            transcriber, detector, own_thread=quick_thread,
+            behind=lambda: self.behind_seconds > QUICK_YIELD_ONE_SPEAKER_SECONDS,
+        )  # fmt: skip
 
     def receive(self, samples: np.ndarray) -> None:
         self._tail.append(samples)
@@ -308,7 +322,12 @@ class SpeakersTrack:
         self.made_prints: dict = {}  # each speaker's voiceprint, by the samples it was made from (run.Loaded.made_prints)
         self._prints_looked_at = 0.0
         self._prints_to_make: list = []
-        self._quick = QuickNotes(transcriber, detector, own_thread=quick_thread) if detector is not None else None
+        self._quick = None
+        if detector is not None:
+            self._quick = QuickNotes(
+                transcriber, detector, own_thread=quick_thread,
+                behind=lambda: self.behind_seconds > QUICK_YIELD_SPEAKERS_SECONDS,
+            )  # fmt: skip
         self._settled_to = 0.0  # where the first piece that can still change starts (pieces.settled_clips)
         self._labelled: tuple[tuple, list] = ((), [])  # the draft's labelled turns, and what they were made from
 
