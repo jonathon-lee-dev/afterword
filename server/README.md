@@ -116,7 +116,7 @@ With a shared library, the server keeps meetings, people and voiceprints so that
 
 | What | How long |
 |---|---|
-| Each meeting's recording, transcript, summary and voices | Until someone deletes the meeting on a laptop |
+| Each meeting's recording, transcript, summary and voices | Until someone deletes the meeting on a laptop. A meeting processed here for a laptop that shares its meetings keeps its recording in the library instead of having it deleted with the job. |
 | People's names and emails, and their voiceprints, each with a few seconds of their speech | Until someone forgets the person, or deletes the voiceprint, on a laptop |
 | A record that a meeting, person or voiceprint was deleted: its id only, with no name, voice or file | For good, so a laptop that was switched off cannot put the data back |
 

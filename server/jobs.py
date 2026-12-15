@@ -60,11 +60,16 @@ class Job:
     # Failed because of the server, not the meeting (a restart, an unexpected error): the laptop may
     # process the meeting itself instead. A failure the pipeline reports would happen there too.
     retry: bool = False
+    # For a laptop that shares its meetings: where its tracks are filed in the shared library once the job is
+    # done (library, meeting id, start, mode, device name), instead of being deleted. None: deleted, as ever.
+    filing: dict | None = None
 
 
 class JobStore:
-    def __init__(self, config: Config):
+    def __init__(self, config: Config, file_tracks=None):
+        """`file_tracks(filing, folder)` files a done job's tracks in the shared library (Job.filing)."""
         self.config = config
+        self._file_tracks = file_tracks
         self._jobs: dict[str, Job] = {}
         self._queue: deque[str] = deque()
         self._lock = threading.Lock()
@@ -154,15 +159,15 @@ class JobStore:
 
     # Requests
 
-    def create(self, device: str, meeting: dict, context: dict) -> Job:
+    def create(self, device: str, meeting: dict, context: dict, filing: dict | None = None) -> Job:
         """A new job for a device, from meeting.json and the job context. Raises JobError (400) when
-        either cannot be used."""
+        either cannot be used. `filing` says where its tracks go once it is done (Job.filing)."""
         if not isinstance(meeting, dict):
             raise JobError("meeting must be the meeting.json object", 400)
         text = json.dumps(meeting, ensure_ascii=False)
         if len(text.encode("utf-8")) > MAX_MEETING_JSON:
             raise JobError("meeting.json is too large", 400)
-        job = Job("j_" + secrets.token_hex(16), device, time.time())
+        job = Job("j_" + secrets.token_hex(16), device, time.time(), filing=filing)
         folder = self.folder(job)
         with self._lock:
             # One laptop cannot fill the server's disk: it collects and deletes each job as it finishes.
@@ -361,6 +366,7 @@ class JobStore:
             return
         if code == 0 and done:
             self._pack(job)
+            self._file(job)
             self._discard_inputs(job)
             self._finish(job, DONE, "")
             self._add_event(job, {"stage": "done"})
@@ -389,6 +395,16 @@ class JobStore:
                 if (meeting / name).is_file():
                     archive.write(meeting / name, name)
         partial.replace(self.result_path(job))
+
+    def _file(self, job: Job) -> None:
+        """A laptop that shares its meetings: the tracks it sent go into the shared library, so it need not send
+        them again. Anything that goes wrong is only logged: the laptop then sends them itself."""
+        if job.filing is None or self._file_tracks is None:
+            return
+        try:
+            self._file_tracks(job.filing, self.meeting_folder(job))
+        except Exception:  # noqa: BLE001 - the job itself is done; filing is a saving, not a need
+            log.exception("job %s: its tracks could not be filed in the shared library", job.id)
 
     def _discard_inputs(self, job: Job) -> None:
         """The recording and the voiceprints are not kept once the pipeline is done with them."""

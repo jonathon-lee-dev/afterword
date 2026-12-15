@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from app import __version__
 from app.job_context import voiceprint_model
+from app.store.ids import MEETING, valid_uid
 
 from .bodies import read_object
 from .config import Config
@@ -42,8 +43,12 @@ def _gpu() -> bool:
 
 def create_app(config: Config, start_workers: bool = True) -> FastAPI:
     devices = Devices(config.devices_file)
-    store = JobStore(config)
     library = Library(config) if config.library else None  # kept only when switched on (config.py)
+
+    def file_tracks(filing: dict, folder) -> None:
+        library.file_tracks(filing["library"], filing["uid"], filing["started_at"], filing["mode"], filing["device"], folder)
+
+    store = JobStore(config, file_tracks=file_tracks if library is not None else None)
     model = voiceprint_model()
     gpu = _gpu()
 
@@ -96,8 +101,19 @@ def create_app(config: Config, start_workers: bool = True) -> FastAPI:
     @app.post("/v1/jobs", status_code=201)
     async def create_job(request: Request, caller: Device = Depends(device)) -> dict:
         body = await read_object(request, config.max_request_bytes)
-        job = await run_in_threadpool(store.create, caller.id, body.get("meeting"), body.get("context"))
-        return {"id": job.id, "state": job.state}
+        meeting = body.get("meeting")
+        filing = None
+        # A laptop that shares its meetings asks for the tracks to be filed in its library once the job is done.
+        if body.get("library") is True and library is not None and isinstance(meeting, dict) and valid_uid(MEETING, meeting.get("uid")):
+            filing = {
+                "library": caller.library,
+                "uid": meeting["uid"],
+                "started_at": meeting.get("started_at"),
+                "mode": meeting.get("mode"),
+                "device": caller.name,
+            }
+        job = await run_in_threadpool(store.create, caller.id, meeting, body.get("context"), filing)
+        return {"id": job.id, "state": job.state, "library": filing is not None}
 
     def _status(job) -> dict:
         return {"id": job.id, "state": job.state, "error": job.error, "retry": job.retry, "position": store.position(job), "events": len(job.events)}
