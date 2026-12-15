@@ -93,6 +93,11 @@ def window(qapp, tmp_path, monkeypatch):
     main = MainWindow()
     main.db.set_owner("Alex")
     yield main
+    # The window is left as it is, on purpose: not closed, not deleted. Every test's window is then still
+    # there when Python closes, as the app's own window is, and a fault in how the windows are torn down
+    # shows as a crash on closing (scripts/run_tests.py reports it). Closing and deleting each window here
+    # was tried on 15 Dec 2026: the file ran in one minute, not ten, and a known crash on closing
+    # (FlowLayout.takeAt calling invalidate()) was no longer caught, in 39 runs.
     main.db.close()
 
 

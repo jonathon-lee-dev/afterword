@@ -9,8 +9,9 @@
 
 One file after another, a full run takes about twenty minutes, half of it tests/test_ui.py. Here the
 files run side by side, and the slowest are cut into parts (SPLIT) that run side by side too: the same
-tests in two or three minutes (1 min 24 s and 2 min 45 s, measured). (tests/test_ui.py slows down as it goes in one process: its six
-parts take half a minute each, the whole file over ten.)
+tests in two or three minutes (1 min 24 s and 2 min 45 s, measured). (tests/test_ui.py slows down as it
+goes in one process, because every test's window stays open to the end: its six parts take half a
+minute each, the whole file over ten. The windows are left open on purpose: see its `window` fixture.)
 
 Each file, or part, runs in its own process, and its exit code is reported beside its result. That is
 how a crash as Python closes is caught: every test passes and the process still ends badly (an access
