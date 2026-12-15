@@ -27,6 +27,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLay
 
 from app import remote
 from app.capture.live_feed import models_ready
+from app.pipeline.pieces import UNKNOWN_SPEAKER
 from app.store.files import write_json
 from app.store.paths import APP_EXE, MEETING_JSON, PROCESSING_EXE, REPO_ROOT, TRACK_FILES
 
@@ -151,6 +152,8 @@ def draft_lines(turns: list[dict], owner: str) -> list[str]:
         key = (turn["track"], turn["speaker"])
         if turn["speaker"] == "OWNER":
             who = owner
+        elif turn["speaker"] == UNKNOWN_SPEAKER:
+            who = "Speaker ?"  # said moments ago: the speaker pass has not reached it yet
         else:
             who = f"Speaker {numbers.setdefault(key, len(numbers) + 1)}"
         lines.append(f"{clock_text(turn['start'])}  {who}: {turn['text']}")

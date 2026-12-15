@@ -243,20 +243,25 @@ class PrintCache:
         return cache
 
 
-def find_cut(speech: list[tuple[float, float]], length: float) -> float | None:
+def find_cut(
+    speech: list[tuple[float, float]], length: float, min_pause: float | None = None, max_wait: float | None = None
+) -> float | None:
     """Where to cut `length` seconds of one person's audio so that no word is cut in two.
 
     `speech` is where the voice activity detector heard speech. Returns the
     middle of the last pause that is long enough, or None to wait for more
-    audio. With no speech at all the whole length can go.
+    audio. With no speech at all the whole length can go. `min_pause` and
+    `max_wait` stand in for MIN_PAUSE_SECONDS and MAX_WAIT_SECONDS.
     """
+    min_pause = MIN_PAUSE_SECONDS if min_pause is None else min_pause
+    max_wait = MAX_WAIT_SECONDS if max_wait is None else max_wait
     if not speech:
         return length
     pauses = [(a_end, b_start) for (_, a_end), (b_start, _) in zip(speech, speech[1:])]
     for start, end in reversed(pauses + [(speech[-1][1], length)]):
-        if end - start >= MIN_PAUSE_SECONDS:
+        if end - start >= min_pause:
             return (start + end) / 2
-    if length >= MAX_WAIT_SECONDS:
+    if length >= max_wait:
         if not pauses:
             return length
         start, end = max(pauses, key=lambda pause: pause[1] - pause[0])
@@ -274,27 +279,45 @@ class PauseCutTranscript:
 
     `done` is how many samples are transcribed, `checked` the last place a cut
     was looked for, and `words` what was found, with times from the track's start.
+
+    `check_seconds`, `min_pause` and `max_wait` stand in for CHECK_SECONDS,
+    MIN_PAUSE_SECONDS and MAX_WAIT_SECONDS: the live notes' quick draft
+    (live.QuickNotes) cuts sooner than the transcript does.
     """
 
-    def __init__(self, transcriber, detector, done: int = 0, checked: int = 0, words: list[Word] | None = None):
+    def __init__(
+        self,
+        transcriber,
+        detector,
+        done: int = 0,
+        checked: int = 0,
+        words: list[Word] | None = None,
+        check_seconds: float | None = None,
+        min_pause: float | None = None,
+        max_wait: float | None = None,
+    ):
         self._transcriber = transcriber
         self._detector = detector
         self.done = done
         self.checked = checked
         self.words: list[Word] = list(words or [])
         self.started_at = done  # where this process took over; everything before was already done
+        self._check_seconds = check_seconds
+        self._min_pause = min_pause
+        self._max_wait = max_wait
 
     def step(self, samples: np.ndarray, base: int = 0) -> bool:
         """Look for the next cut. `samples` is the track from sample `base` (no later than `done`) to
         the newest audio. Returns False when the next place to look has not been recorded yet."""
-        check = self.checked + int(CHECK_SECONDS * MODEL_SAMPLE_RATE)
+        every = CHECK_SECONDS if self._check_seconds is None else self._check_seconds
+        check = self.checked + int(every * MODEL_SAMPLE_RATE)
         if base + len(samples) < check:
             return False
         self.checked = check
         window = samples[self.done - base : check - base]
         if len(window):
             speech = self._detector.speech(window, MODEL_SAMPLE_RATE)
-            cut = find_cut(speech, len(window) / MODEL_SAMPLE_RATE)
+            cut = find_cut(speech, len(window) / MODEL_SAMPLE_RATE, self._min_pause, self._max_wait)
             if not speech:
                 self.done += len(window)  # nothing said: no need to ask the speech engine
             elif cut is not None:
@@ -393,16 +416,25 @@ def load_clips(folder: Path, track: str, engine: str) -> ClipCache | None:
 
 DRAFT_FILE = "draft.json"
 
+# The speaker of draft words the speaker pass has not reached yet (live.QuickNotes).
+UNKNOWN_SPEAKER = ""
 
-def save_draft(folder: Path, turns: list) -> None:
+
+def save_draft(folder: Path, turns: list, unless: str | None = None) -> str:
     """The transcript so far, for the app to show while the meeting is processed: each turn's start
-    and end, its track, the speaker as the first speaker pass has them, and its words."""
+    and end, its track, the speaker as the first speaker pass has them, and its words. A speaker of
+    "" (UNKNOWN_SPEAKER) is someone the speaker pass has not reached yet.
+
+    Returns the text written. Nothing is written when it is the same as `unless`, so the app does not
+    read the same draft again."""
     rows = [
         {"start": t.start, "end": t.end, "track": t.track, "speaker": t.speaker, "text": t.text}
         for t in sorted(turns, key=lambda t: (t.start, t.end))
     ]
     text = json.dumps({"version": _VERSION, "turns": rows}, ensure_ascii=False)
-    _write(live_dir(folder) / DRAFT_FILE, lambda file: file.write(text.encode("utf-8")))
+    if text != unless:
+        _write(live_dir(folder) / DRAFT_FILE, lambda file: file.write(text.encode("utf-8")))
+    return text
 
 
 def load_draft(folder: Path) -> list[dict] | None:
