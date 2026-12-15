@@ -24,7 +24,13 @@ Put the data folder on an encrypted disk.
 - **An HTTPS certificate** that the laptops trust (below).
 - **Port 8443** open to the laptops, and only to them. The server needs no outbound internet access, so it is safest to block it. (One speech library's Linux build sends usage data to Microsoft unless told not to; the image tells it not to, and blocking outbound traffic is a second guard.)
 
-A graphics card is not used by this build.
+A graphics card is not used by this build, except by the optional Cohere speech engine (below), which uses one when the container is given it (`docker run --gpus all`, with NVIDIA's container toolkit). That has not been tried yet.
+
+### The speech engine
+
+By default the server transcribes with the engine each laptop chose (Parakeet). Set `AFTERWORD_SERVER_ENGINE=cohere` to transcribe every meeting with Cohere Transcribe 2 instead. It is more accurate: on a real recording of technical talk it got about half as many words wrong as Parakeet (10.5% against 14.1%) and 13 of 18 technical terms against 6, and on the two test meetings 2.1% against 4.0% and 2.8% against 3.2%, with every word under the right speaker (15 December 2026, `benchmarks/README.md`).
+
+It is much more work, which is why it is the server's and not the laptops'. On a six-core desktop processor, the whole pipeline took 0.6 to 1.6 times the recording's length with it, against 0.3 to 0.5 with Parakeet, so an hour's meeting could take one to one and a half hours on a server without a graphics card; a graphics card should be far quicker, but none has been timed. Each meeting being processed then needs about **9 GB of memory** rather than 6. Its model is 4.3 GB more: download it with `scripts/setup_models.py --cohere`. The server refuses to start with this setting if the model is missing.
 
 ## Setting it up
 
@@ -103,6 +109,7 @@ All are environment variables (`docker run -e NAME=value`).
 | `AFTERWORD_SERVER_KEEP_HOURS` | 24 | A job, collected or not, is deleted this long after it was made |
 | `AFTERWORD_SERVER_JOB_HOURS` | 6 | Processing one meeting is stopped after this long |
 | `AFTERWORD_SERVER_MAX_TRACK_MB` | 2048 | The largest recording accepted, per track |
+| `AFTERWORD_SERVER_ENGINE` | (the laptop's) | `cohere` transcribes every meeting with Cohere Transcribe 2 (above); also `parakeet`, `parakeet-int8`, `whisper` |
 | `AFTERWORD_SERVER_LIBRARY` | off | `on` makes the server keep a shared library (next section) |
 | `AFTERWORD_SERVER_MIN_FREE_MB` | 2048 | The shared library refuses a file that would leave the disk with less free space than this |
 

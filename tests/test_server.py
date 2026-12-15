@@ -35,7 +35,10 @@ if meeting.get("fake") == "crash":
     sys.exit(3)
 names = [row[0] for row in sqlite3.connect(db).execute("SELECT name FROM people ORDER BY id")]
 print(json.dumps({"stage": "diarize"}), flush=True)
-(folder / "transcript.json").write_text(json.dumps({"names": names, "tracks": sorted(p.name for p in folder.glob("*.flac"))}))
+result = {"names": names, "tracks": sorted(p.name for p in folder.glob("*.flac"))}
+if "--engine" in sys.argv:
+    result["engine"] = sys.argv[sys.argv.index("--engine") + 1]
+(folder / "transcript.json").write_text(json.dumps(result))
 (folder / "transcript.raw.json").write_text("{}")
 (folder / "export").mkdir()
 (folder / "export" / "transcript.txt").write_text("words")
@@ -125,6 +128,29 @@ def test_a_meeting_goes_through_and_nothing_is_kept(client, tokens, config):
     assert client.delete(f"/v1/jobs/{job}", headers=auth(tokens[0])).status_code == 204
     assert not folder.exists()
     assert client.get(f"/v1/jobs/{job}", headers=auth(tokens[0])).status_code == 404
+
+
+def test_the_server_can_transcribe_every_meeting_with_its_own_engine(config, tmp_path):
+    config.engine = "cohere"
+    devices = Devices(config.devices_file)
+    token = devices.add("Laptop")[1]
+    with TestClient(create_app(config)) as client:
+        job = make_job(client, token)
+        assert client.post(f"/v1/jobs/{job}/start", headers=auth(token)).status_code == 200
+        assert wait_until_finished(client, token, job)["state"] == "done"
+        archive = zipfile.ZipFile(io.BytesIO(client.get(f"/v1/jobs/{job}/result", headers=auth(token)).content))
+    assert json.loads(archive.read("transcript.json"))["engine"] == "cohere"  # told to the pipeline as --engine
+
+
+def test_the_engine_setting_is_checked_when_the_server_starts(tmp_path, monkeypatch):
+    monkeypatch.setenv("AFTERWORD_SERVER_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("AFTERWORD_SERVER_ENGINE", "Cohere ")
+    assert Config.from_environment().engine == "cohere"
+    monkeypatch.setenv("AFTERWORD_SERVER_ENGINE", "")
+    assert Config.from_environment().engine is None  # each meeting keeps the laptop's choice
+    monkeypatch.setenv("AFTERWORD_SERVER_ENGINE", "gpt")
+    with pytest.raises(SystemExit, match="AFTERWORD_SERVER_ENGINE"):
+        Config.from_environment()
 
 
 def test_a_device_cannot_see_another_device_s_job(client, tokens):
