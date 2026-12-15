@@ -54,7 +54,8 @@ from app.store.ids import meeting_uid_in
 from app.store.paths import DB_FILE, MEETING_JSON, MEETINGS_DIR, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir, meeting_folder_time
 from app.store.transcript import MeetingTranscript
 
-from . import meeting_list, plain_tip, rail, teams_naming, theme
+from . import meeting_header, meeting_list, plain_tip, rail, teams_naming, theme
+from .meeting_header import MeetingHeader
 from .meeting_preview import MeetingPreview
 from .badges import badge_width, draw_badge
 from .process_dialog import ask_to_process
@@ -117,7 +118,7 @@ STATUS_HINTS = {
     "waiting": "Recorded. It is processed as soon as the meeting before it is done.",
     "recorded": "Recorded but not processed yet. Click to process it.",
     "processing": "Being processed now. Click to see how far it has got.",
-    "done": "Processed. Click to open the transcript.",
+    "done": "Processed. Click to see its summary and transcript.",
     "failed": "Processing failed. The recording is kept: click to see why and try again.",
     "interrupted": "The app closed before this meeting was finished. The recording is kept: click to process it.",
     "server-wait": "Recorded, and waiting for the processing server. It is sent as soon as the server can be reached. Click to try now.",
@@ -650,6 +651,7 @@ class MainWindow(QMainWindow):
         # The AI service's summaries and word corrections, asked for in the background; it also notices when the computer comes online.
         self.ai = AIService(self.db, self._data_dir, self)
         self.transcript_view = TranscriptView(self.db, ai_service=self.ai)
+        self.transcript_view.flags_changed.connect(self._flags_changed)
         self.transcript_view.reprocess_requested.connect(self.reprocess)
         self._teams_worker: teams_naming.TeamsNamesWorker | None = None
         self.transcript_view.teams_names_requested.connect(lambda folder: self.name_from_teams(folder, asked=True))
@@ -663,10 +665,18 @@ class MainWindow(QMainWindow):
         self._library_relay.changed.connect(self._library_changed)
         self._library_sync: library_sync.LibrarySync | None = None
         self._start_library_sync()
-        # A processed meeting at a glance: its summary, with the transcript a click away.
+        # A processed meeting at a glance: who spoke and its summary.
         self.meeting_preview = MeetingPreview(self.db, self.ai)
-        self.meeting_preview.open_transcript.connect(self.open_transcript)
         self.meeting_preview.try_again.connect(self._try_again_from_preview)
+        # Over the summary and the transcript, which are a processed meeting's two tabs: its name, the
+        # tabs, and Focus, which hides the calendar and the meetings list to give the meeting the window.
+        self._meeting_header = MeetingHeader()
+        # The transcript's name is the heading's; its tools for the whole meeting sit beside the tabs.
+        self._meeting_header.set_tools(self.transcript_view.use_window_heading())
+        self._meeting_header.tab_picked.connect(self._tab_picked)
+        self._meeting_header.focus_changed.connect(self._set_focus)
+        self._focus = False
+        self._meeting_tab = meeting_header.SUMMARY  # the tab a meeting picked in the list opens on: the last one shown
         self.processing_view.progress.connect(self._processing_progress)
         self._stack = QStackedWidget()
         for view in (self.record_view, self.transcript_view, self.pending_view, self.people_view, self.meeting_preview):
@@ -696,6 +706,7 @@ class MainWindow(QMainWindow):
         content_layout = QVBoxLayout(self._content)
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(0)
+        content_layout.addWidget(self._meeting_header)
         content_layout.addWidget(self._stack, 1)
 
         splitter = QSplitter()
@@ -745,6 +756,7 @@ class MainWindow(QMainWindow):
         self.transcript_view.restyle()  # its icon, and its row and name colours, belong to the look
         self.people_view.restyle()
         self.meeting_preview.restyle()
+        self._meeting_header.restyle()
         self._calendar_pane.picker.calendar.restyle()
 
     def _windows_look_changed(self, *_) -> None:
@@ -796,16 +808,23 @@ class MainWindow(QMainWindow):
 
     def _apply_layout(self) -> None:
         narrow = self.width() < NARROW_BELOW
+        current = self._stack.currentWidget()
+        # A processed meeting's summary or transcript: the heading with its tabs goes over it, and Focus
+        # can hide the calendar and the meetings list. A narrow window shows one thing at a time anyway.
+        meeting_shown = current in (self.meeting_preview, self.transcript_view)
+        focused = self._focus and meeting_shown and not narrow
+        self._meeting_header.setVisible(meeting_shown)
+        self._meeting_header.focus_button.setVisible(not narrow)
         # The calendar's column goes with the meetings: beside a transcript or the People page, which
         # need the width, the calendar button opens it instead.
-        browsing = self._stack.currentWidget() in (self.record_view, self.meeting_preview, self.pending_view)
-        wide = self.width() >= CALENDAR_PANE_FROM and browsing
+        browsing = current in (self.record_view, self.meeting_preview, self.pending_view)
+        wide = self.width() >= CALENDAR_PANE_FROM and browsing and not focused
         self._calendar_pane.setVisible(wide)
         self._dates.setVisible(not wide)  # the pane's calendar is always in view
         people = self._stack.currentWidget() is self.people_view
         self._side_pages.setCurrentIndex(1 if people else 0)  # on People, the column lists the people
         self._side.setMaximumWidth(_NO_LIMIT if narrow else SIDEBAR_MAX)
-        self._side.setVisible(not narrow or self._show_side)
+        self._side.setVisible((not narrow or self._show_side) and not focused)
         self._content.setVisible(not narrow or not self._show_side)
         if self._rail.compact != narrow:
             self._rail.set_compact(narrow)
@@ -819,16 +838,17 @@ class MainWindow(QMainWindow):
 
     def show_meetings(self) -> None:
         """The rail's Meetings: from the People page, back to the meeting that was open before it (or
-        New recording); in a narrow window, the meetings list in front."""
+        New recording); in a narrow window, the meetings list in front. In Focus, it brings back the
+        calendar and the meetings list."""
+        if self._focus:
+            self._set_focus(False)
         if self._stack.currentWidget() is self.people_view:
             view, folder = self._view_before_people
             meeting = self._meeting_for(folder) if folder else None
             if meeting is None:
                 self.show_record()
             elif view is self.transcript_view and self._showing(folder):
-                self._selected_id = meeting.id
-                self.refresh_meetings()
-                self._show_view(self.transcript_view)
+                self._show_transcript_again(folder)
             elif (Path(folder) / TRANSCRIPT_JSON).is_file():
                 self.open_preview(folder)
             elif view is self.pending_view:
@@ -846,9 +866,36 @@ class MainWindow(QMainWindow):
             self.transcript_view.stop_playback()
         if view is not self.people_view:
             self.people_view.stop_playback()
+        if view is self.transcript_view or view is self.meeting_preview:
+            self._meeting_tab = meeting_header.TRANSCRIPT if view is self.transcript_view else meeting_header.SUMMARY
+            self._meeting_header.set_tab(self._meeting_tab)
+        elif self._focus:
+            self._set_focus(False)  # Focus is for a meeting: any other page has the meetings list beside it
         self._show_side = False
         self._stack.setCurrentWidget(view)
         self._apply_layout()
+
+    def _set_focus(self, on: bool) -> None:
+        """Focus: hide the calendar and the meetings list beside a meeting, or bring them back."""
+        self._focus = on
+        self._meeting_header.set_focus(on)
+        self._apply_layout()
+
+    def _tab_picked(self, tab: str) -> None:
+        """A click on the meeting's Summary or Transcript tab."""
+        folder = self._meeting_header.folder
+        if not folder:
+            return
+        if tab == meeting_header.TRANSCRIPT:
+            self._open_transcript_tab(folder)
+        else:
+            self.open_preview(folder)
+
+    def _flags_changed(self, flagged: int) -> None:
+        """The transcript was drawn again: its tab says how many lines are left to check."""
+        transcript = self.transcript_view.transcript
+        if transcript is not None and self._meeting_header.folder and Path(self._meeting_header.folder) == transcript.folder:
+            self._meeting_header.set_flagged(flagged)
 
     # Meetings list
 
@@ -1178,7 +1225,7 @@ class MainWindow(QMainWindow):
         if meeting is None:
             return
         if (Path(meeting.folder) / TRANSCRIPT_JSON).is_file():
-            self.open_preview(meeting.folder)  # its summary at a glance; a double-click opens the transcript
+            self._open_meeting(meeting)  # on the tab last shown; a double-click opens the transcript
         elif meeting.folder == self._processing_folder or meeting.folder in self._queue:
             self.open_pending(meeting.folder)  # no transcript yet: show where it has got to
         elif meeting.folder == self._recording_folder:
@@ -1204,7 +1251,7 @@ class MainWindow(QMainWindow):
         if meeting is None:
             return
         if (Path(meeting.folder) / TRANSCRIPT_JSON).is_file():
-            self.open_preview(meeting.folder)
+            self._open_meeting(meeting)
         elif meeting.folder == self._recording_folder:
             self._selected_id = meeting.id
             self._show_view(self.record_view)
@@ -1233,29 +1280,66 @@ class MainWindow(QMainWindow):
 
     # Views
 
-    def open_preview(self, folder: str) -> None:
-        """Show a processed meeting at a glance: its details, who spoke and its summary."""
+    def _open_meeting(self, meeting: Meeting) -> None:
+        """A processed meeting picked in the list: on the tab shown last, so going down the list on the
+        Transcript tab shows each transcript. One whose processing again failed shows its summary,
+        which says why, with Try again."""
+        if self._meeting_tab == meeting_header.TRANSCRIPT and meeting.status != "failed":
+            self._open_transcript_tab(meeting.folder)
+        else:
+            self.open_preview(meeting.folder)
+
+    def _open_transcript_tab(self, folder: str) -> None:
+        """The Transcript tab: the transcript already open stays as it is (the line picked, Undo); another
+        is read from its file."""
+        if self._showing(folder) and folder != self._processing_folder and folder not in self._queue:
+            self._show_transcript_again(folder)
+        else:
+            self.open_transcript(folder)
+
+    def _show_transcript_again(self, folder: str) -> None:
+        """Bring back the transcript that is still open, with its meeting picked in the list."""
         meeting = self._meeting_for(folder)
+        self._selected_id = meeting.id if meeting else None
+        self._show_heading(folder, meeting, len(self.transcript_view.transcript.flagged()))
+        self._select_in_list(meeting)
+        self._show_view(self.transcript_view)
+
+    def _show_heading(self, folder: str, meeting: Meeting | None, flagged: int) -> None:
+        """The heading over a processed meeting: its subject (or kind, or date) and, under it, when, what
+        kind and how long."""
         if meeting is None:
+            self._meeting_header.show_meeting(folder, Path(folder).name, "", flagged)
             return
         info = meeting_list.meeting_info(folder)
         kind = meeting_kind(meeting)
         when = meeting_when(meeting)
         title = info.subject or (f"{kind} meeting" if kind else when)
         details = " · ".join(part for part in (when, kind if info.subject else "", meeting_list.short_length(info.duration)) if part)
-        # Processed before, then processing it again failed: the old transcript is still there, and so is why.
-        failed = meeting.status == "failed" and folder != self._processing_folder and folder not in self._queue
-        failure = f"Processing it again failed. {last_error(folder)}".strip() if failed else None
-        self.meeting_preview.show_meeting(folder, title, details, failure=failure)
-        self._selected_id = meeting.id
-        # Select its row without rebuilding the list: a rebuild between the two clicks of a
-        # double-click would lose the row, and the double-click with it.
-        row = next((self._list.item(i) for i in range(self._list.count())
-                    if self._list.item(i).data(Qt.ItemDataRole.UserRole) == meeting.id), None)
+        self._meeting_header.show_meeting(folder, title, details, flagged)
+
+    def _select_in_list(self, meeting: Meeting | None) -> None:
+        """Select a meeting's row without rebuilding the list: a rebuild between the two clicks of a
+        double-click would lose the row, and the double-click with it."""
+        row = None if meeting is None else next((self._list.item(i) for i in range(self._list.count())
+                                                 if self._list.item(i).data(Qt.ItemDataRole.UserRole) == meeting.id), None)
         if row is not None:
             self._list.setCurrentItem(row)
         else:
             self.refresh_meetings()  # in a folded group, or hidden by the search
+
+    def open_preview(self, folder: str) -> None:
+        """Show a processed meeting's Summary tab: who spoke and its summary."""
+        meeting = self._meeting_for(folder)
+        if meeting is None:
+            return
+        # Processed before, then processing it again failed: the old transcript is still there, and so is why.
+        failed = meeting.status == "failed" and folder != self._processing_folder and folder not in self._queue
+        failure = f"Processing it again failed. {last_error(folder)}".strip() if failed else None
+        self.meeting_preview.show_meeting(folder, failure=failure)
+        self._show_heading(folder, meeting, self.meeting_preview.flagged())
+        self._selected_id = meeting.id
+        self._select_in_list(meeting)
         self._show_view(self.meeting_preview)
 
     def show_record(self) -> None:
@@ -1269,9 +1353,10 @@ class MainWindow(QMainWindow):
             self.open_pending(folder)
             return
         meeting = self._meeting_for(folder)
+        self._show_heading(folder, meeting, 0)  # first, so the count the transcript sends when drawn is its own
         self.transcript_view.open(folder, meeting.id if meeting else None)
         self._selected_id = meeting.id if meeting else None
-        self.refresh_meetings()
+        self._select_in_list(meeting)
         self._show_view(self.transcript_view)
 
     def open_pending(self, folder: str) -> None:

@@ -131,24 +131,158 @@ def test_speakers_are_the_named_voices_in_the_order_heard(tmp_path):
 # The preview in the window
 
 
-def test_a_click_shows_the_preview_and_a_double_click_opens_the_transcript(window, tmp_path):
+def test_a_click_shows_the_summary_tab_and_a_double_click_opens_the_transcript(window, tmp_path):
     meeting_id, folder = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", summary_text=SUMMARY,
                               calendar={"subject": "Finance committee"}, duration=3120)
     window.resize(1300, 800)
     window._meeting_clicked(_item(window, meeting_id))
-    preview = window.meeting_preview
+    preview, header = window.meeting_preview, window._meeting_header
     assert window._stack.currentWidget() is preview and preview.folder == folder
-    assert preview.title.text() == "Finance committee"
-    assert preview.details.text() == "Fri 11 Dec 2026, 14:33 · Board room · 52 min"
+    assert header.title.text() == "Finance committee" and header.folder == folder
+    assert header.details.text() == "Fri 11 Dec 2026, 14:33 · Board room · 52 min"
+    assert header.tab() == "summary" and not header.isHidden()
     assert _card_titles(window) == ["Overview", "Decisions", "Action items", "Open questions"]
     assert window._list.currentItem().data(Qt.ItemDataRole.UserRole) == meeting_id
 
     window._meeting_double_clicked(_item(window, meeting_id))
+    assert window._stack.currentWidget() is window.transcript_view and header.tab() == "transcript"
+    assert header.title.text() == "Finance committee"  # the same heading over both tabs
+
+    header.summary_tab.click()
+    assert window._stack.currentWidget() is preview and header.tab() == "summary"
+    header.transcript_tab.click()
     assert window._stack.currentWidget() is window.transcript_view
 
+    window.show_record()  # no meeting in front: no heading
+    assert header.isHidden()
+
+
+def test_the_transcript_tab_says_how_many_lines_are_left_to_check(window, tmp_path):
+    meeting_id, folder = _add(window, tmp_path, "2026-12-11T14:33:00+11:00")
+    data = json.loads((Path(folder) / "transcript.json").read_text(encoding="utf-8"))
+    data["turns"][0]["flags"] = ["overlap"]
+    data["turns"][2]["flags"] = ["low_confidence"]
+    (Path(folder) / "transcript.json").write_text(json.dumps(data), encoding="utf-8")
     window._meeting_clicked(_item(window, meeting_id))
-    preview.open_button.click()
-    assert window._stack.currentWidget() is window.transcript_view
+    header = window._meeting_header
+    assert header.transcript_tab.text() == "Transcript · 2 to check"
+
+    header.transcript_tab.click()
+    window.transcript_view._transcript.turns[0]["flags"] = []  # one checked off, then the transcript drawn again
+    window.transcript_view.refresh()
+    assert header.transcript_tab.text() == "Transcript · 1 to check"
+    window.transcript_view._transcript.turns[2]["flags"] = []
+    window.transcript_view.refresh()
+    assert header.transcript_tab.text() == "Transcript"
+
+
+def test_a_meeting_picked_next_opens_on_the_tab_shown_last(window, tmp_path):
+    first, first_folder = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", calendar={"subject": "Finance committee"})
+    second, second_folder = _add(window, tmp_path, "2026-12-10T10:00:00+11:00", calendar={"subject": "Staff meeting"})
+    failed, _ = _add(window, tmp_path, "2026-12-09T10:00:00+11:00", status="failed", last_error="No recording found.")
+    header = window._meeting_header
+    window._meeting_clicked(_item(window, first))
+    header.transcript_tab.click()
+
+    window._meeting_clicked(_item(window, second))  # on the Transcript tab still
+    assert window._stack.currentWidget() is window.transcript_view and window._showing(second_folder)
+    assert header.title.text() == "Staff meeting" and header.tab() == "transcript"
+    assert window._list.currentItem().data(Qt.ItemDataRole.UserRole) == second
+
+    window._meeting_clicked(_item(window, failed))  # processing it again failed: the summary says why
+    assert window._stack.currentWidget() is window.meeting_preview and not window.meeting_preview._failure_box.isHidden()
+
+    window._meeting_clicked(_item(window, first))  # and from the Summary tab, the summary
+    assert window._stack.currentWidget() is window.meeting_preview and window.meeting_preview.folder == first_folder
+
+
+def test_going_back_to_the_transcript_tab_keeps_the_line_picked(window, tmp_path):
+    meeting_id, folder = _add(window, tmp_path, "2026-12-11T14:33:00+11:00")
+    window.open_transcript(folder)
+    view = window.transcript_view
+    view.select_row(2)
+    window._meeting_header.summary_tab.click()
+    window._meeting_header.transcript_tab.click()
+    assert window._stack.currentWidget() is view and view.current_row() == 2  # not read again from its file
+
+
+def test_a_transcript_drawn_again_keeps_its_columns_fitting_their_contents(window, tmp_path):
+    from PySide6.QtWidgets import QHeaderView
+
+    from app.ui.transcript_view import CHECK, SPEAKER, TIME
+
+    first, first_folder = _add(window, tmp_path, "2026-12-11T14:33:00+11:00")
+    _, second_folder = _add(window, tmp_path, "2026-12-10T10:00:00+11:00")
+    window.open_transcript(first_folder)
+    window.open_transcript(second_folder)  # over a table that has lines: its columns are held while it is filled
+    header = window.transcript_view._table.horizontalHeader()
+    assert all(header.sectionResizeMode(column) == QHeaderView.ResizeMode.ResizeToContents for column in (TIME, SPEAKER, CHECK))
+
+
+def test_in_the_window_the_transcript_has_no_heading_or_summary_button_of_its_own(window, tmp_path):
+    from app import summary
+
+    window.db.set_setting(summary.ENABLED_SETTING, "1")  # where a transcript on its own shows its Summary button
+    _, folder = _add(window, tmp_path, "2026-12-11T14:33:00+11:00")
+    window.open_transcript(folder)
+    view = window.transcript_view
+    assert view._heading.isHidden() and view._buttons["summary"].isHidden()
+    assert view._title.text()  # still set, for the summary window's heading
+
+
+def test_focus_hides_the_calendar_and_the_meetings_list_until_meetings_is_clicked(window, tmp_path, qapp):
+    meeting_id, folder = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", summary_text=SUMMARY)
+    window.show()
+    window.resize(1400, 800)
+    window._meeting_clicked(_item(window, meeting_id))
+    qapp.processEvents()
+    header = window._meeting_header
+    assert window._side.isVisible() and window._calendar_pane.isVisible()
+
+    header.focus_button.click()
+    qapp.processEvents()
+    assert not window._side.isVisible() and not window._calendar_pane.isVisible()
+    assert header.focus_button.isChecked() and header.focus_button.text() == "Show meetings"
+    header.transcript_tab.click()  # still in Focus on the other tab
+    qapp.processEvents()
+    assert not window._side.isVisible() and window._stack.currentWidget() is window.transcript_view
+
+    header.focus_button.click()  # Show meetings
+    qapp.processEvents()
+    assert window._side.isVisible() and not header.focus_button.isChecked() and header.focus_button.text() == "Focus"
+
+    header.focus_button.click()
+    window._rail.meetings.click()  # the rail's Meetings brings them back too
+    qapp.processEvents()
+    assert window._side.isVisible() and not window._focus and not header.focus_button.isChecked()
+
+    header.focus_button.click()
+    window._rail.people.click()  # and another page: Focus is for a meeting
+    qapp.processEvents()
+    assert window._side.isVisible() and not window._focus
+    window.resize(600, 800)  # a narrow window shows one thing at a time: no Focus there
+    qapp.processEvents()
+    window.open_preview(folder)
+    qapp.processEvents()
+    assert header.focus_button.isHidden()
+    window.hide()
+
+
+def test_the_summary_tab_copies_the_summary(window, tmp_path):
+    meeting_id, _ = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", summary_text=SUMMARY)
+    window._meeting_clicked(_item(window, meeting_id))
+    preview = window.meeting_preview
+    assert not preview.copy_button.isHidden()
+    preview.copy_button.click()
+    copied = QApplication.clipboard().mimeData()
+    assert "The audit moves to February." in copied.text() and "example.com" not in copied.html()
+    assert preview.status.text() == "Copied the summary to the clipboard."
+    # As in test_summary: Qt's offscreen platform crashes at exit while it still holds formatted text.
+    QApplication.clipboard().clear()
+
+    other, _ = _add(window, tmp_path, "2026-12-10T14:33:00+11:00")
+    window._meeting_clicked(_item(window, other))
+    assert preview.copy_button.isHidden()  # no summary to copy
 
 
 def test_decisions_and_action_items_sit_side_by_side_when_there_is_room(window, tmp_path, qapp):
@@ -169,7 +303,7 @@ def test_with_no_summary_the_preview_says_how_to_get_one(window, tmp_path):
     meeting_id, _ = _add(window, tmp_path, "2026-12-11T11:25:00+11:00")
     window._meeting_clicked(_item(window, meeting_id))
     preview = window.meeting_preview
-    assert preview.title.text() == "Board room meeting"
+    assert window._meeting_header.title.text() == "Board room meeting"
     assert _card_titles(window) == ["Summary"]
     assert "AI service" in preview.status.text() and not preview.summarise_button.isEnabled()
     names = [preview._people.itemAt(i).widget() for i in range(preview._people.count())]
@@ -230,7 +364,7 @@ def test_the_calendar_pane_shows_in_a_wide_window_and_the_button_in_a_narrower_o
     window.open_transcript(folder)
     qapp.processEvents()
     assert not window._calendar_pane.isVisible() and not window._dates.isHidden()
-    window._meeting_clicked(_item(window, meeting_id))
+    window._meeting_header.summary_tab.click()
     qapp.processEvents()
     assert window._calendar_pane.isVisible()
     window.hide()

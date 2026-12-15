@@ -123,6 +123,17 @@ QPushButton[kind="plain"] { background: $panel; }
 QPushButton[small="true"] { padding: 5px 10px; min-height: 18px; }
 QPushButton[nav="true"] { padding: 0; min-width: 24px; max-width: 24px; min-height: 28px; max-height: 28px; }
 
+/* A meeting's Summary and Transcript tabs (meeting_header.py): words with a line under the one in front. */
+QFrame#meeting_header { background: $panel; border: 0; border-bottom: 1px solid $line; }
+QFrame#meeting_tools { background: transparent; border: 0; }
+QPushButton[tab="true"] {
+    background: transparent; color: $muted; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+    padding: 6px 2px 8px 2px; font-weight: 600;
+}
+QPushButton[tab="true"]:hover { color: $ink; }
+QPushButton[tab="true"]:focus { background: $raised; }
+QPushButton[tab="true"]:checked { color: $accent_ink; border-bottom-color: $accent; }
+
 QPushButton[segmented="true"] { background: $field; color: $ink_2; }
 QPushButton[segmented="true"]:checked { background: $accent_soft; color: $accent_ink; border-color: $accent_line; font-weight: 600; }
 QPushButton[segmented="true"]:disabled { color: $faint; }
@@ -449,6 +460,12 @@ def _draw(name: str, colour_name: str, size: int, scale: int = 3) -> QPixmap:
         for top in (2.5, 8.5):
             painter.drawRoundedRect(QRectF(2.5, top, 11, 5), 1.4, 1.4)
             lines(5.2, top + 2.5, 5.4, top + 2.5)
+    elif name == "expand":  # four corners pointing out: Focus, to give a view the whole window
+        lines(2.5, 6, 2.5, 2.5, 2.5, 2.5, 6, 2.5, 10, 2.5, 13.5, 2.5, 13.5, 2.5, 13.5, 6,
+              13.5, 10, 13.5, 13.5, 13.5, 13.5, 10, 13.5, 6, 13.5, 2.5, 13.5, 2.5, 13.5, 2.5, 10)
+    elif name == "collapse":  # four corners pointing in: back from Focus
+        lines(6, 2.5, 6, 6, 6, 6, 2.5, 6, 10, 2.5, 10, 6, 10, 6, 13.5, 6,
+              13.5, 10, 10, 10, 10, 10, 10, 13.5, 2.5, 10, 6, 10, 6, 10, 6, 13.5)
     elif name == "flag":
         lines(4, 14, 4, 2.6)
         path = QPainterPath(QPointF(4, 3))

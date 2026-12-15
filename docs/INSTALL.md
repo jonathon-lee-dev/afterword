@@ -182,9 +182,9 @@ Anthropic, OpenAI and xAI each say they do not train their models on what is sen
 
 ### Summaries
 
-A **Summary** button appears above each transcript. It shows the meeting's summary, or **Summarise** to make one. **Summarise again** makes a new one, for example after you have named the voices or accepted corrections, and **Copy** copies it, formatted, for an email or the minutes. The summary is shown as text only: any links or pictures the service writes are taken out, so nothing in it can be clicked or fetched. If you have corrected the transcript since the summary was made, or corrections are still waiting, the summary says so. Check a summary against the transcript before you send it on.
+Each meeting's **Summary** tab shows its summary, or **Summarise** to make one. **Summarise again** makes a new one, for example after you have named the voices or accepted corrections, and **Copy** copies it, formatted, for an email or the minutes. The summary is shown as text only: any links or pictures the service writes are taken out, so nothing in it can be clicked or fetched. If you have corrected the transcript since the summary was made, or corrections are still waiting, the summary says so. Check a summary against the transcript before you send it on.
 
-**The prompt** is what the AI is asked to do after it reads the transcript. Afterword comes with one that asks for the headings above, in Australian English, using only what is in the transcript. Edit it under **Settings**, or with **Edit prompt…** in the summary. **Reset to default** puts back the one Afterword comes with. The new prompt is used for every summary from then on, whichever service you use.
+**The prompt** is what the AI is asked to do after it reads the transcript. Afterword comes with one that asks for the headings above, in Australian English, using only what is in the transcript. Edit it under **Settings**, or with **Edit prompt…** on the Summary tab. **Reset to default** puts back the one Afterword comes with. The new prompt is used for every summary from then on, whichever service you use.
 
 ### Word corrections
 
@@ -229,7 +229,9 @@ The list shows your meetings newest first, in groups: this week, last week, earl
 - The dates showing, and how many meetings match, are named over the list: "7 – 13 Dec · 4". Click that, or **Show all**, to see every meeting again.
 - Under the calendar, untick a kind of meeting to hide it, or tick **Only those needing attention** to see only the meetings that are not processed. While some are hidden this way, **Filtered · Show all** over the list shows them all again.
 
-Click a processed meeting to see who spoke and its summary. Double-click it, or click **Open transcript**, for the transcript.
+Click a processed meeting to open it. Its name is at the top, with two tabs under it: **Summary** (who spoke and the summary) and **Transcript**, which also says how many lines are left to check. Click a tab to switch. A meeting you click next opens on the same tab, so you can go down the list reading transcripts. Double-clicking a meeting, or pressing Enter, opens its transcript.
+
+**Focus**, at the top right, hides the calendar and the meetings list to give the meeting the whole window, which helps when checking a long transcript. Click **Show meetings**, or **Meetings** on the left, to bring them back.
 
 ## Delete a meeting
 
