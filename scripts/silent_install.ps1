@@ -5,8 +5,8 @@
 #     scripts\silent_install.cmd -Uninstall    remove the app; recordings, transcripts and settings are kept
 #
 # Options: -Destination <folder> (default %LOCALAPPDATA%\Programs\Afterword), -Log <file> (default
-# %LOCALAPPDATA%\Afterword\install.log), -NoShortcuts (no desktop or Start menu shortcut; for testing, or
-# when another tool makes them).
+# %LOCALAPPDATA%\Afterword\install.log), -NoShortcuts (no desktop or Start menu shortcut, and Afterword is not
+# switched on to start at login until it is first opened; for testing, or when another tool makes them).
 #
 # Run it from an unzipped Afterword-<version> folder, as the person who will use Afterword: it installs
 # into that person's own folders, so Install update from file keeps working as it does after scripts\install.bat.
@@ -280,6 +280,9 @@ try {
     if (-not $NoShortcuts) {
         Invoke-Step "Making the shortcuts" "powershell.exe" @(
             "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $Destination "scripts\make_shortcut.ps1")) $false
+        # Afterword starts in the notification area at every login from the next one on, without being opened
+        # first. Only the first setup for this person switches it on; once it is off in Settings, it stays off.
+        Invoke-Step "Starting Afterword at login" $python @("-X", "utf8", "-m", "app.autostart") $false
     }
 
     # In the person's list of installed apps, where Intune can find it too.

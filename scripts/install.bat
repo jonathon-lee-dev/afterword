@@ -44,6 +44,10 @@ rem Afterword.exe, so Task Manager shows "Afterword" and not "Python". Not worth
 rem setup over either: without it the app runs as plain Python.
 ".venv\Scripts\python.exe" scripts\make_exe.py >nul
 
+rem Start Afterword in the notification area at every login, from the next one on. Only the
+rem first setup switches it on; once it is off in Settings, it stays off. Not worth failing over.
+".venv\Scripts\python.exe" -X utf8 -m app.autostart >nul 2>&1
+
 rem A missing shortcut is not worth failing setup over: "Start Afterword" still works.
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make_shortcut.ps1 >nul
 if errorlevel 1 goto no_shortcut
