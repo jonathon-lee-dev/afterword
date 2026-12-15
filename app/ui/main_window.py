@@ -251,6 +251,18 @@ def restore_returned_meetings(db: Database, meetings_dir: Path) -> list[str]:
     return restored
 
 
+def library_origin(meeting: Meeting, library: dict) -> str | None:
+    """The computer that recorded a meeting from the shared library, if another one did; else None."""
+    known = library.get(meeting.uid) if meeting.uid else None
+    if known is None or known[2]:
+        return None
+    return known[1] or "another computer"
+
+
+def has_sound(meeting: Meeting) -> bool:
+    return any((Path(meeting.folder) / name).is_file() for name in TRACK_FILES.values())
+
+
 def meeting_kind(meeting: Meeting) -> str:
     return MODE_LABELS.get(meeting.mode, "").split(" (")[0]
 
@@ -868,6 +880,7 @@ class MainWindow(QMainWindow):
         hidden_kinds, attention_only = pane.hidden_kinds(), pane.attention_only()
         filtering = bool(query) or self._dates_shown is not None or pane.filtering()
         meetings = self.db.meetings()
+        library = self.db.library_meetings()  # the shared library's meetings (app/library_meetings.py)
         self._meeting_days = {when.date() for when in map(meeting_list.started, meetings) if when}
         groups: dict[str, list] = {}  # by heading, in the order they first come: newest first
         for meeting in meetings:
@@ -910,9 +923,14 @@ class MainWindow(QMainWindow):
             for meeting, status, info, kind, words in rows:
                 item = QListWidgetItem(meeting_label(meeting, status))
                 title, detail = meeting_list.row_text(meeting, info, kind, Path(meeting.folder).name)
+                elsewhere = library_origin(meeting, library)
+                if elsewhere and not has_sound(meeting):
+                    detail = f"{detail} · sound on the server" if detail else "sound on the server"
                 item.setData(Qt.ItemDataRole.UserRole, meeting.id)
                 item.setData(_DETAILS, (title, detail, status, words))
                 hint = STATUS_HINTS.get(status, "")
+                if elsewhere:
+                    hint = f"Recorded on {elsewhere}. {hint}".strip()
                 if status == "server-wait" and self._server_message:
                     hint = f"{hint}\n\n{self._server_message}"
                 if info.subject:
@@ -1243,6 +1261,9 @@ class MainWindow(QMainWindow):
         when = meeting_when(meeting)
         title = info.subject or (f"{kind} meeting" if kind else when)
         details = " · ".join(part for part in (when, kind if info.subject else "", meeting_list.short_length(info.duration)) if part)
+        elsewhere = library_origin(meeting, self.db.library_meetings())
+        if elsewhere:
+            details = f"{details} · recorded on {elsewhere}"
         # Processed before, then processing it again failed: the old transcript is still there, and so is why.
         failed = meeting.status == "failed" and folder != self._processing_folder and folder not in self._queue
         failure = f"Processing it again failed. {last_error(folder)}".strip() if failed else None
@@ -1269,6 +1290,8 @@ class MainWindow(QMainWindow):
             self.open_pending(folder)
             return
         meeting = self._meeting_for(folder)
+        if meeting is not None and self._library_sync is not None and not has_sound(meeting):
+            self._library_sync.want_sound(meeting.uid)  # a meeting from the library: its sound is fetched now
         self.transcript_view.open(folder, meeting.id if meeting else None)
         self._selected_id = meeting.id if meeting else None
         self.refresh_meetings()
@@ -1389,8 +1412,17 @@ class MainWindow(QMainWindow):
         self._library_sync.start()
 
     def _library_changed(self) -> None:
-        """People or voices came from, or went because of, the shared library."""
-        if self._shut or self._stack.currentWidget() is not self.people_view:
+        """People, voices or meetings came from, or went because of, the shared library."""
+        if self._shut:
+            return
+        folders = {meeting.folder for meeting in self.db.meetings()}
+        transcript = self.transcript_view.transcript
+        if self._stack.currentWidget() is self.transcript_view and transcript is not None and str(transcript.folder) not in folders:
+            self.show_record()  # the meeting open here was deleted on another computer
+        elif self._stack.currentWidget() is self.meeting_preview and self._selected_id not in {m.id for m in self.db.meetings()}:
+            self.show_record()
+        self.refresh_meetings()
+        if self._stack.currentWidget() is not self.people_view:
             return  # the People page reads them again when it is next opened
         focus = QApplication.focusWidget()
         if isinstance(focus, QLineEdit) and self.people_view.isAncestorOf(focus):
@@ -1583,6 +1615,16 @@ class MainWindow(QMainWindow):
 
     def reprocess(self, folder: str) -> None:
         """Process a meeting again, for example with the number of speakers now known."""
+        meeting = self._meeting_for(folder)
+        if meeting is not None and not has_sound(meeting) and library_origin(meeting, self.db.library_meetings()):
+            if self._library_sync is not None and meeting.uid:
+                self._library_sync.want_sound(meeting.uid)
+            QMessageBox.information(
+                self, "Process again",
+                "This meeting's recording is not on this computer yet. It is fetched from the processing server when "
+                "the meeting is opened and the server can be reached; then it can be processed again.",
+            )
+            return
         path = Path(folder) / MEETING_JSON
         try:
             meeting = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}

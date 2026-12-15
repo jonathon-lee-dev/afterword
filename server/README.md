@@ -110,7 +110,7 @@ All are environment variables (`docker run -e NAME=value`).
 
 Off unless you switch it on with `AFTERWORD_SERVER_LIBRARY=on`. The design is in [docs/shared-library-design.md](../docs/shared-library-design.md).
 
-**The laptops share people and voices only, so far.** A laptop takes part once its user ticks *Share people and voices with the other computers that use this server* under Settings, Processing server (off to begin with). Meetings are not shared yet: that comes in a later version.
+**The laptops take part once their users choose to.** Under Settings, Processing server, *Share people and voices with the other computers that use this server* shares people and voiceprints, and *Share meetings too* shares processed meetings, recordings included. Both are off to begin with.
 
 With a shared library, the server keeps meetings, people and voiceprints so that every laptop shows the same meetings and recognises the same voices. This changes what the server keeps:
 

@@ -2260,3 +2260,23 @@ def test_sharing_people_runs_in_step_from_the_window_and_stops_with_it(window, q
     window.shut_down()
     thread.join(10)
     assert not thread.is_alive()
+
+def test_a_meeting_from_another_computer_says_where_it_was_recorded_and_where_its_sound_is(window, tmp_path):
+    from app.store.ids import MEETING, new_uid
+    from app.ui.main_window import _DETAILS, has_sound, library_origin
+
+    folder = tmp_path / "meetings" / "2026-12-15_093000"
+    folder.mkdir(parents=True)
+    (folder / "transcript.json").write_text('{"speakers": [], "turns": []}', encoding="utf-8")
+    uid = new_uid(MEETING)
+    window.db.add_meeting(folder, "2026-12-15T09:30:00+11:00", "board-room", "done", uid=uid)
+    meeting = next(m for m in window.db.meetings() if m.uid == uid)
+    assert library_origin(meeting, window.db.library_meetings()) is None  # this computer's own
+    window.db.set_library_meeting(uid, sent="[]", device="Laptop B", ours=False)
+    assert library_origin(meeting, window.db.library_meetings()) == "Laptop B" and not has_sound(meeting)
+    window.refresh_meetings()
+    rows = [window._list.item(i) for i in range(window._list.count())]
+    row = next(item for item in rows if item.data(Qt.ItemDataRole.UserRole) == meeting.id)
+    assert "sound on the server" in row.data(_DETAILS)[1] and "Recorded on Laptop B" in row.toolTip()
+    window.db.set_library_meeting(uid, ours=True)
+    assert library_origin(meeting, window.db.library_meetings()) is None

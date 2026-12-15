@@ -252,3 +252,35 @@ def test_sharing_people_is_off_until_ticked_and_confirmed_once(qapp, db, data, m
     again._library.setChecked(False)
     again.accept()
     assert not library_sync.is_on(db)
+
+def test_sharing_meetings_needs_people_shared_and_is_confirmed_once_with_what_it_sends(qapp, db, data, monkeypatch):
+    from app import library_meetings, library_sync
+
+    dialog = SettingsDialog(db)
+    assert not dialog._library_meetings.isChecked() and not dialog._library_meetings.isEnabled()
+    dialog._library.setChecked(True)
+    assert dialog._library_meetings.isEnabled()
+    dialog._library_meetings.setChecked(True)
+    dialog._server_address.setText("https://afterword.example.org")
+    dialog._server_key.setText("aw_test")
+    monkeypatch.setattr(library_meetings, "upload_size", lambda db: (3, 250 * 1024**2))
+    asked = []
+    replies = iter([QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No])
+
+    def question(parent, title, text, buttons=None, default=None):
+        asked.append(text)
+        return next(replies)
+
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(question))
+    dialog.accept()  # yes to people, no to meetings
+    assert asked[1].startswith("Send the 3 processed meetings on this laptop (250 MB, recordings included)")
+    assert not dialog._library_meetings.isChecked() and dialog.result() == 0
+    _answer(monkeypatch, QMessageBox.StandardButton.Yes, asked)
+    dialog._library_meetings.setChecked(True)
+    dialog.accept()
+    assert library_sync.meetings_on(db)
+    asked.clear()
+    again = SettingsDialog(db)
+    again._library.setChecked(False)  # no sharing of people: no sharing of meetings either
+    again.accept()
+    assert asked == [] and not library_sync.is_on(db) and not library_sync.meetings_on(db)
