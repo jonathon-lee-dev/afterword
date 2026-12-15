@@ -84,6 +84,7 @@ def window(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(record_module, "input_devices", lambda: [Device("Laptop mic", True), Device("Table mic", False)])
     monkeypatch.setattr(record_module, "system_capture", _FakeSystem)
     monkeypatch.setattr(record_module, "MicSource", _FakeSource)
+    monkeypatch.setattr(record_module, "rescan_microphones", lambda: True)  # no real sound system restarted
     monkeypatch.setattr(record_module, "live_feed", lambda db, folder, mode, engine="parakeet": None)  # no live worker in these tests
     monkeypatch.setattr(people_module, "input_devices", lambda: [Device("Laptop mic", True), Device("Table mic", False)])
     monkeypatch.setattr(people_module, "MicSource", _FakeSource)
@@ -817,6 +818,106 @@ def test_quit_asks_while_a_meeting_is_processing_then_stops_everything(window, t
     window.shut_down()  # once only, also when the app's own quit signal follows
     assert stopped == [1]
 
+
+def test_quitting_while_recording_finishes_the_recording_without_calling_it_interrupted(window, monkeypatch):
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    monkeypatch.setattr(main_module.QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+    window.record_view.start()
+    folder = window.db.meetings()[0].folder
+    assert window._confirm_quit()
+    assert not window.record_view.is_recording
+    meeting = window.db.meetings()[0]
+    assert meeting.status == "recorded" and main_module.meeting_status(meeting) != "interrupted"
+    assert json.loads(Path(folder, "meeting.json").read_text(encoding="utf-8"))["duration"] is not None
+
+
+def test_windows_ending_the_session_stops_the_recording_properly(window, monkeypatch):
+    """A restart for Windows updates mid-meeting: shut_down (the app's quit signal) stops the recording, so
+    its files are finished and its length written, instead of the writers dying with the sound still queued."""
+    processed = []
+    monkeypatch.setattr(window, "process", processed.append)
+    window.record_view.start()
+    folder = window.db.meetings()[0].folder
+    window.shut_down()
+    assert not window.record_view.is_recording and processed == []  # not processed while the app closes
+    assert json.loads(Path(folder, "meeting.json").read_text(encoding="utf-8"))["duration"] is not None
+
+
+def test_a_double_click_on_record_or_stop_counts_once(window, monkeypatch):
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    view = window.record_view
+    view._toggle()
+    view._toggle()  # the second click of a double-click
+    assert view.is_recording and len(window.db.meetings()) == 1
+    view._last_press -= 2  # a moment later: a real second press
+    view._toggle()
+    view._toggle()
+    assert not view.is_recording and len(window.db.meetings()) == 1
+
+
+def test_recording_uses_the_windows_default_unless_a_device_was_picked(window, monkeypatch):
+    """A headset plugged in for a call, and made the Windows default, is what a recording uses: the device
+    used last time no longer wins over it. A device the user picks is remembered."""
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    view = window.record_view
+    window.db.set_setting("mic_device.own-laptop", "Table mic")  # saved by an older version: not a choice
+    window.db.set_setting("output_device", "Headset")
+    plugged = [Device("Laptop mic", False), Device("Table mic", False), Device("USB headset", True)]
+    monkeypatch.setattr(record_module, "input_devices", lambda: plugged)
+    monkeypatch.setattr(_FakeSystem, "output_devices", staticmethod(lambda: [Device("Speakers", False), Device("USB headset", True)]))
+    view.start()
+    folder = window.db.meetings()[0].folder
+    view.stop()
+    assert json.loads(Path(folder, "meeting.json").read_text(encoding="utf-8"))["devices"] == {"mic": "USB headset", "system": "USB headset"}
+
+    view._mic.activated.emit(1)  # the user picks the table microphone
+    assert window.db.get_setting("mic_choice.own-laptop") == "Table mic"
+    view._last_press -= 2
+    view.start()
+    assert view._recorder.devices["mic"] == "Table mic"
+    view._last_press -= 2
+    view.stop()
+    view._mic.activated.emit(2)  # picking the one marked "(default)" means "follow the default"
+    assert window.db.get_setting("mic_choice.own-laptop") == ""
+
+
+def test_a_calendar_note_stays_in_view_while_recording(window, monkeypatch):
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    view = window.record_view
+    view.start()
+    view._calendar_answered(record_module.CalendarError("Sign in to Microsoft 365 again in Settings."))
+    view._tick()
+    view._tick()
+    assert "Sign in to Microsoft 365 again" in view._status.text()
+    view.stop()
+
+
+def test_a_meeting_whose_details_cannot_be_written_at_stop_still_stops(window, monkeypatch):
+    processed = []
+    monkeypatch.setattr(window, "process", processed.append)
+    view = window.record_view
+    view.start()
+
+    def disk_full(**details):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(view, "_write_meeting", disk_full)
+    view.stop()
+    assert not view.is_recording and view._button.text() == "Record" and len(processed) == 1
+    assert "No space left" in view._status.text()
+
+
+def test_no_computer_sound_in_a_call_is_also_said_by_the_clock(window, monkeypatch):
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    said = []
+    window.record_view.recording_problem.connect(said.append)
+    view = window.record_view
+    view.start()
+    monkeypatch.setattr(view._recorder, "silent_seconds", lambda track: 45.0)
+    view._tick()
+    view._tick()
+    assert len(said) == 1 and "No sound from" in said[0]
+    view.stop()
 
 def test_without_an_icon_closing_the_window_still_asks_and_ends_the_app(window, monkeypatch):
     monkeypatch.setattr(window, "process", lambda folder: None)
