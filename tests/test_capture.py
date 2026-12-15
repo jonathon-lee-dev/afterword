@@ -274,3 +274,19 @@ def test_microphone_check_verdicts():
     assert assess(np.clip(_speech(1.5, 0.001), -1, 1), RATE).verdict == "clipping"
     assert assess(_speech(0.05, 0.03), RATE).verdict == "noisy"
     assert assess(np.zeros(RATE, dtype=np.float32), RATE).verdict == "silent"
+
+
+def test_the_microphone_list_is_read_afresh_only_while_no_microphone_is_open(monkeypatch):
+    """PortAudio lists the devices once, when it starts. Restarting it shows a headset plugged in since, but
+    must never happen under an open stream (a recording, a check, a voice sample)."""
+    import sounddevice as sd
+
+    from app.capture import mic
+
+    restarted = []
+    monkeypatch.setattr(sd, "_terminate", lambda: restarted.append("stop"))
+    monkeypatch.setattr(sd, "_initialize", lambda: restarted.append("start"))
+    monkeypatch.setattr(mic, "_open_streams", 1)
+    assert not mic.rescan() and restarted == []
+    monkeypatch.setattr(mic, "_open_streams", 0)
+    assert mic.rescan() and restarted == ["stop", "start"]

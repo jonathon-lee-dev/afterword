@@ -57,6 +57,7 @@ It also appears as **Afterword** in Task Manager's **Startup apps** list, where 
 2. Choose the **Microphone**. In the board room, pick the table microphone here.
 3. Click **Check microphone** and talk for five seconds as you would in the meeting. It tells you if the sound is too quiet, too loud or too noisy.
 4. For a Teams call, check **Computer sound from**. It must be the device you hear Teams through. If you use a headset, pick the headset.
+   Until you pick a device, the app uses whichever one Windows has as its default when recording starts, so a headset that Windows switches to when you plug it in is the one recorded. Picking the device marked *(default)* goes back to that.
 5. Optional: type the attendees' names, one per line. They become one-click choices later.
 6. Click **Record**. Recording starts at once.
 7. Leave the app running during the meeting. The clock counts up, and the two level traces above it should move when people talk. **Live notes** under the form show what has been said so far. The words appear a little after they are said, a few sentences at a time, and the note above them says how far behind they are. They are a draft: who said what can still change, and names are added after the meeting.
@@ -283,7 +284,7 @@ Each meeting has its own folder under `meetings`. To delete a meeting, use **Del
 | Afterword no longer starts when you log in | If the `Afterword` folder was moved, make the desktop shortcut again (the row above) and open Afterword once: it updates the login start by itself. Otherwise, check that **Afterword** is turned on in Task Manager's **Startup apps** list. |
 | The window does not appear, and the icon by the clock is missing | The icon may be in the hidden area behind the **^** arrow by the clock. Click it there. |
 | The computer sound bar never moves in a Teams call | **Computer sound from** is the wrong device. Stop, pick the device you hear Teams through, and record again. |
-| Your microphone is not in the list | Plug it in, quit the app (right-click its icon by the clock, **Quit Afterword**) and start it again. |
+| Your microphone is not in the list | Plug it in, then open **New recording** again: the list is read afresh each time, and when recording starts. If it is still missing, quit the app (right-click its icon by the clock, **Quit Afterword**) and start it again. |
 | Remote people's words also appear under your name | The microphone is picking up the laptop speakers. The app removes most of this, but a headset avoids it. |
 | One person shows up as two or three voices | Click **Accept all suggestions** if the extra voices are flagged "Sounds like …?". Otherwise click **Same person as…** on one of them, or click **Process again** and enter the number of speakers. |
 | "Processing failed" | The recording is kept. Click the meeting in the list to try again. |
