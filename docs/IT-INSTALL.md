@@ -12,7 +12,7 @@ Afterword records meetings on each person's computer, so every computer that rec
 - **Afterword goes into `%LOCALAPPDATA%\Programs\Afterword`.** Python and the tool that installs it ([uv](https://docs.astral.sh/uv/)) go into the person's profile, as the manual setup puts them. Shortcuts go on their desktop and in their Start menu.
 - **It appears in the person's installed apps list** (Settings, Apps) as Afterword, with its version, and can be removed from there.
 - **Each person keeps their recordings, transcripts and settings** in `%LOCALAPPDATA%\Afterword`. Nothing goes to a shared folder.
-- **Updates.** Each person can update their own copy from the new version's zip, with **Install update from file…** in Afterword's Settings, then **Restart to update**. IT doesn't have to push each new version. If you do push a newer version, the script updates the copy that's there. It never replaces a newer copy with an older one.
+- **Updates.** Each person can update their own copy from the new version's zip, with **Install update from file…** in Afterword's Settings, then **Restart to update**. Each version comes as a full zip (about 32 MB) and an update-only zip (about 2 MB) that leaves out the speaker-separation model. The update-only zip works only over an installed copy. The silent install takes either, but a first install needs the full zip. IT doesn't have to push each new version. If you do push a newer version, the script updates the copy that's there. It never replaces a newer copy with an older one.
 
 ## What each computer needs
 

@@ -234,9 +234,9 @@ Click **Settings** at the bottom of the bar down the left edge.
 
 ## Update Afterword
 
-A new version comes as a file named `Afterword-<version>.zip` (about 35 MB), from whoever supports Afterword. Afterword never looks for new versions online.
+A new version comes as a file from whoever supports Afterword: usually `Afterword-<version>-update.zip` (about 2 MB), or the full `Afterword-<version>.zip` (about 32 MB). Either works. The update file leaves out the speaker-separation model and keeps the one already installed. Afterword never looks for new versions online.
 
-1. Save the zip somewhere on your computer, such as `Downloads`. If you were also sent `Afterword-<version>.zip.sha256`, save it beside the zip: Afterword then checks the zip against it. Do not unzip it.
+1. Save the zip somewhere on your computer, such as `Downloads`. If you were also sent its `.sha256` file, save it beside the zip: Afterword then checks the zip against it. Do not unzip it.
 2. Open **Settings**, and on the **General** page click **Install update from file…**. Choose the zip.
 3. Afterword checks that the file is a newer version of Afterword, then says it is ready to install. Click **Restart to update**. Any changes you made in Settings are saved first.
 4. Afterword closes, and a small **Updating Afterword** window shows what it is doing. Leave it to finish. It usually takes a minute or two, longer if the new version needs a new speech model.
@@ -245,7 +245,8 @@ A new version comes as a file named `Afterword-<version>.zip` (about 35 MB), fro
 Your recordings, transcripts, saved voices and settings are kept, because they are stored apart from the app (see [Where your files are](#where-your-files-are)). The first time the new version starts, it may update how they are stored. It saves a copy of the old data first, as `app-layout-1.db` (the number varies) in the same folder. The copy is deleted after 30 days, or as soon as you delete someone's voice, since it holds the voiceprints too.
 
 - **Restart to update** waits while a meeting is being recorded or processed: click it again once that has finished.
-- Afterword refuses a file that is not an Afterword update, is the version you already have or an older one, or does not match its `.sha256` file. The message says which.
+- Afterword refuses a file that is not an Afterword update, is the version you already have or an older one, or does not match its `.sha256` file. It refuses an update file when the new version needs a different speaker-separation model: then ask for the full zip. The message says which.
+- For a first install, use the full zip. The update file has no model to install.
 - If anything goes wrong during the update, Afterword puts the version you had back and opens it, with a message saying what happened. The details are in `update\update.log` in [your data folder](#where-your-files-are).
 
 ### Updating by hand
@@ -253,7 +254,7 @@ Your recordings, transcripts, saved voices and settings are kept, because they a
 Afterword updates itself only on Windows, and only in a folder set up with `install`. If it cannot, **Install update from file…** says why. Older versions, which have **Check for updates** instead, are also updated this way. Then:
 
 1. Quit Afterword: right-click its icon by the clock and choose **Quit Afterword**. Closing the window is not enough, because the app keeps running there. If a meeting is being processed, let it finish first.
-2. Open the `Afterword-<version>.zip` you were sent, then open the `Afterword-<version>` folder inside it.
+2. Open the zip you were sent (the full one or the update file), then open the `Afterword-<version>` folder inside it.
 3. Select everything in that folder (Ctrl+A) and drag it into your existing `Afterword` folder. When Windows asks, choose **Replace the files in the destination**.
 4. In your `Afterword` folder, open `scripts` and double-click `install`. It takes a minute or two, longer if the new version needs a new download.
 5. Start Afterword as usual.
