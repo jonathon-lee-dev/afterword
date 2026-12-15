@@ -22,6 +22,19 @@ from .types import Word
 
 STREAMING_DIR = "nemotron-speech-streaming-en-0.6b-560ms-int8"
 
+# Other streaming models tried (benchmarks), chosen with AFTERWORD_STREAMING_MODEL: folder, file stem, threads.
+# Kroko (Banafo's community English zipformer) costs a tenth of the work for about the quick draft's
+# accuracy, but its licence is CC-BY-SA, described for hobby, research and free tiers.
+_MODELS = {
+    "nemotron": (STREAMING_DIR, ".int8.onnx", None),
+    "kroko": ("kroko-streaming-zipformer-en-2025-08-06", ".onnx", 1),
+}
+
+
+def _chosen() -> tuple[str, str, int | None]:
+    return _MODELS.get(os.environ.get("AFTERWORD_STREAMING_MODEL", "nemotron"), _MODELS["nemotron"])
+
+
 # A stream is begun again in the first pause of this long once it has heard this much, so its words stay
 # few, given the last few seconds of sound again first. One stream for a whole meeting gave the fewest
 # wrong words, but its punctuation fades; one begun again cold at every pause lost its first word or two.
@@ -50,12 +63,11 @@ GATE_MIN_RMS = 1e-4
 GATE_FLOOR_SECONDS = 30.0
 _FRAME = MODEL_SAMPLE_RATE // 10
 
-_FILES = ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")
-
 
 def available(models_dir: Path) -> bool:
-    folder = models_dir / STREAMING_DIR
-    if not all((folder / name).is_file() for name in _FILES):
+    name, stem, _ = _chosen()
+    files = [f"{part}{stem}" for part in ("encoder", "decoder", "joiner")] + ["tokens.txt"]
+    if not all((models_dir / name / file).is_file() for file in files):
         return False
     try:
         import sherpa_onnx  # noqa: F401
@@ -70,13 +82,14 @@ class StreamingModel:
     def __init__(self, models_dir: Path, threads: int):
         import sherpa_onnx
 
-        folder = models_dir / STREAMING_DIR
+        name, stem, own_threads = _chosen()
+        folder = models_dir / name
         self._recognizer = sherpa_onnx.OnlineRecognizer.from_transducer(
             tokens=str(folder / "tokens.txt"),
-            encoder=str(folder / "encoder.int8.onnx"),
-            decoder=str(folder / "decoder.int8.onnx"),
-            joiner=str(folder / "joiner.int8.onnx"),
-            num_threads=threads,
+            encoder=str(folder / f"encoder{stem}"),
+            decoder=str(folder / f"decoder{stem}"),
+            joiner=str(folder / f"joiner{stem}"),
+            num_threads=own_threads or threads,
             sample_rate=MODEL_SAMPLE_RATE,
             decoding_method="greedy_search",
             enable_endpoint_detection=False,  # streams are begun again here, warm (StreamingTrack._new_stream)
