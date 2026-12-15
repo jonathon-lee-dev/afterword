@@ -2,7 +2,7 @@
 
 Afterword records a meeting on your laptop and turns it into a transcript of who said what. Everything stays on the laptop: nothing joins the call and nothing is uploaded, unless you switch on the optional [summaries and word corrections by AI](#summaries-and-word-corrections-by-ai-optional).
 
-This guide is for Windows 10 or 11. A Mac version exists but has not been tested yet; see [Mac](#mac-not-tested-yet) at the end.
+This guide is for Windows 10 or 11. A Mac version exists but has not been tested yet; see [Mac](#mac-not-tested-yet) at the end. IT staff installing it on many computers at once: see [IT-INSTALL.md](IT-INSTALL.md).
 
 ## What you need
 
