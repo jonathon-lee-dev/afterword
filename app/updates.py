@@ -1,18 +1,17 @@
-"""Check GitHub for a newer version of Afterword, download it and install it, only when the user asks.
+"""Install a newer version of Afterword from its zip file, which whoever supports Afterword sends the user.
 
-New versions are published on the repository's Releases page by scripts/package.ps1 -Publish, each
-tagged with its version, such as v0.2.7, with the zip as its one file. "Check for updates" in Settings
-asks GitHub for the latest release and compares its version with this one. The request carries nothing
-about the user or their meetings.
+Afterword never looks for new versions online. A new version is the zip scripts/package.ps1 makes,
+Afterword-<version>.zip, with its checksum beside it as Afterword-<version>.zip.sha256. In Settings,
+"Install update from file" lets the user choose the zip. prepare() checks that it holds a newer version of
+Afterword (and matches its checksum file, if that is beside it), then copies it into the app's data folder,
+so the user's own file is left alone.
 
-When there is a newer version, the zip is downloaded into the app's data folder and checked against the
-SHA-256 checksum GitHub publishes for it, so a damaged or altered download is never installed. "Restart
-to update" then starts app/update_runner.py, which waits for Afterword to close, puts the new files in
-place, runs the same steps as scripts/install.bat, and starts Afterword again; if any step fails it puts
-the old version back. The runner tells the next start how it went (take_result).
+"Restart to update" then starts app/update_runner.py, which waits for Afterword to close, puts the new
+files in place, runs the same steps as scripts/install.bat, and starts Afterword again; if any step fails it
+puts the old version back. The runner tells the next start how it went (take_result).
 
 Only an installed copy on Windows updates itself (install_problem). Elsewhere, and in a developer's git
-checkout, the check offers the download page instead, and the user follows docs/INSTALL.md.
+checkout, the user follows "Updating by hand" in docs/INSTALL.md.
 """
 
 import hashlib
@@ -22,137 +21,38 @@ import re
 import shutil
 import subprocess
 import sys
-import urllib.error
-import urllib.request
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
 from app import __version__
 from app.store.paths import REPO_ROOT, app_data_dir
 
-REPOSITORY = "jonathon-lee-dev/afterword"
-LATEST_RELEASE_API = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
-RELEASES_PAGE = f"https://github.com/{REPOSITORY}/releases/latest"
-TIMEOUT_SECONDS = 15
-USER_AGENT = "Afterword-update-check"
-
-UPDATE_DIR = "update"  # in the app's data folder: the downloaded zip, the runner and its log
+UPDATE_DIR = "update"  # in the app's data folder: the chosen zip, the runner and its log
 RESULT_FILE = "update-result.json"  # in the app's data folder: how the last update went, read at the next start
 RUNNER = Path(__file__).with_name("update_runner.py")
+CHECKSUM = ".sha256"  # scripts/package.ps1 writes the zip's SHA-256 beside it, in a file named after it plus this
 CHUNK = 1 << 20
+# The version names files on disk, so it must be plain: digits, letters, dots and dashes.
+PLAIN_VERSION = r"[0-9][0-9A-Za-z.\-]{0,40}"
+# The files every version's zip holds, inside its Afterword-<version> folder.
+NEEDED = ("app/__init__.py", "pyproject.toml", ".afterword-files")
+NOT_AFTERWORD = "This file is not an Afterword update. Choose the Afterword-<version>.zip file you were sent."
 
 
 def zip_name(version: str) -> str:
-    """The release's file, as scripts/package.ps1 names it."""
+    """The new version's file, as scripts/package.ps1 names it."""
     return f"Afterword-{version}.zip"
 
 
-@dataclass(frozen=True)
-class Download:
-    """The release's zip: where to get it, its size in bytes, and its SHA-256 checksum in hex."""
-
-    url: str
-    size: int
-    sha256: str
-
-
-@dataclass(frozen=True)
-class UpdateCheck:
-    """What the check found: `latest` is None when nothing has been published yet. `download` is None
-    when the release has no zip with a checksum to check it against: then only the page is offered."""
-
-    installed: str
-    latest: str | None = None
-    page: str = RELEASES_PAGE
-    download: Download | None = None
-
-    @property
-    def newer_available(self) -> bool:
-        return self.latest is not None and version_key(self.latest) > version_key(self.installed)
-
-
-class UpdateCheckError(Exception):
-    """GitHub could not be asked: the message says why, in words for the user."""
-
-
 class UpdateError(Exception):
-    """The update could not be downloaded or started: the message says why, in words for the user."""
-
-
-class DownloadCancelled(Exception):
-    """The download was stopped because Settings closed."""
+    """The update could not be prepared or started: the message says why, in words for the user."""
 
 
 def version_key(version: str) -> tuple[int, ...]:
     """'v0.2.10' -> (0, 2, 10), so versions compare as numbers and 0.2.10 comes after 0.2.9.
-    Each number is cut to 9 digits, so no tag, however long, can stop the comparison."""
+    Each number is cut to 9 digits, so no version, however long, can stop the comparison."""
     return tuple(int(number[:9]) for number in re.findall(r"\d+", version))
-
-
-def release_page(url) -> str:
-    """The page to open for a new version: the one GitHub names, if it is this repository's own release
-    page, and otherwise the Releases page. Only a page under the repository is ever opened."""
-    if isinstance(url, str) and url.startswith(f"https://github.com/{REPOSITORY}/releases/"):
-        return url
-    return RELEASES_PAGE
-
-
-def _fetch_latest() -> dict | None:
-    request = urllib.request.Request(
-        LATEST_RELEASE_API,
-        headers={"Accept": "application/vnd.github+json", "User-Agent": USER_AGENT},
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-            return json.load(response)
-    except urllib.error.HTTPError as error:
-        if error.code == 404:  # the repository has no published release yet
-            return None
-        raise UpdateCheckError(f"GitHub did not answer the check (error {error.code}). Try again later.") from error
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
-        raise UpdateCheckError(
-            "Could not reach GitHub. Check the internet connection and try again. "
-            "An office network may block it."
-        ) from error
-    except ValueError as error:
-        raise UpdateCheckError("GitHub's answer could not be read. Try again later.") from error
-
-
-def _download_of(release: dict, version: str) -> Download | None:
-    """The release's zip for `version`, if it has one with a SHA-256 checksum (GitHub's `digest`), from this
-    repository's own releases. The version names files on disk, so it must be plain: digits, letters, dots."""
-    if not re.fullmatch(r"[0-9][0-9A-Za-z.\-]{0,40}", version):
-        return None
-    assets = release.get("assets")
-    for asset in assets if isinstance(assets, list) else []:
-        if not isinstance(asset, dict) or asset.get("name") != zip_name(version):
-            continue
-        digest, url, size = asset.get("digest"), asset.get("browser_download_url"), asset.get("size")
-        if (
-            isinstance(digest, str)
-            and re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest)
-            and isinstance(url, str)
-            and url.startswith(f"https://github.com/{REPOSITORY}/releases/download/")
-        ):
-            return Download(url, size if isinstance(size, int) and size > 0 else 0, digest[7:].lower())
-    return None
-
-
-def check(installed: str = __version__, fetch=_fetch_latest) -> UpdateCheck:
-    """Ask GitHub for the latest published version. Raises UpdateCheckError when it cannot."""
-    release = fetch()
-    if not release:
-        return UpdateCheck(installed)
-    if not isinstance(release, dict):
-        raise UpdateCheckError("GitHub's answer could not be read. Try again later.")
-    tag = release.get("tag_name")
-    latest = (tag if isinstance(tag, str) else "").lstrip("v") or None
-    return UpdateCheck(
-        installed,
-        latest,
-        release_page(release.get("html_url")),
-        _download_of(release, latest) if latest else None,
-    )
 
 
 # Can this copy update itself?
@@ -178,15 +78,18 @@ def find_uv() -> list[str] | None:
     return [str(installed)] if installed.is_file() else None
 
 
+BY_HAND = 'To update, follow "Updating by hand" in docs\\INSTALL.md in Afterword\'s folder.'
+
+
 def install_problem(root: Path = REPO_ROOT, platform: str = sys.platform, uv=find_uv) -> str | None:
     """Why this copy cannot update itself, in words for the user, or None when it can."""
     if platform != "win32":
-        return "On this computer Afterword does not update itself yet. Download the new version from its page."
+        return f"On this computer Afterword does not update itself yet. {BY_HAND}"
     if (root / ".git").exists():
         return "This is a developer's copy of Afterword, kept up to date with git, so it does not update itself."
     home = venv_home(root)
     if home is None or not (home / "pythonw.exe").is_file() or not (root / ".venv" / "Scripts" / "python.exe").is_file():
-        return "Afterword was not set up by scripts\\install, so it cannot update itself. Download the new version from its page."
+        return f"Afterword was not set up by scripts\\install, so it cannot update itself. {BY_HAND}"
     if uv() is None:
         return "uv, the tool that installs Afterword's libraries, was not found. Run install in Afterword's scripts folder once, then try again."
     probe = root / ".update-write-check"
@@ -198,7 +101,7 @@ def install_problem(root: Path = REPO_ROOT, platform: str = sys.platform, uv=fin
     return None
 
 
-# Download
+# The chosen zip
 
 
 def _sha256(path: Path) -> str:
@@ -209,59 +112,123 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def download(
-    found: UpdateCheck,
-    folder: Path | None = None,
-    progress=lambda done, total: None,
-    cancelled=lambda: False,
-    opener=urllib.request.urlopen,
-) -> Path:
-    """Download the newer version's zip into `folder`, check its checksum, and return where it is.
+@dataclass(frozen=True)
+class Release:
+    """What a version's zip holds: its version, its files, the files that version has (.afterword-files, which
+    in an update-only zip also lists the files left out), and the model hashes it was tested with."""
 
-    A zip already downloaded and checked is used again. Older downloads are deleted. Raises UpdateError
-    when it cannot be downloaded or does not match, and DownloadCancelled when `cancelled()` turns true.
-    """
-    if found.download is None or not found.latest:
-        raise UpdateError("This version has no download to install. Download it from its page instead.")
-    wanted = found.download
-    folder = folder or app_data_dir() / UPDATE_DIR
-    folder.mkdir(parents=True, exist_ok=True)
-    target = folder / zip_name(found.latest)
-    for old in folder.glob("Afterword-*.zip*"):
-        if old != target:
-            old.unlink(missing_ok=True)
-    if target.is_file() and _sha256(target) == wanted.sha256:
-        return target
-    partial = target.with_name(target.name + ".partial")
-    request = urllib.request.Request(wanted.url, headers={"User-Agent": USER_AGENT})
-    digest = hashlib.sha256()
+    version: str
+    files: frozenset[str]
+    listed: frozenset[str]
+    model_hashes: dict
+
+    @property
+    def left_out(self) -> list[str]:
+        """The files an update-only zip leaves out, which the installed copy must already have."""
+        return sorted(self.listed - self.files)
+
+
+def read_release(path: Path) -> Release:
+    """Read the zip at `path`, checked as app/update_runner.py checks it before installing: one
+    Afterword-<version> folder, holding the files every version has, and a pyproject.toml of that version.
+    Raises UpdateError when it is not such a zip."""
     try:
-        with opener(request, timeout=TIMEOUT_SECONDS) as response, partial.open("wb") as file:
-            total = int(response.headers.get("Content-Length") or wanted.size or 0)
-            done = 0
-            while block := response.read(CHUNK):
-                if cancelled():
-                    raise DownloadCancelled
-                file.write(block)
-                digest.update(block)
-                done += len(block)
-                progress(done, total)
-    except DownloadCancelled:
+        with zipfile.ZipFile(path) as archive:
+            names = set(archive.namelist())
+            folders = {name.split("/", 1)[0] for name in names}
+            found = re.fullmatch(rf"Afterword-({PLAIN_VERSION})", folders.pop()) if len(folders) == 1 else None
+            if not found or any(f"{found.group(0)}/{name}" not in names for name in NEEDED):
+                raise UpdateError(NOT_AFTERWORD)
+            prefix = found.group(0) + "/"
+            project = archive.read(prefix + "pyproject.toml").decode("utf-8", "replace")
+            listed = archive.read(prefix + ".afterword-files").decode("utf-8", "replace").splitlines()
+            hashes_name = prefix + "scripts/model_hashes.json"
+            hashes = json.loads(archive.read(hashes_name)) if hashes_name in names else {}
+    except (zipfile.BadZipFile, OSError, ValueError) as error:
+        raise UpdateError(NOT_AFTERWORD) from error
+    version = found.group(1)
+    if f'\nversion = "{version}"' not in "\n" + project:
+        raise UpdateError(NOT_AFTERWORD)
+    files = frozenset(name[len(prefix):] for name in names if name.startswith(prefix) and not name.endswith("/"))
+    listed_files = frozenset(line.strip() for line in listed if line.strip()) | files
+    return Release(version, files, listed_files, hashes if isinstance(hashes, dict) else {})
+
+
+def version_in(path: Path) -> str:
+    """The version of Afterword the zip at `path` holds. Raises UpdateError when it is not such a zip."""
+    return read_release(path).version
+
+
+def _left_out_problem(release: Release, root: Path) -> str | None:
+    """Why this copy cannot take an update-only zip, or None. The files it leaves out must be in Afterword's
+    folder already, and a model file must be the one the new version was tested with."""
+    for name in release.left_out:
+        path = root / name
+        if not path.is_file():
+            return (
+                f"This update-only file needs {name} in Afterword's folder, and it is not there. Ask for the full "
+                f"Afterword-{release.version}.zip instead."
+            )
+        if name.startswith("models/") and release.model_hashes.get(name[len("models/"):]) != _sha256(path):
+            return (
+                f"Afterword {release.version} needs a different speaker-separation model, which an update-only file "
+                f"does not carry. Ask for the full Afterword-{release.version}.zip instead."
+            )
+    return None
+
+
+def _published_checksum(source: Path) -> str | None:
+    """The SHA-256 in the checksum file beside `source`, if there is one ("<hex>  <name>", as package.ps1 writes it)."""
+    try:
+        text = source.with_name(source.name + CHECKSUM).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    found = re.match(r"\s*([0-9a-fA-F]{64})\b", text)
+    return found.group(1).lower() if found else ""
+
+
+def prepare(source: Path, installed: str = __version__, folder: Path | None = None, root: Path = REPO_ROOT) -> tuple[Path, str]:
+    """Check the zip the user chose and copy it into `folder` (the data folder's update folder) as
+    Afterword-<version>.zip, ready for Restart to update. Returns the copy and its version.
+
+    The copy is what is checked, so the file installed is the file checked. Raises UpdateError when the zip
+    is not an Afterword update, does not match its checksum file, is not newer than `installed`, or is an
+    update-only zip that leaves out files this copy (in `root`) does not have as the new version needs them.
+    """
+    folder = folder or app_data_dir() / UPDATE_DIR
+    partial = folder / "Afterword-chosen.zip.partial"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, partial)
+    except OSError as error:
         partial.unlink(missing_ok=True)
-        raise
-    except urllib.error.HTTPError as error:
+        raise UpdateError(f"The file could not be read ({error}).") from error
+    try:
+        release = read_release(partial)
+        version = release.version
+        wanted = _published_checksum(source)
+        if wanted is not None and _sha256(partial) != wanted:
+            raise UpdateError(
+                f"{source.name} does not match its checksum file, {source.name}{CHECKSUM}, so it may be damaged "
+                "or altered. Ask for it again."
+            )
+        if version_key(version) == version_key(installed):
+            raise UpdateError(f"This is Afterword {version}, the version already installed.")
+        if version_key(version) < version_key(installed):
+            raise UpdateError(f"This is Afterword {version}, older than this one ({installed}), so it was not installed.")
+        problem = _left_out_problem(release, root)
+        if problem:
+            raise UpdateError(problem)
+        target = folder / zip_name(version)
+        for old in folder.glob("Afterword-*.zip*"):
+            if old != partial:
+                old.unlink(missing_ok=True)  # an earlier choice, or an older download
+        partial.replace(target)
+    except OSError as error:
+        raise UpdateError(f"The file could not be made ready to install ({error}).") from error
+    finally:
         partial.unlink(missing_ok=True)
-        raise UpdateError(f"GitHub did not send the new version (error {error.code}). Try again later.") from error
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
-        partial.unlink(missing_ok=True)
-        raise UpdateError(
-            "The download stopped. Check the internet connection and try again. An office network may block it."
-        ) from error
-    if digest.hexdigest() != wanted.sha256:
-        partial.unlink(missing_ok=True)
-        raise UpdateError("The download did not match the checksum GitHub published for it, so it was deleted. Try again.")
-    partial.replace(target)
-    return target
+    return target, version
 
 
 # Install

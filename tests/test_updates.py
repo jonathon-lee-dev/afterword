@@ -1,11 +1,11 @@
-"""Checking GitHub for a newer version, downloading and starting to install it, and upgrading a database
-written by an older one. The installing itself is in test_update_runner.py."""
+"""Installing a newer version from the zip file the user is sent: checking the chosen zip, starting the
+install, and upgrading a database written by an older version. The installing itself is in
+test_update_runner.py."""
 
 import hashlib
-import io
 import json
 import sqlite3
-import urllib.error
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -20,137 +20,122 @@ from app.ui import settings_dialog as settings_module
 
 def test_versions_compare_as_numbers():
     assert updates.version_key("v0.2.10") > updates.version_key("0.2.9")
-    assert updates.UpdateCheck("0.2.6", "0.2.7").newer_available
-    assert not updates.UpdateCheck("0.2.7", "0.2.7").newer_available
-    assert not updates.UpdateCheck("0.3.0", "0.2.7").newer_available  # a developer's own newer copy
-    assert not updates.UpdateCheck("0.2.6").newer_available  # nothing published yet
+    assert updates.version_key("9" * 5000) > updates.version_key("0.2.9")  # past Python's limit on digits
 
 
-ZIP_BYTES = b"the new version"
-ZIP_SHA = hashlib.sha256(ZIP_BYTES).hexdigest()
-DOWNLOAD = updates.Download("https://example.org/Afterword-0.2.7.zip", len(ZIP_BYTES), ZIP_SHA)
-NEWER = updates.UpdateCheck("0.2.6", "0.2.7", "https://example.org/v0.2.7", DOWNLOAD)
+# The chosen zip
 
 
-def _release(**asset) -> dict:
-    return {
-        "tag_name": "v0.2.7",
-        "html_url": "https://github.com/jonathon-lee-dev/afterword/releases/tag/v0.2.7",
-        "assets": [{
-            "name": "Afterword-0.2.7.zip",
-            "size": 33488294,
-            "digest": "sha256:" + "ab" * 32,
-            "browser_download_url": "https://github.com/jonathon-lee-dev/afterword/releases/download/v0.2.7/Afterword-0.2.7.zip",
-        } | asset],
+def _zip(path: Path, version: str = "0.2.7", folder: str | None = None, leave_out: str = "", project_version: str | None = None) -> Path:
+    """A zip shaped as scripts/package.ps1 makes it."""
+    folder = folder or f"Afterword-{version}"
+    files = {
+        "app/__init__.py": f'__version__ = "{version}"\n',
+        "pyproject.toml": f'[project]\nname = "afterword"\nversion = "{project_version or version}"\n',
+        ".afterword-files": "app/__init__.py\npyproject.toml\n.afterword-files\n",
     }
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(f"{folder}/", "")
+        for name, text in files.items():
+            if name != leave_out:
+                archive.writestr(f"{folder}/{name}", text)
+    return path
 
 
-def test_check_reads_the_latest_release():
-    release = _release()
-    found = updates.check("0.2.6", fetch=lambda: release)
-    assert (found.latest, found.page, found.newer_available) == ("0.2.7", release["html_url"], True)
-    assert found.download == updates.Download(release["assets"][0]["browser_download_url"], 33488294, "ab" * 32)
-    assert updates.check("0.2.6", fetch=lambda: None) == updates.UpdateCheck("0.2.6")
+def test_a_newer_zip_is_checked_and_copied(tmp_path):
+    source = _zip(tmp_path / "Afterword-0.2.7.zip")
+    folder = tmp_path / "update"
+    folder.mkdir()
+    (folder / "Afterword-0.2.5.zip").write_bytes(b"an older one")
+    copy, version = updates.prepare(source, "0.2.6", folder)
+    assert (copy, version) == (folder / "Afterword-0.2.7.zip", "0.2.7")
+    assert copy.read_bytes() == source.read_bytes()
+    assert source.is_file()  # the runner deletes the copy once installed, never the user's own file
+    assert sorted(p.name for p in folder.iterdir()) == ["Afterword-0.2.7.zip"]
 
 
-def test_a_release_without_its_zip_or_checksum_has_nothing_to_install():
-    assert updates.check("0.2.6", fetch=lambda: _release(digest=None)).download is None
-    assert updates.check("0.2.6", fetch=lambda: _release(digest="sha256:short")).download is None
-    assert updates.check("0.2.6", fetch=lambda: _release(name="Afterword-0.2.6.zip")).download is None
-    assert updates.check("0.2.6", fetch=lambda: {"tag_name": "v0.2.7"}).download is None
-    assert updates.check("0.2.6", fetch=lambda: {"tag_name": "v0.2.7", "assets": "not a list"}).download is None
-    assert updates.check("0.2.6", fetch=lambda: _release(size="big")).download.size == 0
+def test_the_version_comes_from_inside_the_zip_not_its_name(tmp_path):
+    source = _zip(tmp_path / "Afterword-0.2.7 (1).zip", "0.2.8")  # a browser renamed it
+    assert updates.prepare(source, "0.2.6", tmp_path / "update")[1] == "0.2.8"
 
 
-def test_only_a_zip_of_this_repository_is_ever_downloaded():
-    for url in (
-        "http://github.com/jonathon-lee-dev/afterword/releases/download/v0.2.7/Afterword-0.2.7.zip",
-        "https://evil.example/Afterword-0.2.7.zip",
-        "https://github.com/someone-else/afterword/releases/download/v0.2.7/Afterword-0.2.7.zip",
-    ):
-        assert updates.check("0.2.6", fetch=lambda: _release(browser_download_url=url)).download is None
+def test_the_same_or_an_older_version_is_refused(tmp_path):
+    source = _zip(tmp_path / "Afterword-0.2.7.zip")
+    with pytest.raises(updates.UpdateError, match="already installed"):
+        updates.prepare(source, "0.2.7", tmp_path / "update")
+    with pytest.raises(updates.UpdateError, match="older than this one"):
+        updates.prepare(source, "0.2.10", tmp_path / "update")
+    assert list((tmp_path / "update").iterdir()) == []
 
 
-def test_a_version_that_is_not_plain_is_never_downloaded():
-    # The version names the downloaded file and the folder in the zip.
-    for tag in ("v../../../evil", "v0.2.7/../x", "v0.2.7 x", "v" + "9" * 50):
-        release = _release(name=f"Afterword-{tag[1:]}.zip") | {"tag_name": tag}
-        assert updates.check("0.2.6", fetch=lambda: release).download is None
+@pytest.mark.parametrize("make", [
+    lambda path: path.write_bytes(b"not a zip at all"),
+    lambda path: _zip(path, leave_out=".afterword-files"),
+    lambda path: _zip(path, leave_out="app/__init__.py"),
+    lambda path: _zip(path, project_version="0.2.9"),
+    lambda path: _zip(path, folder="Something-0.2.7"),
+    lambda path: _zip(path, folder="Afterword-0.2.7 x"),
+])
+def test_a_zip_that_is_not_an_afterword_update_is_refused(tmp_path, make):
+    source = tmp_path / "Afterword-0.2.7.zip"
+    make(source)
+    with pytest.raises(updates.UpdateError, match="not an Afterword update"):
+        updates.prepare(source, "0.2.6", tmp_path / "update")
+    assert list((tmp_path / "update").iterdir()) == []
 
 
-def test_only_a_page_of_this_repository_is_ever_opened():
-    elsewhere = {"tag_name": "v0.2.7", "html_url": "https://evil.example/download"}
-    assert updates.check("0.2.6", fetch=lambda: elsewhere).page == updates.RELEASES_PAGE
-    sneaky = {"tag_name": "v0.2.7", "html_url": "file:///C:/Windows/System32/calc.exe"}
-    assert updates.check("0.2.6", fetch=lambda: sneaky).page == updates.RELEASES_PAGE
-    assert updates.release_page(None) == updates.RELEASES_PAGE
+def test_a_zip_with_two_folders_is_refused(tmp_path):
+    source = _zip(tmp_path / "Afterword-0.2.7.zip")
+    with zipfile.ZipFile(source, "a") as archive:
+        archive.writestr("elsewhere/evil.txt", "x")
+    with pytest.raises(updates.UpdateError, match="not an Afterword update"):
+        updates.prepare(source, "0.2.6", tmp_path / "update")
 
 
-def test_a_strange_answer_cannot_stop_the_check():
-    huge = {"tag_name": "v" + "9" * 5000, "html_url": updates.RELEASES_PAGE}  # past Python's limit on digits
-    assert updates.check("0.2.6", fetch=lambda: huge).newer_available
-    with pytest.raises(updates.UpdateCheckError):
-        updates.check("0.2.6", fetch=lambda: ["not", "a", "release"])
-    assert updates.check("0.2.6", fetch=lambda: {"tag_name": 7}).latest is None
+def test_the_checksum_file_beside_it_must_match(tmp_path):
+    source = _zip(tmp_path / "Afterword-0.2.7.zip")
+    checksum = tmp_path / "Afterword-0.2.7.zip.sha256"
+    checksum.write_text(f"{hashlib.sha256(source.read_bytes()).hexdigest().upper()}  Afterword-0.2.7.zip\n", encoding="utf-8")
+    assert updates.prepare(source, "0.2.6", tmp_path / "update")[1] == "0.2.7"
+    checksum.write_text("ab" * 32 + "  Afterword-0.2.7.zip\n", encoding="utf-8")
+    with pytest.raises(updates.UpdateError, match="does not match its checksum file"):
+        updates.prepare(source, "0.2.6", tmp_path / "refused")
+    checksum.write_text("not a checksum", encoding="utf-8")
+    with pytest.raises(updates.UpdateError, match="does not match its checksum file"):
+        updates.prepare(source, "0.2.6", tmp_path / "refused")
+    assert list((tmp_path / "refused").iterdir()) == []
 
 
-def test_messages_for_each_outcome():
-    assert "0.2.7 is available" in settings_module.update_message(updates.UpdateCheck("0.2.6", "0.2.7"))
-    assert settings_module.update_message(NEWER).endswith("Downloading it…")
-    assert settings_module.update_message(NEWER, "Not here.") == "Afterword 0.2.7 is available. Not here."
-    assert settings_module.update_message(updates.UpdateCheck("0.2.7", "0.2.7")) == "This is the latest version."
-    assert "published" in settings_module.update_message(updates.UpdateCheck("0.2.6"))
-    error = updates.UpdateCheckError("Could not reach GitHub.")
-    assert settings_module.update_message(error) == "Could not reach GitHub."
+MODEL = "speaker-diarization-community-1/config.yaml"
 
 
-# Download
+def _update_only_zip(path: Path, model: bytes) -> Path:
+    """An update-only zip as scripts/package.ps1 makes it: the model is listed and hashed, but left out."""
+    with zipfile.ZipFile(path, "w") as archive:
+        folder = "Afterword-0.2.7"
+        archive.writestr(f"{folder}/app/__init__.py", '__version__ = "0.2.7"\n')
+        archive.writestr(f"{folder}/pyproject.toml", 'version = "0.2.7"\n')
+        archive.writestr(f"{folder}/.afterword-files", f"app/__init__.py\npyproject.toml\n.afterword-files\nmodels/{MODEL}\nscripts/model_hashes.json\n")
+        archive.writestr(f"{folder}/scripts/model_hashes.json", json.dumps({MODEL: hashlib.sha256(model).hexdigest()}))
+    return path
 
 
-class _Response(io.BytesIO):
-    def __init__(self, data: bytes):
-        super().__init__(data)
-        self.headers = {"Content-Length": str(len(data))}
+def test_an_update_only_zip_needs_the_installed_model_it_was_tested_with(tmp_path):
+    source = _update_only_zip(tmp_path / "Afterword-0.2.7-update.zip", b"the model")
+    root = tmp_path / "Afterword"
+    with pytest.raises(updates.UpdateError, match="needs models/speaker-diarization-community-1/config.yaml"):
+        updates.prepare(source, "0.2.6", tmp_path / "update", root)  # no model installed
+    (root / "models" / "speaker-diarization-community-1").mkdir(parents=True)
+    (root / "models" / MODEL).write_bytes(b"an older model")
+    with pytest.raises(updates.UpdateError, match="needs a different speaker-separation model"):
+        updates.prepare(source, "0.2.6", tmp_path / "update", root)
+    (root / "models" / MODEL).write_bytes(b"the model")
+    assert updates.prepare(source, "0.2.6", tmp_path / "update", root) == (tmp_path / "update" / "Afterword-0.2.7.zip", "0.2.7")
 
 
-def _opener(data: bytes, asked: list | None = None):
-    def opener(request, timeout):
-        if asked is not None:
-            asked.append(request.full_url)
-        return _Response(data)
-    return opener
-
-
-def test_download_checks_the_checksum_and_reports_progress(tmp_path):
-    (tmp_path / "Afterword-0.2.5.zip").write_bytes(b"an older download")
-    seen = []
-    path = updates.download(NEWER, tmp_path, progress=lambda done, total: seen.append((done, total)), opener=_opener(ZIP_BYTES))
-    assert path == tmp_path / "Afterword-0.2.7.zip" and path.read_bytes() == ZIP_BYTES
-    assert seen[-1] == (len(ZIP_BYTES), len(ZIP_BYTES))
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["Afterword-0.2.7.zip"]  # the older one is deleted
-    asked = []
-    assert updates.download(NEWER, tmp_path, opener=_opener(b"x", asked)) == path  # already here: not fetched again
-    assert asked == []
-
-
-def test_a_download_that_does_not_match_is_deleted(tmp_path):
-    with pytest.raises(updates.UpdateError, match="checksum"):
-        updates.download(NEWER, tmp_path, opener=_opener(b"something else"))
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_a_cancelled_or_failed_download_leaves_nothing(tmp_path):
-    with pytest.raises(updates.DownloadCancelled):
-        updates.download(NEWER, tmp_path, cancelled=lambda: True, opener=_opener(ZIP_BYTES))
-
-    def offline(request, timeout):
-        raise urllib.error.URLError("no network")
-
-    with pytest.raises(updates.UpdateError, match="internet"):
-        updates.download(NEWER, tmp_path, opener=offline)
-    assert list(tmp_path.iterdir()) == []
-    with pytest.raises(updates.UpdateError):
-        updates.download(updates.UpdateCheck("0.2.6", "0.2.7"), tmp_path)
+def test_a_file_that_cannot_be_read_is_refused(tmp_path):
+    with pytest.raises(updates.UpdateError, match="could not be read"):
+        updates.prepare(tmp_path / "gone.zip", "0.2.6", tmp_path / "update")
 
 
 # Installing
@@ -209,6 +194,8 @@ def test_the_result_is_read_once(tmp_path):
     assert updates.take_result(tmp_path) is None
 
 
+
+
 # Settings
 
 
@@ -225,33 +212,35 @@ def dialog(tmp_path, monkeypatch):
     database.close()
 
 
-def test_settings_offers_the_download_page_when_it_cannot_install(dialog, monkeypatch):
-    dialog._update_check_done(updates.UpdateCheck("0.2.6", "0.2.7", "https://example.org/v0.2.7"))  # no zip to install
-    assert not dialog._open_download.isHidden() and dialog._update_page == "https://example.org/v0.2.7"
-    assert dialog._restart.isHidden()
-    assert dialog._update_result.text() == f"Afterword 0.2.7 is available. {settings_module.MANUAL_UPDATE}"
-    monkeypatch.setattr(updates, "install_problem", lambda: "This is a developer's copy.")
-    dialog._update_check_done(NEWER)
-    assert dialog._update_result.text() == "Afterword 0.2.7 is available. This is a developer's copy."
-    dialog._update_check_done(updates.UpdateCheckError("Could not reach GitHub."))
-    assert dialog._update_result.text() == "Could not reach GitHub."
-
-
-def test_settings_downloads_a_newer_version_then_offers_restart(dialog, monkeypatch, tmp_path):
-    zip_path = tmp_path / "Afterword-0.2.7.zip"
-    monkeypatch.setattr(updates, "install_problem", lambda: None)
-
-    def download(found, progress, cancelled):
-        progress(2**20, 2 * 2**20)
-        return zip_path
-
-    monkeypatch.setattr(updates, "download", download)
-    dialog._update_check_done(NEWER)
-    assert not dialog._check_updates.isEnabled()
-    dialog._download_worker.wait(5000)
+def _choose(dialog) -> None:
+    dialog._choose_update()
+    if dialog._prepare_worker is not None:
+        dialog._prepare_worker.wait(5000)
     QApplication.processEvents()
-    assert dialog._check_updates.isEnabled() and not dialog._restart.isHidden()
-    assert "0.2.7 is downloaded" in dialog._update_result.text()
+
+
+def test_settings_says_why_this_copy_cannot_update_itself(dialog, monkeypatch):
+    monkeypatch.setattr(updates, "install_problem", lambda: "This is a developer's copy.")
+    monkeypatch.setattr(settings_module, "choose_update_file", lambda parent: pytest.fail("no file is asked for"))
+    dialog._choose_update()
+    assert dialog._update_result.text() == "This is a developer's copy." and dialog._restart.isHidden()
+
+
+def test_settings_does_nothing_when_no_file_is_chosen(dialog, monkeypatch):
+    monkeypatch.setattr(updates, "install_problem", lambda: None)
+    monkeypatch.setattr(settings_module, "choose_update_file", lambda parent: "")
+    _choose(dialog)
+    assert dialog._prepare_worker is None and dialog._update_result.isHidden()
+
+
+def test_settings_installs_a_chosen_zip_after_restart(dialog, monkeypatch, tmp_path):
+    source = _zip(tmp_path / "Afterword-99.0.0.zip", "99.0.0")
+    monkeypatch.setattr(updates, "install_problem", lambda: None)
+    monkeypatch.setattr(settings_module, "choose_update_file", lambda parent: str(source))
+    _choose(dialog)
+    copy = tmp_path / "data" / "update" / "Afterword-99.0.0.zip"
+    assert copy.is_file() and dialog._install_file.isEnabled() and not dialog._restart.isHidden()
+    assert "99.0.0 is ready to install" in dialog._update_result.text()
 
     dialog.busy.append("A meeting is being recorded. Restart to update after it ends.")
     dialog._restart_to_update()
@@ -260,16 +249,16 @@ def test_settings_downloads_a_newer_version_then_offers_restart(dialog, monkeypa
 
     dialog.busy.clear()
     dialog._restart_to_update()
-    assert dialog.update_to_install == (zip_path, "0.2.7") and dialog.result() == 1
+    assert dialog.update_to_install == (copy, "99.0.0") and dialog.result() == 1
 
 
-def test_settings_shows_a_failed_download(dialog):
-    dialog._downloading = "0.2.7"
-    dialog._download_progress(5 * 2**20, 33 * 2**20)
-    assert dialog._update_result.text() == "Downloading Afterword 0.2.7… 5 of 33 MB"
-    dialog._download_done(updates.UpdateError("The download stopped."))
-    assert dialog._update_result.text() == "The download stopped."
-    assert not dialog._open_download.isHidden() and dialog._restart.isHidden()
+def test_settings_shows_why_a_zip_was_refused(dialog, monkeypatch, tmp_path):
+    source = _zip(tmp_path / "Afterword-0.0.1.zip", "0.0.1")
+    monkeypatch.setattr(updates, "install_problem", lambda: None)
+    monkeypatch.setattr(settings_module, "choose_update_file", lambda parent: str(source))
+    _choose(dialog)
+    assert "older than this one" in dialog._update_result.text()
+    assert dialog._restart.isHidden() and dialog._install_file.isEnabled() and dialog._ready is None
 
 
 # The main window
