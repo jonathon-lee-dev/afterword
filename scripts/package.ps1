@@ -140,6 +140,10 @@ if (-not $Publish) { return }
 
 # The release page says which file to send and how each copy is updated.
 $repository = "https://github.com/jonathon-lee-dev/afterword"
+# The ellipsis of "Install update from file", as in the app's Settings, written as its number (U+2026). Windows
+# PowerShell 5.1 reads a script saved without a byte-order mark as ANSI, so the character itself came out as
+# three garbled ones on the release page. Keep this file ASCII (tests/test_powershell_scripts.py).
+$ellipsis = [char]0x2026
 $body = @"
 $Notes
 
@@ -147,7 +151,7 @@ $Notes
 
 Recordings, transcripts, saved voices and settings are kept: they are stored apart from the app.
 
-**If its Settings has Install update from file…**, send **$name-update.zip** and its .sha256 file (or the full **$name.zip**). In Afterword: Settings, **Install update from file…**, choose the zip, then **Restart to update**. Afterword closes, installs the new version and opens again.
+**If its Settings has Install update from file$ellipsis**, send **$name-update.zip** and its .sha256 file (or the full **$name.zip**). In Afterword: Settings, **Install update from file$ellipsis**, choose the zip, then **Restart to update**. Afterword closes, installs the new version and opens again.
 
 **If it has Check for updates instead** (0.2.37 and earlier), that no longer finds anything, as the repository is private. Update it once by hand with the full **$name.zip**, signed in as the person who uses Afterword: run **scripts\silent_install.cmd** from the unzipped folder, or:
 
