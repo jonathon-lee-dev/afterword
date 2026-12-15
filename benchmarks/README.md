@@ -1942,6 +1942,43 @@ Whole recording (16 kHz mono) sent to the official Hugging Face demos; scored as
 - Note: Cohere Transcribe is best by a wide margin: 5.7% word errors on the clean reference against 14.6% for Parakeet v2, and 14/18 hard terms with no vocabulary list or AI check (Parakeet 9/18). It writes clean text, leaving out stumbles. Apache 2.0, open weights (4.1 GB; a 2.0 release and a 0.9 GB 2.0-nano exist). Its speed on this PC's processor is not yet measured.
 - Note: IBM Granite Speech was no better than Parakeet (14.6% clean, 10/18 terms) and took 141 s including the queue. References still unchecked by the speaker.
 
+### AI word check: OpenAI reasoning effort low vs as sent now
+
+`2026-12-15-ai-word-check-openai-reasoning-effort-low-vs-as-sent-now` · 2026-12-15
+
+First 30 min of 03-board-room-hour (248 lines, ~7,600 tokens), sent as the app sends it, to OpenAI gpt-6.1-terra with the app's own key, from this PC on 15 Dec 2026. 3 rounds, order shuffled in each round; medians (ranges). Word error rate against reference.json cut to the same 30 min. Script: scratchpad ai_speed_test.py / score_words.py.
+
+- now seconds: 48.8
+- now range: 41.4-50.9
+- low seconds: 15.5
+- low range: 13.2-18.6
+- short reason seconds: 42.3
+- short reason range: 40.3-51.7
+- wer no check: 3.28%
+- wer now: 2.66-2.70%
+- wer low: 2.64-2.68%
+- wer short reason: 2.68-2.70%
+- now output tokens: 1962
+- low output tokens: 1216
+- Note: Low effort is about 3x faster and fixes as many words (118-120 errors left vs 119-121). Asking for a five-word reason made no difference that could be seen.
+
+### AI summary: OpenAI reasoning effort low vs as sent now, streamed
+
+`2026-12-15-ai-summary-openai-reasoning-effort-low-vs-as-sent-now-streamed` · 2026-12-15
+
+First 30 min of 03-board-room-hour (248 lines, ~7,600 tokens), sent as the app sends it, to OpenAI gpt-6.1-terra with the app's own key, from this PC on 15 Dec 2026. 3 rounds, order shuffled in each round; medians (ranges). Word error rate against reference.json cut to the same 30 min. Script: scratchpad ai_speed_test.py / score_words.py.
+
+- now seconds: 29.4
+- now range: 23.0-33.0
+- low seconds: 30.6
+- low range: 27.9-31.0
+- now first text seconds: 8.7
+- low first text seconds: 3.9
+- now output tokens: 1513
+- low output tokens: 1254
+- words: ~900 both
+- Note: Total time unchanged: the summary's ~1,300 tokens of writing set it (~45 tokens/s). Low effort shows the first words 5 s sooner when streamed. Content compared by eye only (round 1): same headings, similar decisions and actions.
+
 ## Notes on runs
 
 - `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).

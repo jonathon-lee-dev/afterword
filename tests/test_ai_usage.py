@@ -114,6 +114,14 @@ def test_each_request_is_recorded_and_added_up_by_job(tmp_path):
     assert december == {"summary": ai_usage.Total(1, 6000, 700), "words": ai_usage.Total(1, 7000, 300)}
 
 
+def test_how_long_the_service_took_is_recorded_when_known(tmp_path):
+    ai_usage.record(tmp_path, "summary", "m", CLAUDE, ai.Usage(8000, 900), seconds=12.345)
+    ai_usage.record(tmp_path, "words", "m", CLAUDE, ai.Usage(7000, 300))
+    timed, untimed = ai_usage.entries(tmp_path)
+    assert timed["seconds"] == 12.3
+    assert "seconds" not in untimed
+
+
 def test_a_damaged_line_is_passed_over(tmp_path):
     assert ai_usage.entries(tmp_path) == []
     ai_usage.record(tmp_path, "words", "m", GROK, ai.Usage(10, 2))
@@ -137,6 +145,7 @@ def test_summaries_and_word_checks_are_recorded_in_the_background_only(qapp, db,
     assert [(entry["job"], entry["input_tokens"], entry["output_tokens"]) for entry in ai_usage.entries(data)] == [
         ("words", 7000, 300), ("summary", 8000, 900),
     ]
+    assert all(isinstance(entry["seconds"], float) and entry["seconds"] >= 0 for entry in ai_usage.entries(data))
     assert "token" not in (folder / summary.SUMMARY_JSON).read_text(encoding="utf-8")
     assert "token" not in (folder / "transcript.json").read_text(encoding="utf-8")
     dialog = SummaryDialog(MeetingTranscript(folder), db, service)
