@@ -11,7 +11,8 @@ the steps to run and how to start Afterword. In order, it:
 
 1. waits for Afterword to close;
 2. unpacks the zip into .update-new, checking that it holds this version of Afterword;
-3. moves the files it replaces, and the files the new version no longer has, into .update-old;
+3. moves the files it replaces, and the files the new version no longer has, into .update-old (the files an
+   update-only zip leaves out, such as the speaker-separation model, stay where they are);
 4. moves the new files into place;
 5. runs the steps of scripts/install.bat: uv sync, the model check, Afterword.exe;
 6. deletes .update-old and the zip, and writes down how it went (updates.take_result);
@@ -135,6 +136,24 @@ def unpack(zip_path: Path, target: Path, version: str) -> list[str]:
     except (zipfile.BadZipFile, OSError) as error:
         raise Failed(f"The download could not be unpacked ({error}).") from error
     return names
+
+
+def files_of(root: Path, names: list[str], version: str) -> tuple[list[str], list[str]]:
+    """The new version's files: those in the zip, and those its .afterword-files lists but the zip leaves out.
+    An update-only zip (scripts/package.ps1) leaves out the speaker-separation model, which then stays as it
+    is in Afterword's folder; the model check after it makes sure it is the one the new version needs.
+    Returns (all the new version's files, the ones kept from the folder). Raises Failed if a file left out
+    is not in the folder either."""
+    listed = sorted(set(names) | set(read_list(root / NEW / FILES)))
+    zipped = set(names)
+    kept = [name for name in listed if name not in zipped]
+    missing = [name for name in kept if not (root / name).is_file()]
+    if missing:
+        raise Failed(
+            f"This update file leaves out {missing[0]}, which Afterword's folder does not have either, so it was "
+            f"not installed. Install the full Afterword-{version}.zip instead."
+        )
+    return listed, kept
 
 
 def move(source: Path, target: Path) -> None:
@@ -385,14 +404,17 @@ def update(plan: dict, show=lambda **_: None, wait=wait_for_exit, run=run_step, 
         show(step="Unpacking the new version")
         names = unpack(Path(plan["zip"]), root / NEW, plan["version"])
         log.write(f"{len(names)} files in the new version")
+        listed, kept = files_of(root, names, plan["version"])
+        if kept:
+            log.write(f"{len(kept)} files kept from the installed version (an update-only zip leaves them out)")
         write_list(root / NAMES, names)  # from here, an update cut short is undone next time
         swapped = True
         show(step="Putting the new files in place")
-        swap(root, names, read_list(root / FILES))
+        swap(root, names, [name for name in read_list(root / FILES) if name not in listed])
         for step in plan["install"]:
             show(step=step["title"], detail="")
             run(step, root, log, show)
-        write_list(root / FILES, names)
+        write_list(root / FILES, listed)
         finish(root)
         Path(plan["zip"]).unlink(missing_ok=True)
         try:
