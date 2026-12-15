@@ -5,9 +5,9 @@ Off until the user switches the AI service on under Settings. Then:
 - the Summary button on a transcript sends the transcript's text, as it is now with the
   user's corrections, with the user's prompt, and keeps the answer in the meeting's folder
   (summary.json);
-- with "automatically" also on, each meeting that finishes processing is marked as waiting
-  (a summary.pending file in its folder) and summarised as soon as the computer is online.
-  app/ui/ai_service.py watches the connection.
+- with "automatically" also on (the default), each meeting that finishes processing is
+  marked as waiting (a summary.pending file in its folder) and summarised as soon as the
+  computer is online. app/ui/ai_service.py watches the connection.
 
 Only the transcript's text is sent: the heading (date, length, who spoke), the meeting's
 subject and attendees if known, and the lines. Recordings and voiceprints never leave the
@@ -32,7 +32,7 @@ SummaryError = ai.AIError  # the name the summary code has always used
 
 # Settings (the settings table). The first two cover the word corrections too (app/corrections.py).
 ENABLED_SETTING = "summary_enabled"  # "1": the AI service is switched on
-AUTO_SETTING = "summary_auto"  # "1": new transcripts are summarised (and checked) once the computer is online
+AUTO_SETTING = "summary_auto"  # "1" (the default): new transcripts are summarised (and checked) once the computer is online
 PROMPT_SETTING = "summary_prompt"  # the user's own prompt; empty or missing means DEFAULT_PROMPT
 
 # Files in each meeting's folder.
@@ -86,7 +86,7 @@ def is_on(db) -> bool:
 
 
 def is_automatic(db) -> bool:
-    return is_on(db) and db.get_setting(AUTO_SETTING, "0") == "1"
+    return is_on(db) and db.get_setting(AUTO_SETTING, "1") == "1"
 
 
 def ready(db, data_dir: Path) -> bool:

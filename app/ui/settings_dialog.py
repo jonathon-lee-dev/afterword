@@ -393,9 +393,12 @@ class SettingsDialog(QDialog):
         key_buttons.addWidget(self._remove_key)
         self._privacy = self._note("")
         self._corrections = QCheckBox()
-        self._corrections.setChecked(db.get_setting(corrections.ENABLED_SETTING, "0") == "1")
+        self._corrections.setChecked(db.get_setting(corrections.ENABLED_SETTING, "1") == "1")
         self._auto_summary = QCheckBox()
-        self._auto_summary.setChecked(db.get_setting(summary.AUTO_SETTING, "0") == "1")
+        self._auto_summary.setChecked(db.get_setting(summary.AUTO_SETTING, "1") == "1")
+        if not self._ai_on.isChecked():
+            # Switching the service on ticks both: a Save while it was off stored them unticked.
+            self._ai_on.toggled.connect(self._tick_ai_work)
         self._prompt = PromptEditor(summary.prompt(db))
         summary_section = self._section(
             "AI summaries and corrections (optional)",
@@ -1080,6 +1083,12 @@ class SettingsDialog(QDialog):
         )
         self._owner.setFocus()
         return False
+
+    def _tick_ai_work(self, on: bool) -> None:
+        """The service has just been switched on: each new meeting is checked and summarised unless the user unticks it."""
+        if on:
+            self._corrections.setChecked(True)
+            self._auto_summary.setChecked(True)
 
     def _ai_agreed(self) -> bool:
         """The AI service needs a web address, a model and (unless it is on this computer) a key."""

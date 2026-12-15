@@ -276,6 +276,14 @@ def test_nothing_is_marked_or_sent_unless_automatic(qapp, db, data, tmp_path):
     assert not summary.is_pending(folder) and not client.requests
 
 
+def test_once_the_service_is_on_new_meetings_are_checked_and_summarised_unless_the_user_said_not(db):
+    db.set_setting(summary.ENABLED_SETTING, "1")  # never saved either choice
+    assert summary.is_automatic(db) and corrections.is_automatic(db)
+    db.set_setting(summary.AUTO_SETTING, "0")
+    db.set_setting(corrections.ENABLED_SETTING, "0")
+    assert not summary.is_automatic(db) and not corrections.is_on(db)
+
+
 def test_one_request_at_a_time_with_the_one_asked_for_first(qapp, db, data, tmp_path):
     switch_on(db, data, automatic=True)
     first, second, asked = (make_meeting(tmp_path, name) for name in ("a", "b", "c"))
@@ -339,6 +347,22 @@ def test_settings_choose_the_service_from_a_drop_down_with_its_model_and_key(qap
     again._prompt.reset.click()
     again.accept()
     assert not summary.has_own_prompt(db)
+
+
+def test_switching_the_service_on_ticks_the_word_check_and_automatic_work(qapp, db, data):
+    assert SettingsDialog(db)._auto_summary.isChecked()  # ticked from the start
+    db.set_setting(summary.AUTO_SETTING, "0")  # a Save while the service was off stored them unticked
+    db.set_setting(corrections.ENABLED_SETTING, "0")
+    dialog = SettingsDialog(db)
+    assert not dialog._auto_summary.isChecked() and not dialog._corrections.isChecked()
+    dialog._ai_on.setChecked(True)
+    assert dialog._auto_summary.isChecked() and dialog._corrections.isChecked()
+
+    switch_on(db, data)  # already on, with both unticked by the user: left as they are
+    dialog = SettingsDialog(db)
+    dialog._ai_on.setChecked(False)
+    dialog._ai_on.setChecked(True)
+    assert not dialog._auto_summary.isChecked() and not dialog._corrections.isChecked()
 
 
 def test_settings_other_service_needs_a_web_address(qapp, db, data, monkeypatch):
