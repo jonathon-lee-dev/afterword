@@ -492,7 +492,7 @@ def test_the_worker_waits_after_the_recording_for_the_word_to_finish_the_meeting
     assert _FakeTrack.work_left == 0
     assert loaded == Loaded(
         models["nemotron"], models["embedder"], models["detector"], models["transcriber"], transcribe.DEFAULT_ENGINE,
-        recorded=loaded.recorded,
+        recorded=loaded.recorded, made_prints=loaded.made_prints,
     )
     assert list(loaded.recorded) == ["mic"] and loaded.recorded["mic"].frames == 160  # the track as the file holds it
 

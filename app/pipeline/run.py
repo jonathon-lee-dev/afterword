@@ -122,6 +122,9 @@ class Loaded:
     # The tracks as the live worker was handed them while they were recorded (audio.RecordedTrack), by
     # name: used instead of reading a file that holds exactly that sound.
     recorded: dict | None = None
+    # Each speaker's voiceprint as the live worker made it during the meeting, by track and by the exact samples
+    # it was made from (voiceprints.print_audio), with embedder from that same worker's copy of the track.
+    made_prints: dict | None = None
 
 
 class PipelineError(RuntimeError):
@@ -393,7 +396,11 @@ def run(
                 guess = speaker_stretches(usable)  # before check_segments marks a segment
                 cache = (pieces.load_clips(folder, name, early.name) if reuse else None) or pieces.ClipCache(early.name)
                 beside.submit(_transcribe_by_speaker, early, tracks[name], guess, cache, engine_said.setdefault(name, {}))
-            prints[name] = _speaker_prints(embedder, samples, usable)
+            # The worker's own prints count only when the track is the worker's copy and its model makes them.
+            same_samples = track_meta[name].get("read_during_meeting") and embedder is loaded.embedder
+            made = (loaded.made_prints or {}).get(name) if same_samples else None
+            prints[name] = _speaker_prints(embedder, samples, usable, made)
+            track_meta[name]["speaker_prints_made_before"] = made_count(made, prints[name])
             # Voiceprints the live worker made for these segments during the meeting are reused (pieces.py).
             made_before = pieces.load_prints(folder, name) if use_live and fast_voiceprints else None
             track_meta[name]["speaker_doubt_segments"] = check_segments(
@@ -560,18 +567,28 @@ class _Clock:
         return round(time.perf_counter() - self._start, 1)
 
 
-def _speaker_prints(embedder, samples: np.ndarray, usable: list[SpeakerSegment]) -> dict[str, SpeakerPrint]:
+def _speaker_prints(embedder, samples: np.ndarray, usable: list[SpeakerSegment], made: dict | None = None) -> dict[str, SpeakerPrint]:
     """One voiceprint per speaker of a track, from their cleanest audio.
 
     The speakers' prints are made at once, each in its own thread on the one model: a print
     keeps a few cores busy for about a second, and the computer has more. The prints are the
-    same as one after another (the model gives the same numbers whichever thread runs it)."""
+    same as one after another (the model gives the same numbers whichever thread runs it).
+
+    `made` holds prints the live worker made during the meeting (voiceprints.speaker_print)."""
     labels = sorted({s.speaker for s in usable})
     if not labels:
         return {}
     with ThreadPoolExecutor(min(len(labels), PRINTS_AT_ONCE), thread_name_prefix="prints") as pool:
-        made = list(pool.map(lambda label: speaker_print(embedder, samples, clean_intervals(usable, label)), labels))
-    return {label: found for label, found in zip(labels, made, strict=True) if found}
+        results = list(pool.map(lambda label: speaker_print(embedder, samples, clean_intervals(usable, label), made), labels))
+    return {label: found for label, found in zip(labels, results, strict=True) if found}
+
+
+def made_count(made: dict | None, prints: dict[str, SpeakerPrint]) -> int:
+    """How many of `prints` are ones the live worker made during the meeting (`made`)."""
+    if not made:
+        return 0
+    kept = {id(vector) for vector in made.values()}
+    return sum(id(found.embedding) in kept for found in prints.values())
 
 
 def _finish_one_speaker(folder: Path, name: str, samples: np.ndarray, transcriber, detector, reuse: bool):
