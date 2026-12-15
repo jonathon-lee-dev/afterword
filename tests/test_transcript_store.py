@@ -339,3 +339,39 @@ def test_only_two_voices_on_one_track_can_be_merged(folder, db):
         with pytest.raises(ValueError):
             transcript.merge_speakers(*pair, db)
     assert len(_reload(folder).speakers) == 3
+
+def test_an_old_copy_is_never_saved_over_a_newer_transcript(folder):
+    """The transcript was processed again (or changed elsewhere) after this copy was read: saving the copy
+    would bring the old transcript back, so it refuses and leaves the file as it is."""
+    from app.store.transcript import StaleTranscriptError
+
+    on_screen = MeetingTranscript(folder)
+    on_screen.set_text(0, "Morning, everyone.")  # its own saves go on working
+    on_screen.set_text(0, "Morning, everyone!")
+    newer = MeetingTranscript(folder)
+    newer.set_text(2, "All good here, thank you very much.")
+    with pytest.raises(StaleTranscriptError):
+        on_screen.set_text(1, "An edit to the old copy.")
+    assert _reload(folder).turns[2]["text"] == "All good here, thank you very much."
+    assert _reload(folder).turns[1]["text"] == "Yes loud in clear."
+
+
+def test_a_save_that_cannot_finish_leaves_the_old_file_whole(folder, monkeypatch):
+    """Through a second file: if it cannot be put in place (an antivirus program holding the file), the old
+    transcript is untouched and no second file is left behind."""
+    from app.store import files
+
+    before = (folder / "transcript.json").read_text(encoding="utf-8")
+    tries = []
+
+    def held(source, target):
+        tries.append(target)
+        raise PermissionError(32, "The file is being used by another process")
+
+    monkeypatch.setattr(files.os, "replace", held)
+    monkeypatch.setattr(files.time, "sleep", lambda seconds: None)
+    with pytest.raises(PermissionError):
+        MeetingTranscript(folder).set_text(0, "Morning, everyone.")
+    assert len(tries) == 5  # tried a few times first
+    assert (folder / "transcript.json").read_text(encoding="utf-8") == before
+    assert sorted(path.name for path in folder.iterdir()) == ["embeddings.npz", "meeting.json", "transcript.json"]

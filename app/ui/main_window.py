@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
 from app import remote, single_instance, updates
 from app.capture import teams
 from app.store.db import Database, Meeting
+from app.store.files import write_json
 from app.store.paths import DB_FILE, MEETING_JSON, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir
 from app.store.transcript import MeetingTranscript
 
@@ -1008,6 +1009,10 @@ class MainWindow(QMainWindow):
         self._show_view(self.record_view)
 
     def open_transcript(self, folder: str) -> None:
+        if folder == self._processing_folder or folder in self._queue:
+            # Being processed again: its transcript is about to be replaced, so show how far it has got instead.
+            self.open_pending(folder)
+            return
         meeting = self._meeting_for(folder)
         self.transcript_view.open(folder, meeting.id if meeting else None)
         self._selected_id = meeting.id if meeting else None
@@ -1190,7 +1195,16 @@ class MainWindow(QMainWindow):
     def reprocess(self, folder: str) -> None:
         """Process a meeting again, for example with the number of speakers now known."""
         path = Path(folder) / MEETING_JSON
-        meeting = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            meeting = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+            if not isinstance(meeting, dict):
+                raise ValueError("not a meeting's details")
+        except (OSError, ValueError):
+            QMessageBox.warning(
+                self, "Process again",
+                "This meeting's details file (meeting.json) could not be read, so it cannot be processed again.",
+            )
+            return
         ok, text = ask_to_process(
             self,
             folder,
@@ -1202,8 +1216,12 @@ class MainWindow(QMainWindow):
         if not ok:
             return
         meeting["speaker_count"] = parse_speaker_count(text)
-        path.write_text(json.dumps(meeting, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        write_json(path, meeting)
         self.process(folder)
+        if self._stack.currentWidget() is self.transcript_view and self._showing(folder):
+            # The transcript on screen is about to be replaced: show the progress instead, so nothing is edited
+            # meanwhile that the new transcript would undo, or that would be saved over it afterwards.
+            self.open_pending(folder)
 
     def process(self, folder: str) -> None:
         if self.processing_view.is_running:

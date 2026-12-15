@@ -30,6 +30,7 @@ from urllib.parse import quote, urlparse
 from app import job_context
 from app.ai import is_local, same_address_form
 from app.store.db import Database
+from app.store.files import write_json
 from app.store.paths import MEETING_JSON, TRACK_FILES, TRANSCRIPT_JSON
 from app.store.protected import read_private, write_private
 
@@ -343,7 +344,7 @@ def _take_duration(path: Path, data: bytes) -> None:
     duration = theirs.get("duration") if isinstance(theirs, dict) else None
     if isinstance(mine, dict) and mine.get("duration") is None and isinstance(duration, (int, float)):
         mine["duration"] = duration
-        path.write_text(json.dumps(mine, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        write_json(path, mine)
 
 
 def reachable(db, data_dir: Path) -> bool:
