@@ -8,7 +8,7 @@ keeps no library (the default) each answers 404 and says so.
     DELETE /people/{id}                     forget a person everywhere
     PUT    /voiceprints/{id}                add a voiceprint, move it to the right person, or give it its clip
     GET    /voiceprints/{id}/clip           the few seconds of speech kept with it
-    DELETE /voiceprints/{id}
+    DELETE /voiceprints/{id}?forget=0       delete one; forget=0 leaves its voice in the meeting it was learned from
     PUT    /meetings/{id}                   add a meeting, so its files can be sent
     DELETE /meetings/{id}?forget_voices=1   delete a meeting everywhere
     PUT    /meetings/{id}/files/{name}?replaces=V     send one file, to replace version V (0: none yet)
@@ -129,8 +129,8 @@ def add_library_routes(app: FastAPI, config: Config, library: Library | None, de
         return Response(use.library.voice_clip(use.name, _id(VOICEPRINT, uid, "a voiceprint")), media_type="audio/flac")
 
     @app.delete("/v1/library/voiceprints/{uid}", status_code=204)
-    def delete_voiceprint(uid: str, use: Shared = Depends(shared)) -> None:
-        use.library.delete_voiceprint(use.name, _id(VOICEPRINT, uid, "a voiceprint"))
+    def delete_voiceprint(uid: str, forget: bool = True, use: Shared = Depends(shared)) -> None:
+        use.library.delete_voiceprint(use.name, _id(VOICEPRINT, uid, "a voiceprint"), forget)
 
     # Meetings and their files
 

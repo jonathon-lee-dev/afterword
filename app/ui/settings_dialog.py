@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import __version__, ai, autostart, corrections, remote, summary, updates
+from app import __version__, ai, autostart, corrections, library_sync, remote, summary, updates
 from app.capture import teams
 from app import graph_calendar
 from app.capture.live_feed import LIVE_SETTING
@@ -224,8 +224,9 @@ class SettingsDialog(QDialog):
     NARROW = 560  # narrower than this, the list of pages becomes a drop-down above the page
     _last_page = 0  # the page shown last, opened again the next time in this run
 
-    def __init__(self, db: Database, parent: QWidget | None = None, busy=None):
-        """`busy` says why the app cannot restart to update just now (a meeting is being recorded, say), or None."""
+    def __init__(self, db: Database, parent: QWidget | None = None, busy=None, library_status: str = ""):
+        """`busy` says why the app cannot restart to update just now (a meeting is being recorded, say), or None.
+        `library_status` is how keeping in step with the shared library stands (app/library_sync.py)."""
         super().__init__(parent)
         self._db = db
         self._busy = busy or (lambda: None)
@@ -465,6 +466,12 @@ class SettingsDialog(QDialog):
         server_buttons.addWidget(self._remove_server_key)
         self._server_status = QLabel()
         self._server_status.setWordWrap(True)
+        # The shared library (app/library_sync.py): off unless ticked
+        self._library = QCheckBox()
+        self._library.setChecked(library_sync.is_on(db))
+        self._library_status = QLabel(library_status if self._library.isChecked() else "")
+        self._library_status.setWordWrap(True)
+        self._library_status.setVisible(bool(self._library_status.text()))
         server_section = self._section(
             "Processing server (optional)",
             self._note(
@@ -482,6 +489,15 @@ class SettingsDialog(QDialog):
                 "from the office, the meeting is processed here as before, or waits for the server, as chosen above. "
                 "Processing here needs the models that the normal install includes."
             ),
+            self._check_row(self._library, "Share people and voices with the other computers that use this server"),
+            self._note(
+                "Off unless ticked, and only if your IT team has switched on the server's shared library. Everyone "
+                "this laptop knows, with their emails and voiceprints and the few seconds of speech each was made "
+                "from, is then kept on the server, and everyone the other computers know comes here, so a voice "
+                "named on one computer is recognised on all of them. Deleting a person or a voiceprint then deletes "
+                "it on every computer. Meetings stay on this laptop. Without the server, everything works as before."
+            ),
+            self._library_status,
         )
         self._show_server_status()
 
@@ -932,13 +948,35 @@ class SettingsDialog(QDialog):
         """Processing on the server needs its address and a key; a fingerprint, if typed, must be one."""
         try:
             remote.normal_fingerprint(self._server_fingerprint.text())
-            if self._where.currentData() == remote.SERVER:
+            if self._where.currentData() == remote.SERVER or self._library.isChecked():
                 self._server_client()
         except (ValueError, remote.ServerError) as error:
             self._show_page(self._server_page)  # the setting that needs attention is in view behind the message
             QMessageBox.warning(self, "Processing server", f"To use the processing server: {error}")
             return False
         return True
+
+    def _library_agreed(self) -> bool:
+        """Sharing people and voices, newly ticked, is confirmed once: from then on deleting is for every computer."""
+        if not self._library.isChecked() or library_sync.is_on(self._db):
+            return True
+        people = len(self._db.people())
+        prints = sum(self._db.voiceprint_counts().values())
+        answer = QMessageBox.question(
+            self,
+            "Share people and voices",
+            f"Share the {people} {'person' if people == 1 else 'people'} and {prints} "
+            f"voiceprint{'' if prints == 1 else 's'} on this laptop with every computer that uses the processing "
+            "server, and take the ones they have?\n\nDeleting a person or a voiceprint will then delete it on every "
+            "computer.",
+            _YES_NO,
+            _NO,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            return True
+        self._show_page(self._server_page)
+        self._library.setChecked(False)
+        return False
 
     def _save_server_settings(self) -> None:
         address = self._server_address.text().strip()
@@ -949,6 +987,7 @@ class SettingsDialog(QDialog):
         self._db.set_setting(remote.ADDRESS_SETTING, address)
         self._db.set_setting(remote.FINGERPRINT_SETTING, remote.normal_fingerprint(self._server_fingerprint.text()) or "")
         self._db.set_setting(remote.FALLBACK_SETTING, self._server_fallback.currentData())
+        self._db.set_setting(library_sync.ON_SETTING, "1" if self._library.isChecked() else "0")
 
     # The AI service
 
@@ -1124,7 +1163,7 @@ class SettingsDialog(QDialog):
         summary.set_prompt(self._db, self._prompt.text())
 
     def accept(self) -> None:
-        if not self._owner_agreed() or not self._ai_agreed() or not self._server_agreed():
+        if not self._owner_agreed() or not self._ai_agreed() or not self._server_agreed() or not self._library_agreed():
             self.update_to_install = None  # Settings stays open; Restart to update can be clicked again
             return
         name = self._owner.text().strip()

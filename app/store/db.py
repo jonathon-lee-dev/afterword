@@ -86,6 +86,32 @@ END;
 """
         for table, kind in (("people", PERSON), ("voiceprints", VOICEPRINT), ("meetings", MEETING))
     ),
+    # 5: what this computer has in step with the shared library on the processing server (app/library_sync.py).
+    # `shared` holds, for each person and voiceprint the library has, what the library last agreed for it; a
+    # row whose details no longer match has changed here and is sent. `shared_deletions` holds what was
+    # deleted here and must be deleted in the library too, put there by the database itself, whoever deletes.
+    """
+CREATE TABLE shared (
+    uid TEXT PRIMARY KEY,
+    sent TEXT NOT NULL,
+    meeting TEXT,
+    clip_wanted INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE shared_deletions (
+    uid TEXT PRIMARY KEY,
+    forget INTEGER NOT NULL DEFAULT 1
+);
+"""
+    + "".join(
+        f"""
+CREATE TRIGGER {table}_shared_gone AFTER DELETE ON {table} WHEN OLD.uid IN (SELECT uid FROM shared)
+BEGIN
+    INSERT OR IGNORE INTO shared_deletions (uid) VALUES (OLD.uid);
+    DELETE FROM shared WHERE uid = OLD.uid;
+END;
+"""
+        for table in ("people", "voiceprints")
+    ),
 ]
 LAYOUT = 1 + len(_UPGRADES)
 
@@ -417,11 +443,22 @@ class Database:
                     "VALUES (?, ?, ?, ?, ?, ?)",
                     (person_id, blob, track_type, meeting_id, _now(), clip),
                 )
-            self._db.execute(
-                "DELETE FROM voiceprints WHERE person_id = ? AND id NOT IN "
-                "(SELECT id FROM voiceprints WHERE person_id = ? ORDER BY id DESC LIMIT ?)",
-                (person_id, person_id, MAX_VOICEPRINTS_PER_PERSON),
-            )
+            self._trim_voiceprints(person_id)
+
+    def _trim_voiceprints(self, person_id: int) -> None:
+        """Keep a person's newest voiceprints, MAX_VOICEPRINTS_PER_PERSON of them. Newest by when each was made,
+        so every computer sharing a library drops the same ones. One the library has is deleted there too,
+        but only the voiceprint: its voice stays in the meeting it was learned from (forget 0)."""
+        kept = (
+            "SELECT id FROM voiceprints WHERE person_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
+            (person_id, MAX_VOICEPRINTS_PER_PERSON),
+        )
+        self._db.execute(
+            "INSERT OR IGNORE INTO shared_deletions (uid, forget) SELECT uid, 0 FROM voiceprints WHERE person_id = ? "
+            f"AND uid IN (SELECT uid FROM shared) AND id NOT IN ({kept[0]})",
+            (person_id, *kept[1]),
+        )
+        self._db.execute(f"DELETE FROM voiceprints WHERE person_id = ? AND id NOT IN ({kept[0]})", (person_id, *kept[1]))
 
     def delete_voiceprints(self, person_id: int) -> int:
         """Forget a person's voice (plan.md section 10), in the meetings' files too. Returns how many were deleted."""
@@ -517,6 +554,145 @@ class Database:
         if forgotten:
             self._drop_copies()  # they still hold the voices just forgotten
         return forgotten
+
+    # The shared library (app/library_sync.py): what the library last agreed for each row, and what to delete there
+
+    def shared_state(self) -> dict[str, tuple[str, str | None, bool]]:
+        """For each person and voiceprint the library has: what it last agreed (app/library_sync.py says how
+        that is written), the meeting it ties a voiceprint to, and whether the voiceprint's clip is still to fetch."""
+        rows = self._db.execute("SELECT uid, sent, meeting, clip_wanted FROM shared")
+        return {uid: (sent, meeting, bool(wanted)) for uid, sent, meeting, wanted in rows}
+
+    def mark_shared(self, uid: str, sent: str, meeting: str | None = None, clip_wanted: bool = False) -> bool:
+        """Record what the library has agreed for a person or voiceprint. If it was deleted here meanwhile, its
+        deletion is queued for the library instead, and False is returned."""
+        table = "people" if uid.startswith(PERSON + "_") else "voiceprints"
+        with self._db:
+            if self._db.execute(f"SELECT 1 FROM {table} WHERE uid = ?", (uid,)).fetchone() is None:
+                self._db.execute("INSERT OR IGNORE INTO shared_deletions (uid) VALUES (?)", (uid,))
+                return False
+            self._db.execute(
+                "INSERT INTO shared (uid, sent, meeting, clip_wanted) VALUES (?, ?, ?, ?) ON CONFLICT(uid) DO UPDATE "
+                "SET sent = excluded.sent, meeting = excluded.meeting, clip_wanted = excluded.clip_wanted",
+                (uid, sent, meeting, int(clip_wanted)),
+            )
+        return True
+
+    def shared_row(self, uid: str) -> tuple[str, str | None, bool] | None:
+        """One row of shared_state, or None when the library does not have it (as far as this computer knows)."""
+        row = self._db.execute("SELECT sent, meeting, clip_wanted FROM shared WHERE uid = ?", (uid,)).fetchone()
+        return (row[0], row[1], bool(row[2])) if row else None
+
+    def unshare(self, uid: str) -> None:
+        """Forget that the library has this row, so deleting it here is not sent there: it is gone there already."""
+        with self._db:
+            self._db.execute("DELETE FROM shared WHERE uid = ?", (uid,))
+            self._db.execute("DELETE FROM shared_deletions WHERE uid = ?", (uid,))
+
+    def shared_deletions(self) -> list[tuple[str, bool]]:
+        """What was deleted here and is still to be deleted in the library: (id, whether its voice is forgotten too)."""
+        return [(uid, bool(forget)) for uid, forget in self._db.execute("SELECT uid, forget FROM shared_deletions ORDER BY rowid")]
+
+    def deletion_sent(self, uid: str) -> None:
+        with self._db:
+            self._db.execute("DELETE FROM shared_deletions WHERE uid = ?", (uid,))
+
+    def leave_library(self) -> None:
+        """Forget everything about being in step with a library (another server, or one set up again). The people
+        and voiceprints stay here, as this computer's own, and are offered to the next library from scratch."""
+        with self._db:
+            self._db.execute("DELETE FROM shared")
+            self._db.execute("DELETE FROM shared_deletions")
+
+    def set_uid(self, table: str, row_id: int, uid: str) -> bool:
+        """Give a person or voiceprint the permanent id it has in the library: it was found to be the same one.
+        False, and nothing changes, when another row here has that id already."""
+        if table not in ("people", "voiceprints"):
+            raise ValueError(table)
+        with self._db:
+            if self._db.execute(f"SELECT 1 FROM {table} WHERE uid = ? AND id != ?", (uid, row_id)).fetchone():
+                return False
+            self._db.execute(f"UPDATE {table} SET uid = ? WHERE id = ?", (uid, row_id))
+        return True
+
+    def person_with_uid(self, uid: str) -> Person | None:
+        return _person(self._db.execute(f"{_PERSON} WHERE uid = ?", (uid,)).fetchone())
+
+    def add_person_from_library(self, uid: str, name: str, email: str | None) -> int:
+        with self._db:
+            cursor = self._db.execute(
+                "INSERT INTO people (id, name, email, uid) VALUES (?, ?, ?, ?)", (self._next_person_id(), name, normal_email(email), uid)
+            )
+        return cursor.lastrowid
+
+    def update_person_from_library(self, person_id: int, was: Person, name: str, email: str | None) -> bool:
+        """Take a person's name and email from the library, unless they were changed here since `was` was read.
+        Names and emails need not be unique for a moment: the library settles that (app/library_sync.py)."""
+        with self._db:
+            return bool(
+                self._db.execute(
+                    "UPDATE people SET name = ?, email = ? WHERE id = ? AND name = ? AND email IS ?",
+                    (name, normal_email(email), person_id, was.name, was.email),
+                ).rowcount
+            )
+
+    def library_voiceprints(self) -> list[tuple]:
+        """Each voiceprint as the library sees it: (id, its id, its person's id, source, its meeting's id or None,
+        when it was made, whether it has a clip). Without the voices themselves, which voiceprint_embedding reads."""
+        return list(
+            self._db.execute(
+                "SELECT v.id, v.uid, p.uid, v.track_type, m.uid, v.created_at, v.clip IS NOT NULL FROM voiceprints v "
+                "JOIN people p ON p.id = v.person_id LEFT JOIN meetings m ON m.id = v.meeting_id ORDER BY v.id"
+            )
+        )
+
+    def voiceprint_with_uid(self, uid: str) -> tuple | None:
+        """(id, person id, source, meeting's number here, has a clip) of the voiceprint with this permanent id."""
+        return self._db.execute(
+            "SELECT id, person_id, track_type, meeting_id, clip IS NOT NULL FROM voiceprints WHERE uid = ?", (uid,)
+        ).fetchone()
+
+    def voiceprint_with_voice(self, embedding: np.ndarray) -> tuple[int, str] | None:
+        """(id, permanent id) of a voiceprint holding exactly this voice."""
+        blob = np.asarray(embedding, dtype=np.float32).tobytes()
+        return self._db.execute("SELECT id, uid FROM voiceprints WHERE embedding = ? LIMIT 1", (blob,)).fetchone()
+
+    def person_embeddings(self, person_id: int) -> list[np.ndarray]:
+        return self._person_prints(person_id)
+
+    def add_voiceprint_from_library(
+        self, uid: str, person_id: int, embedding: np.ndarray, track_type: str | None, meeting_id: int | None, created_at: str | None
+    ) -> bool:
+        """Save a voiceprint another computer made, then keep the person's newest ten (_trim_voiceprints). False
+        when it is older than all ten: it is then deleted in the library too, its voice kept in its meeting."""
+        with self._db:
+            self._db.execute(
+                "INSERT INTO voiceprints (person_id, embedding, track_type, meeting_id, created_at, uid) VALUES (?, ?, ?, ?, ?, ?)",
+                (person_id, np.asarray(embedding, dtype=np.float32).tobytes(), track_type, meeting_id, created_at or _now(), uid),
+            )
+            self._trim_voiceprints(person_id)
+            if self._db.execute("SELECT 1 FROM voiceprints WHERE uid = ?", (uid,)).fetchone() is None:
+                self._db.execute("INSERT OR IGNORE INTO shared_deletions (uid, forget) VALUES (?, 0)", (uid,))
+                return False
+        return True
+
+    def update_voiceprint_from_library(self, voiceprint_id: int, person_id: int, track_type: str | None, meeting_id: int | None) -> None:
+        with self._db:
+            self._db.execute(
+                "UPDATE voiceprints SET person_id = ?, track_type = ?, meeting_id = ? WHERE id = ?",
+                (person_id, track_type, meeting_id, voiceprint_id),
+            )
+            self._trim_voiceprints(person_id)
+
+    def drop_voiceprint(self, voiceprint_id: int) -> None:
+        """Delete a voiceprint row and nothing else: its voice stays in the meeting's files. For one that another
+        computer dropped only to keep a person's newest ten, and for a second copy of the same voice."""
+        with self._db:
+            self._db.execute("DELETE FROM voiceprints WHERE id = ?", (voiceprint_id,))
+
+    def meeting_numbers(self) -> dict[str, int]:
+        """Each meeting's number here, by its permanent id."""
+        return {uid: id for id, uid in self._db.execute("SELECT id, uid FROM meetings")}
 
     # Vocabulary
 

@@ -6,7 +6,7 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QFile, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QFile, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QActionGroup,
     QColor,
@@ -45,7 +45,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import remote, single_instance, updates
+from app import library_sync, remote, single_instance, updates
 from app.capture import teams
 from app.store.db import Database, Meeting
 from app.store.files import write_json
@@ -447,6 +447,12 @@ class _MeetingDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class _LibraryRelay(QObject):
+    """Brings word from the shared library's thread (app/library_sync.py) to the window's: people changed."""
+
+    changed = Signal()
+
+
 class _ServerCheck(QThread):
     """Asks the processing server whether it answers now, off the window's thread. True when it answers,
     even to refuse: the meetings waiting are then sent, and fail with its words or are processed here,
@@ -654,6 +660,11 @@ class MainWindow(QMainWindow):
         self.people_view = PeopleView(self.db, self._data_dir, lambda: self.record_view.is_recording)
         self.people_view.open_meeting.connect(self.open_preview)
         self.people_view.person_picked.connect(self._person_picked)
+        # People and voices in step with the shared library on the processing server, once ticked in Settings.
+        self._library_relay = _LibraryRelay(self)
+        self._library_relay.changed.connect(self._library_changed)
+        self._library_sync: library_sync.LibrarySync | None = None
+        self._start_library_sync()
         # A processed meeting at a glance: who spoke and its summary.
         self.meeting_preview = MeetingPreview(self.db, self.ai)
         self.meeting_preview.try_again.connect(self._try_again_from_preview)
@@ -1451,8 +1462,29 @@ class MainWindow(QMainWindow):
             self._show_side = False
             self._apply_layout()
 
+    def _start_library_sync(self) -> None:
+        """Start keeping people and voices in step with the shared library, once sharing is ticked. The thread
+        then runs until the app quits, resting while sharing is off; a change in Settings wakes it."""
+        if self._library_sync is not None:
+            self._library_sync.wake()
+            return
+        if not library_sync.is_on(self.db):
+            return
+        self._library_sync = library_sync.LibrarySync(self._db_path, self._data_dir, changed=self._library_relay.changed.emit)
+        self._library_sync.start()
+
+    def _library_changed(self) -> None:
+        """People or voices came from, or went because of, the shared library."""
+        if self._shut or self._stack.currentWidget() is not self.people_view:
+            return  # the People page reads them again when it is next opened
+        focus = QApplication.focusWidget()
+        if isinstance(focus, QLineEdit) and self.people_view.isAncestorOf(focus):
+            return  # something is being typed there: not swept away
+        self.people_view.refresh()
+
     def open_settings(self) -> None:
-        dialog = SettingsDialog(self.db, self, busy=self.update_blocker)
+        status = self._library_sync.status if self._library_sync is not None else ""
+        dialog = SettingsDialog(self.db, self, busy=self.update_blocker, library_status=status)
         try:
             saved = dialog.exec()
             update = dialog.update_to_install
@@ -1469,6 +1501,7 @@ class MainWindow(QMainWindow):
                 self.transcript_view.refresh()
             self.people_view.refresh()  # the owner's name may have changed
             self.ai.run_pending()  # a key fixed, say, lets waiting work go ahead
+            self._start_library_sync()  # sharing ticked or unticked, or the server changed
 
     def _delete_closed_dialogs(self) -> None:
         """Delete the closed dialogs whose work in the background (a sign-in, an update check) has ended.
@@ -1959,6 +1992,9 @@ class MainWindow(QMainWindow):
                 self._server_check.terminate()
                 self._server_check.wait(1000)
         self.processing_view.cancel()
+        if self._library_sync is not None:
+            # It may be waiting on the server; it ends with the app, and what it had not sent is sent next time.
+            self._library_sync.stop()
         self.people_view.shut_down()
         self.ai.shut_down()
         if self._teams_worker is not None and self._teams_worker.isRunning():
