@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.job_context import RESULT_FILES, write_database
+from app.store.files import write_text_safely
 from app.store.paths import MEETING_JSON, TRACK_FILES
 
 from .config import Config
@@ -138,9 +139,8 @@ class JobStore:
 
     def _write_record(self, job: Job) -> None:
         record = {"id": job.id, "device": job.device, "created": job.created, "state": job.state, "error": job.error, "retry": job.retry}
-        partial = self.folder(job) / "job.partial"
-        partial.write_text(json.dumps(record), encoding="utf-8")
-        partial.replace(self.folder(job) / "job.json")
+        # As the app saves its own files: a scan or a reader holding job.json for a moment on Windows does not fail the job.
+        write_text_safely(self.folder(job) / "job.json", json.dumps(record))
 
     def _read_events(self, job: Job) -> list[dict]:
         try:

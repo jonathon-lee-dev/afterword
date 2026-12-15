@@ -234,6 +234,29 @@ def test_a_job_cut_off_by_a_restart_is_marked_failed(config):
     assert not store.meeting_folder(job).exists()  # its recording is not kept
 
 
+def test_a_job_is_saved_even_when_windows_holds_its_record_for_a_moment(config, monkeypatch):
+    # On Windows a scan or a reader can hold job.json just as the new copy goes in: once, this failed a test job.
+    import os
+
+    store = JobStore(config)
+    job = store.create("d_1", {"mode": "own-laptop"}, CONTEXT)
+    real_replace, refused = os.replace, []
+
+    def held_once(source, target):
+        if str(target).endswith("job.json") and not refused:
+            refused.append(target)
+            raise PermissionError(13, "Access is denied")
+        return real_replace(source, target)
+
+    monkeypatch.setattr(os, "replace", held_once)
+    job.state, job.error = FAILED, "Traceback: something broke"
+    store._write_record(job)
+    assert refused  # the first try was refused, the next one went in
+    saved = json.loads((store.folder(job) / "job.json").read_text(encoding="utf-8"))
+    assert saved["state"] == FAILED and saved["error"] == "Traceback: something broke"
+    assert sorted(p.name for p in store.folder(job).iterdir() if "partial" in p.name) == []
+
+
 def test_old_jobs_are_cleaned_away(config):
     store = JobStore(config)
     old = store.create("d_1", {}, CONTEXT)
