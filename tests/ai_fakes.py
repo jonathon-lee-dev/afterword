@@ -61,10 +61,14 @@ class FakeOpenAI:
     """Stands in for openai.OpenAI (any OpenAI-compatible service)."""
 
     def __init__(self, answer="An answer.", finish_reason="stop", error=None, refusal=None,
-                 models=("gpt-6.1-terra", "text-embedding-3-large", "gpt-6-luna", "whisper-1"), usage=(1500, 400)):
-        """`usage`: (prompt, completion) tokens, as OpenAI counts them; None for a service that gives no count."""
+                 models=("gpt-6.1-terra", "text-embedding-3-large", "gpt-6-luna", "whisper-1"), usage=(1500, 400),
+                 prompt_tokens=None):
+        """`usage`: (prompt, completion) tokens, as OpenAI counts them; None for a service that gives no count.
+        `prompt_tokens`: what the service says it read, in place of usage's first number."""
         self.requests = []
         self.answer, self.finish_reason, self.error, self.refusal, self._models = answer, finish_reason, error, refusal, models
+        if prompt_tokens is not None:
+            usage = (prompt_tokens, usage[1] if usage else 0)
         self.usage = usage
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
         self.models = SimpleNamespace(retrieve=self._retrieve, list=self._list)

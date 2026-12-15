@@ -201,8 +201,11 @@ class AIService(QObject):
         if kind == WORDS:
             owner = self._db.owner()
             vocabulary, owner_name = self._db.vocabulary(), owner.name if owner else None
+            people = [person.name for person in self._db.people()]
             sent = [turn["text"] for turn in transcript.turns]  # to check the lines still match when the answer comes
-            work = lambda: corrections.check(transcript, vocabulary, owner_name, chosen, self.client, spent)
+            work = lambda: corrections.check(
+                transcript, vocabulary, owner_name, chosen, self.client, spent=spent, people=people
+            )
         else:
             text, prompt = summary.transcript_text(transcript), summary.prompt(self._db)
             self._own_prompt = summary.has_own_prompt(self._db)
@@ -251,10 +254,18 @@ class AIService(QObject):
         self._next()
 
     def _fail(self, kind: str, folder: str, error: ai.AIError) -> None:
-        self.errors[(kind, folder)] = str(error)
+        message = str(error)
         pending = _pending_file(kind, folder)
         if error.final:
             pending.unlink(missing_ok=True)
+        elif error.answered and pending.is_file():
+            # Asking again costs as much and will likely fail the same way: a few tries, then it stops waiting.
+            # The Summary or Check words button still asks.
+            if summary.count_try(pending) >= summary.MAX_TRIES:
+                pending.unlink(missing_ok=True)
+                what = "The words could not be checked" if kind == WORDS else "The summary could not be made"
+                message = f"{what} after {summary.MAX_TRIES} tries: {error}"
         elif error.try_later and pending.is_file():
             self._retry.start()  # and again when the connection next changes, or the app starts
-        self.finished.emit(kind, folder, False, str(error))
+        self.errors[(kind, folder)] = message
+        self.finished.emit(kind, folder, False, message)

@@ -2,7 +2,9 @@
 folders made here, with its steps and the app's start replaced."""
 
 import json
+import os
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -89,9 +91,42 @@ class Steps:
             raise runner.Failed(f"{step['title']} did not finish (error 2).")
 
 
-def _update(plan, steps, waited=True):
+class _Key:
+    def __init__(self, values):
+        self.values = values
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+class FakeRegistry:
+    """Stands in for winreg: the person's list of installed apps, with Afterword's entry if given."""
+
+    HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_SZ = "HKCU", 0x20019, 0x0002, 1
+
+    def __init__(self, entry: dict | None = None):
+        self.keys = {} if entry is None else {("HKCU", runner.UNINSTALL_KEY): dict(entry)}
+
+    def OpenKey(self, root, path, reserved, access):  # noqa: N802 - winreg's names
+        if (root, path) not in self.keys:
+            raise FileNotFoundError(2, "The system cannot find the file specified")
+        return _Key(self.keys[(root, path)])
+
+    def QueryValueEx(self, key, name):  # noqa: N802
+        if name not in key.values:
+            raise FileNotFoundError(2, "The system cannot find the file specified")
+        return key.values[name], self.REG_SZ
+
+    def SetValueEx(self, key, name, reserved, kind, value):  # noqa: N802
+        key.values[name] = value
+
+
+def _update(plan, steps, waited=True, registry=None):
     started = []
-    result = runner.update(plan, wait=lambda pid, seconds: waited, run=steps, start=started.append)
+    result = runner.update(plan, wait=lambda pid, seconds: waited, run=steps, start=started.append, registry=registry or FakeRegistry())
     return result, started
 
 
@@ -217,6 +252,115 @@ def test_a_finished_update_is_only_tidied_up(setup):
     _folder(root, {f"{runner.OLD}/app/kept.py": "old kept\n"})
     runner.undo_leftovers(root, runner.Log(None))  # no .update-names: the update had finished
     assert not (root / runner.OLD).exists() and (root / "app/kept.py").read_text(encoding="utf-8") == "old kept\n"
+
+
+def test_an_update_at_work_is_seen_from_outside_until_afterword_is_started(setup):
+    """A copy of Afterword started during the update waits for it; the one the update starts does not."""
+    root, plan = setup
+    seen = []
+    steps = Steps()
+    started = []
+
+    def run(step, folder, log, show):
+        seen.append(runner.running(root))
+        steps(step, folder, log, show)
+
+    def start(plan):
+        seen.append(runner.running(root))
+        started.append(plan)
+
+    assert not runner.running(root)
+    result = runner.update(plan, wait=lambda pid, seconds: True, run=run, start=start, registry=FakeRegistry())
+    assert result["ok"] and seen == [True, True, False] and started == [plan]
+    assert not (root / runner.RUNNING).exists()
+
+
+def test_a_second_update_at_the_same_time_changes_nothing(setup):
+    root, plan = setup
+    before = _contents(root)
+    held = runner.hold(root)
+    try:
+        assert runner.running(root)
+        steps = Steps()
+        result, started = _update(plan, steps)
+    finally:
+        runner.let_go(held, root)
+    assert result["message"] == "Another update of Afterword is under way, so nothing was changed."
+    assert steps.ran == [] and started == [] and _contents(root) == before  # the update at work starts Afterword
+    assert not Path(plan["result"]).exists()  # nor is its result written over
+    assert not runner.running(root)
+
+
+def test_an_update_cut_short_is_noticed(setup):
+    root, plan = setup
+    assert not runner.left_over(root)
+    runner.write_list(root / runner.NAMES, ["app/kept.py"])
+    assert runner.left_over(root)
+
+
+def test_afterword_puts_back_an_update_cut_short_when_it_starts(setup, tmp_path):
+    from app.main import BUSY, PUT_BACK, update_in_the_way
+
+    root, plan = setup
+    before = _contents(root)
+    assert update_in_the_way(root) is None  # nothing to do: the usual start
+
+    # Cut short half-way through swapping, with no update at work.
+    names = runner.unpack(Path(plan["zip"]), root / runner.NEW, "0.2.7")
+    runner.write_list(root / runner.NAMES, names)
+    runner.move(root / "app/kept.py", root / runner.OLD / "app/kept.py")
+    runner.move(root / runner.NEW / "app/kept.py", root / "app/kept.py")
+    held = runner.hold(root)
+    try:
+        assert update_in_the_way(root) == BUSY  # the update at work is left to finish, and starts Afterword itself
+    finally:
+        runner.let_go(held, root)
+    assert (root / runner.NAMES).exists()
+
+    # No .update-running at all: the runner of an older version, which takes no lock, may still be at work.
+    assert update_in_the_way(root) == BUSY and (root / runner.NAMES).exists()
+    long_ago = time.time() - 31 * 60
+    os.utime(root / runner.NAMES, (long_ago, long_ago))  # half an hour on, it is clearly over
+
+    log = tmp_path / "data" / "update" / "undone.log"
+    assert update_in_the_way(root, log) == PUT_BACK  # then Afterword starts afresh, from the old files
+    assert _contents(root) == before
+    assert "Undoing an earlier update" in log.read_text(encoding="utf-8")
+    assert update_in_the_way(root) is None
+
+    _folder(root, {f"{runner.OLD}/app/kept.py": "old kept\n"})  # an update that finished, but was not tidied
+    assert update_in_the_way(root) is None and not (root / runner.OLD).exists()
+
+
+def test_the_list_of_installed_apps_shows_the_new_version(setup):
+    root, plan = setup
+    registry = FakeRegistry({"DisplayName": "Afterword", "DisplayVersion": "0.2.6", "InstallLocation": str(root)})
+    result, _ = _update(plan, Steps(), registry=registry)
+    assert result["ok"] and registry.keys[("HKCU", runner.UNINSTALL_KEY)]["DisplayVersion"] == "0.2.7"
+
+
+def test_the_list_of_installed_apps_is_changed_only_for_this_folder(tmp_path):
+    other = FakeRegistry({"DisplayVersion": "0.2.6", "InstallLocation": str(tmp_path / "Other")})
+    assert not runner.note_version(tmp_path / "Afterword", "0.2.7", other)
+    assert other.keys[("HKCU", runner.UNINSTALL_KEY)]["DisplayVersion"] == "0.2.6"
+    assert not runner.note_version(tmp_path / "Afterword", "0.2.7", FakeRegistry())  # installed by install.bat: no entry
+    assert not runner.note_version(tmp_path / "Afterword", "0.2.7", FakeRegistry({"DisplayVersion": "0.2.6"}))
+    same = FakeRegistry({"DisplayVersion": "0.2.6", "InstallLocation": str(tmp_path / "AFTERWORD") + "\\"})
+    if sys.platform == "win32":
+        assert runner.note_version(tmp_path / "Afterword", "0.2.7", same)  # Windows folders ignore case
+        assert same.keys[("HKCU", runner.UNINSTALL_KEY)]["DisplayVersion"] == "0.2.7"
+
+
+def test_when_the_old_files_cannot_be_put_back_it_points_to_the_silent_install(setup, monkeypatch):
+    root, plan = setup
+
+    def stuck(root, names):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(runner, "undo", stuck)
+    result, _ = _update(plan, Steps(fail="uv"))
+    assert "Putting Afterword 0.2.6 back did not finish either" in result["message"]
+    assert "Afterword-0.2.7.zip" in result["message"] and f'silent_install.cmd -Destination "{root}"' in result["message"]
 
 
 def test_a_step_runs_in_afterwords_folder_and_shows_its_last_line(tmp_path):

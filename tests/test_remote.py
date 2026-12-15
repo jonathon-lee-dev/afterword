@@ -178,6 +178,31 @@ def test_a_key_the_server_does_not_know_means_the_laptop_takes_over(tmp_path, la
     assert not job.unreachable  # it answered and refused: waiting would only repeat that
 
 
+class _FailedJob:
+    """A server whose job failed: with `retry`, for reasons of its own (it restarted part way)."""
+
+    def __init__(self, retry: bool):
+        self.retry = retry
+
+    def events(self, job, after):
+        return {"events": [], "next": 0, "state": "failed", "error": "The processing server restarted.", "retry": self.retry}
+
+    def delete(self, job):
+        pass
+
+
+@pytest.mark.parametrize("retry, outcome, unreachable", [(True, remote.FALLBACK, True), (False, remote.FAILED, False)])
+def test_a_job_the_server_lost_is_sent_again_not_failed(tmp_path, retry, outcome, unreachable):
+    """After a restart the server marks the jobs it was running as failed, for the laptop to send again. A
+    laptop set to wait for the server then waits and sends it again, as when the server gave no answer."""
+    job = remote.RemoteRun(tmp_path, tmp_path / "app.db", tmp_path)
+    job._client, job._job = _FailedJob(retry), "j_1"
+    job._run = job._follow
+    job.run()
+    assert (job.outcome, job.unreachable) == (outcome, unreachable)
+    assert job.message == "The processing server restarted."
+
+
 def test_a_server_with_another_voice_model_is_not_used(tmp_path, laptop, server, key, monkeypatch):
     data, db = laptop
     use_server(db, data, server.address, key)

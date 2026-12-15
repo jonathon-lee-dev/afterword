@@ -64,6 +64,11 @@ class Unreachable(ServerError):
     """No answer at all: the server is off, or this laptop is not on its network."""
 
 
+class SendAgain(Unreachable):
+    """The server lost the job without it failing on the meeting (it restarted part way, say) and asks for it
+    to be sent again. Handled as no answer: a laptop set to wait for the server sends it again when it answers."""
+
+
 class JobFailed(Exception):
     """The pipeline itself failed on the meeting, on the server. It would fail on the laptop too."""
 
@@ -498,5 +503,5 @@ class RemoteRun(threading.Thread):
             if state == "failed":
                 message = answer.get("error") or "Processing failed on the processing server."
                 if answer.get("retry"):
-                    raise ServerError(message)
+                    raise SendAgain(message)  # not the meeting's fault: sent again, or done here, as Settings say
                 raise JobFailed(message)

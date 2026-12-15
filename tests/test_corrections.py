@@ -114,6 +114,50 @@ def test_numbers_and_dates_in_words_and_negations_are_held_to_the_same_rule(tmp_
     assert [item["right"] for item in kept[1]] == ["Monday", "won't"]  # "will send": still sure of "send"
 
 
+def test_words_the_engine_was_sure_of_change_only_to_a_close_spelling_or_a_known_name(tmp_path):
+    """A participant could steer the model into changing what was decided. A word the speech engine was sure
+    of may only become a close spelling of itself, or a name or term the app knows."""
+    turns = [
+        {"start": 0, "end": 9, "speaker": "S1", "track": "mic", "flags": [],
+         "text": "The board approved the increase before Kaleido signed with Jon.",
+         "words": [{"w": w, "start": i, "end": i + 1, "conf": 0.95}
+                   for i, w in enumerate("The board approved the increase before Kaleido signed with Jon.".split())]},
+    ]
+    transcript = MeetingTranscript(make_meeting(tmp_path, turns=turns))
+    changed_meaning = [
+        {"line": 1, "wrong": "approved", "right": "rejected", "reason": "steered"},
+        {"line": 1, "wrong": "increase before", "right": "decrease after", "reason": "steered"},
+        {"line": 1, "wrong": "increase", "right": "decrease", "reason": "close spelling, another word"},
+        {"line": 1, "wrong": "board", "right": "committee", "reason": "steered"},
+        {"line": 1, "wrong": "before", "right": "after", "reason": "steered"},
+        {"line": True, "wrong": "board", "right": "Board", "reason": "true is not line 1"},
+    ]
+    assert corrections.valid(transcript, changed_meaning) == {}
+
+    misheard = [
+        {"line": 1, "wrong": "Kaleido", "right": "Caledo", "reason": "close spelling of the company's name"},
+        {"line": 1, "wrong": "Jon.", "right": "John", "reason": "close spelling"},
+    ]
+    assert [item["right"] for item in corrections.valid(transcript, misheard)[0]] == ["Caledo", "John"]
+
+    names = corrections.known(transcript, [("harbour line", "Harbourline")], "Alex", people=["Siobhan Kelly"])
+    known_names = [
+        {"line": 1, "wrong": "board", "right": "Harbourline", "reason": "a vocabulary term"},
+        {"line": 1, "wrong": "with Jon.", "right": "with Siobhan", "reason": "a person saved in the app"},
+        {"line": 1, "wrong": "Kaleido", "right": "Priya", "reason": "an attendee"},
+    ]
+    assert len(corrections.valid(transcript, known_names, names)[0]) == 3
+    kept = corrections.valid(transcript, known_names)
+    assert [item["right"] for item in kept[0]] == ["Priya"]  # without them, only the attendee is known
+
+
+def test_check_knows_the_people_saved_in_the_app(tmp_path):
+    transcript = MeetingTranscript(make_meeting(tmp_path))
+    client = FakeOpenAI(answer=proposals((1, "budget", "Siobhan", "A person.")))
+    assert corrections.check(transcript, [], "Alex", GROK, client) == {}
+    assert corrections.check(transcript, [], "Alex", GROK, client, people=["Siobhan"]) == {0: [{"wrong": "budget", "right": "Siobhan", "reason": "A person."}]}
+
+
 def test_words_are_matched_whole_ignoring_case_and_punctuation():
     words = [{"w": w} for w in "Yes, Pria's figures, harbour line.".split()]
     assert corrections.find(words, "pria") == (1, 2)

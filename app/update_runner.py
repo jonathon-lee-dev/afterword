@@ -19,8 +19,13 @@ the steps to run and how to start Afterword. In order, it:
 7. starts Afterword.
 
 If a step fails, it removes the new files, moves the old ones back and runs uv sync again, so the old
-version works as before. If it is cut short (the computer turned off, say), the next update first undoes
-what it left: .update-names lists the new files until the new version is fully in place.
+version works as before. If it is cut short (the computer turned off, say), Afterword undoes what it left
+when it next starts (app/main.py), as does the next update: .update-names lists the new files until the
+new version is fully in place. While it works it holds .update-running locked, so a copy of Afterword
+started meanwhile knows to wait (running()); the system lets go of the lock however this ends.
+
+After a good update, the version in the person's list of installed apps is brought up to date, when
+scripts/silent_install.ps1 put Afterword there for this folder (note_version).
 
 .venv and .git are never touched. Recordings, transcripts, voices and settings are in the app's data
 folder, which this never touches either.
@@ -45,8 +50,11 @@ from pathlib import Path
 NEW = ".update-new"  # the new version's files, unpacked, until they are moved into place
 OLD = ".update-old"  # the files they replace, until the new version is fully in place
 NAMES = ".update-names"  # the new version's files, while an update is under way
+RUNNING = ".update-running"  # held locked while this runs
 FILES = ".afterword-files"  # the installed version's files (also in each zip), so files a version drops are removed
-LEFT_ALONE = {".venv", ".git", NEW, OLD, NAMES}  # never moved or deleted
+LEFT_ALONE = {".venv", ".git", NEW, OLD, NAMES, RUNNING}  # never moved or deleted
+# The entry in the person's list of installed apps that scripts/silent_install.ps1 writes (HKEY_CURRENT_USER).
+UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Afterword"
 WAIT_SECONDS = 120
 WINDOWS = sys.platform == "win32"
 NO_WINDOW = 0x08000000 if WINDOWS else 0  # CREATE_NO_WINDOW: no console for uv and the scripts
@@ -202,6 +210,109 @@ def undo_leftovers(root: Path, log: Log) -> None:
         finish(root)
 
 
+def left_over(root: Path) -> bool:
+    """An earlier update left something to undo or tidy away."""
+    return any((root / name).exists() for name in (NAMES, OLD, NEW))
+
+
+# While it runs
+
+
+def _lock(file) -> None:
+    """Lock the file's first byte, or raise OSError at once when another process has it."""
+    file.seek(0)
+    if WINDOWS:
+        import msvcrt
+
+        msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock(file) -> None:
+    file.seek(0)
+    if WINDOWS:
+        import msvcrt
+
+        msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(file.fileno(), fcntl.LOCK_UN)
+
+
+def hold(root: Path):
+    """Lock .update-running for as long as this update runs. Returns the open file, to give to let_go();
+    None when another update holds it."""
+    file = open(root / RUNNING, "a+b")
+    try:
+        _lock(file)
+    except OSError:
+        file.close()
+        return None
+    return file
+
+
+def let_go(file, root: Path) -> None:
+    try:
+        _unlock(file)
+    except OSError:
+        pass
+    file.close()
+    try:
+        (root / RUNNING).unlink(missing_ok=True)
+    except OSError:
+        pass  # a copy of Afterword is looking at it; left, it is not locked, so it means nothing
+
+
+def running(root: Path) -> bool:
+    """An update is at work on this folder now. Only a file to look for, when none is."""
+    if not (root / RUNNING).exists():
+        return False
+    try:
+        file = open(root / RUNNING, "a+b")
+    except OSError:
+        return False
+    try:
+        _lock(file)
+    except OSError:
+        return True
+    else:
+        _unlock(file)
+        return False
+    finally:
+        file.close()
+
+
+# The list of installed apps
+
+
+def _same_folder(first: str, second: Path) -> bool:
+    return os.path.normcase(os.path.abspath(str(first).rstrip("\\/"))) == os.path.normcase(os.path.abspath(str(second)))
+
+
+def note_version(root: Path, version: str, registry=None) -> bool:
+    """Show `version` in the person's list of installed apps, when scripts/silent_install.ps1 put Afterword
+    there for this folder. False, and nothing changes, when there is no such entry, or on a Mac.
+    `registry`: the winreg module, or a stand-in for tests."""
+    if registry is None:
+        try:
+            import winreg as registry
+        except ImportError:
+            return False
+    try:
+        with registry.OpenKey(registry.HKEY_CURRENT_USER, UNINSTALL_KEY, 0, registry.KEY_READ | registry.KEY_SET_VALUE) as key:
+            location, _ = registry.QueryValueEx(key, "InstallLocation")
+            if not isinstance(location, str) or not _same_folder(location, root):
+                return False  # another copy of Afterword, in another folder
+            registry.SetValueEx(key, "DisplayVersion", 0, registry.REG_SZ, version)
+    except OSError:
+        return False
+    return True
+
+
 # The steps
 
 
@@ -270,11 +381,19 @@ def start_app(plan: dict) -> bool:
     return False
 
 
-def update(plan: dict, show=lambda **_: None, wait=wait_for_exit, run=run_step, start=start_app) -> dict:
-    """Do the whole update; return what is written to the result file."""
+def update(plan: dict, show=lambda **_: None, wait=wait_for_exit, run=run_step, start=start_app, registry=None) -> dict:
+    """Do the whole update; return what is written to the result file. `registry`: as note_version's."""
     root = Path(plan["root"])
-    log = Log(plan.get("log"))
     result = {"ok": False, "version": plan["version"], "installed": plan["installed"], "log": plan.get("log"), "message": ""}
+    try:
+        held = hold(root)
+    except OSError:
+        held = None  # the folder cannot be written to: the update fails below, and says why
+    else:
+        if held is None:
+            # Another update is at work on this folder. Its log and result are left alone, and it starts Afterword.
+            return {**result, "message": "Another update of Afterword is under way, so nothing was changed."}
+    log = Log(plan.get("log"))
     names: list[str] = []
     swapped = False
     try:
@@ -298,6 +417,11 @@ def update(plan: dict, show=lambda **_: None, wait=wait_for_exit, run=run_step, 
         write_list(root / FILES, listed)
         finish(root)
         Path(plan["zip"]).unlink(missing_ok=True)
+        try:
+            if note_version(root, plan["version"], registry):
+                log.write(f"The list of installed apps shows {plan['version']}")
+        except Exception:  # noqa: BLE001 - the update itself worked
+            log.write(traceback.format_exc())
         result.update(ok=True, message=f"Afterword is updated to {plan['version']}.")
     except Exception as error:  # noqa: BLE001 - every failure is reported, and the old version put back
         log.write(traceback.format_exc())
@@ -308,7 +432,12 @@ def update(plan: dict, show=lambda **_: None, wait=wait_for_exit, run=run_step, 
                 undo(root, names)
             except Exception:  # noqa: BLE001
                 log.write(traceback.format_exc())
-                message += " Putting the old version back did not finish either: run install in Afterword's scripts folder."
+                download = Path(plan["zip"])
+                message += (
+                    f" Putting Afterword {plan['installed']} back did not finish either. To repair it, unzip {download.name} "
+                    f"(in {download.parent}), or any version's zip from Afterword's releases page, and run "
+                    f'scripts\\silent_install.cmd -Destination "{root}" from the unzipped folder. It puts every file in place again.'
+                )
             else:
                 try:
                     for step in plan["restore"]:
@@ -328,6 +457,8 @@ def update(plan: dict, show=lambda **_: None, wait=wait_for_exit, run=run_step, 
         Path(plan["result"]).write_text(json.dumps(result, indent=2), encoding="utf-8")
     except OSError:
         pass
+    if held is not None:
+        let_go(held, root)  # before Afterword starts, or it would take itself to be in the update's way
     show(step="Starting Afterword", detail="")
     try:
         start(plan)
