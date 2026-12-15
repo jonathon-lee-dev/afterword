@@ -117,6 +117,22 @@ def test_cut_is_forced_at_the_longest_pause_after_a_long_wait():
     assert find_cut([(0.0, 90.0)], 90.0) == 90.0
 
 
+def test_the_quick_draft_cuts_at_shorter_pauses_and_waits_less():
+    speech = [(0.0, 3.0), (3.5, 7.0), (7.1, 8.0)]
+    assert find_cut(speech, 8.0) is None  # the transcript's own: no pause of 0.6 s, and 8 s is no long wait
+    assert find_cut(speech, 8.0, min_pause=0.4) == 3.25
+    assert find_cut([(0.0, 3.0), (3.2, 8.0)], 8.0, min_pause=0.4, max_wait=8.0) == 3.1
+
+
+def test_a_transcript_can_look_for_cuts_more_often_than_the_app_s_own():
+    often = PauseCutTranscript(_Transcriber(), _Detector(), check_seconds=2.0)
+    samples = _one_speaker_track()
+    often.step(samples[: 5 * RATE])
+    assert often.checked == 2 * RATE
+    often.step(samples[: 5 * RATE])
+    assert often.checked == 4 * RATE and not often.step(samples[: 5 * RATE])
+
+
 def _one_speaker_track(seconds=100):
     samples = np.zeros(seconds * RATE, dtype=np.float32)
     for start, end in ((2, 12), (14, 27.5), (28, 44), (47, 58.2), (58.4, 71), (75, 99.5)):
