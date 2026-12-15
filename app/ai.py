@@ -89,6 +89,10 @@ PART_READ = (
     "OLLAMA_CONTEXT_LENGTH) and try again."
 )
 EFFORT = "medium"  # Claude: how hard it thinks first. Reading and condensing does well at medium.
+# OpenAI's own setting for how hard a reasoning model thinks first, sent only to OpenAI and only by a job that asks
+# for it (the word check: app/corrections.py). Other services may not know it. A model that refuses it (one that
+# does not reason) is asked again without it.
+OPENAI_EFFORT_FIELD = "reasoning_effort"
 TIMEOUT_SECONDS = 300
 # If Claude declines a request for policy reasons (a false alarm on, say, a meeting about a cyber-security
 # incident), the API tries the model's standard fallback in the same call instead of returning nothing.
@@ -296,20 +300,25 @@ def anthropic_request(chosen: Choice, content: str, schema: dict | None = None) 
     }
 
 
-def compatible_request(chosen: Choice, content: str, schema: dict | None = None) -> dict:
+def compatible_request(chosen: Choice, content: str, schema: dict | None = None, openai_effort: str | None = None) -> dict:
     request = {"model": chosen.model, "messages": [{"role": "user", "content": content}]}
     if schema is not None:
         request["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema, "strict": True}}
+    if openai_effort and chosen.service == "openai":
+        request[OPENAI_EFFORT_FIELD] = openai_effort
     return request
 
 
-def complete(chosen: Choice, content: str, schema: dict | None = None, client=None, spent=None) -> tuple[str, bool]:
+def complete(chosen: Choice, content: str, schema: dict | None = None, client=None, spent=None,
+             openai_effort: str | None = None) -> tuple[str, bool]:
     """Ask the chosen service. Returns (the answer's text, whether it was cut off at its length limit).
     With `schema`, the answer is JSON matching it. Raises AIError. Goes online: run it off the window's thread.
 
     `spent`, if given, is called with the request's Usage as soon as the service answers, before the
     answer is looked at: an answer that is then refused, empty or unreadable was still paid for. It is
-    not called when the service did not answer, or did not say how many tokens it used."""
+    not called when the service did not answer, or did not say how many tokens it used.
+
+    `openai_effort`: how hard OpenAI's model thinks first ("low", "medium", "high"); ignored by other services."""
     if chosen.kind == COMPATIBLE and not chosen.base_url:
         raise AIError("No web address is set for the AI service. Add one under Settings.")
     _check_address(chosen)
@@ -320,7 +329,7 @@ def complete(chosen: Choice, content: str, schema: dict | None = None, client=No
     client = client or make_client(chosen)
     if chosen.kind == ANTHROPIC:
         return _complete_anthropic(chosen, content, schema, client, spent)
-    return _complete_compatible(chosen, content, schema, client, spent)
+    return _complete_compatible(chosen, content, schema, client, spent, openai_effort)
 
 
 def _count(value) -> int:
@@ -367,11 +376,20 @@ def _complete_anthropic(chosen: Choice, content: str, schema: dict | None, clien
     return answer, message.stop_reason == "max_tokens"
 
 
-def _complete_compatible(chosen: Choice, content: str, schema: dict | None, client, spent) -> tuple[str, bool]:
+def _complete_compatible(chosen: Choice, content: str, schema: dict | None, client, spent,
+                         openai_effort: str | None = None) -> tuple[str, bool]:
     import openai
 
+    request = compatible_request(chosen, content, schema, openai_effort)
     try:
-        response = client.chat.completions.create(**compatible_request(chosen, content, schema))
+        try:
+            response = client.chat.completions.create(**request)
+        except openai.BadRequestError as error:
+            # A model that does not reason refuses the effort setting before reading anything: ask without it.
+            if OPENAI_EFFORT_FIELD not in request or OPENAI_EFFORT_FIELD not in str(error):
+                raise
+            request.pop(OPENAI_EFFORT_FIELD)
+            response = client.chat.completions.create(**request)
     except openai.APIError as error:
         raise _error(error, openai, chosen) from error
     _report(spent, compatible_usage(response))
@@ -401,9 +419,9 @@ def read_only_part(content: str, prompt_tokens) -> bool:
 _FENCED = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
 
 
-def complete_json(chosen: Choice, content: str, schema: dict, client=None, spent=None) -> dict:
+def complete_json(chosen: Choice, content: str, schema: dict, client=None, spent=None, openai_effort: str | None = None) -> dict:
     """complete() with a schema, its answer read as JSON."""
-    answer, cut_off = complete(chosen, content, schema, client, spent)
+    answer, cut_off = complete(chosen, content, schema, client, spent, openai_effort)
     data = _json(answer)
     if not isinstance(data, dict):
         problem = "was cut off" if cut_off else "could not be read"
