@@ -46,6 +46,7 @@ from app import remote, single_instance, updates
 from app.capture import teams
 from app.store.db import Database, Meeting
 from app.store.files import write_json
+from app.store.forget import forget_meeting
 from app.store.paths import DB_FILE, MEETING_JSON, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir
 from app.store.transcript import MeetingTranscript
 
@@ -865,6 +866,8 @@ class MainWindow(QMainWindow):
 
         folder = Path(meeting.folder)
         self._release_audio()  # Windows will not move a file the player still has open
+        if forget:
+            forget_meeting(folder)  # the Recycle Bin must not keep the voices being forgotten
         if folder.is_dir() and is_meeting_folder(folder) and not QFile.moveToTrash(str(folder)):
             QMessageBox.warning(
                 self, "Could not delete the meeting",

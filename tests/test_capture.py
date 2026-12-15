@@ -168,6 +168,7 @@ def test_a_file_that_cannot_be_made_stops_whatever_had_started(tmp_path, monkeyp
     with pytest.raises(CaptureError, match="could not start"):
         Recorder(tmp_path / "meeting", mic, system).start()
     assert mic.on_audio is None  # the microphone that had started is not left recording
+    assert not (tmp_path / "meeting").exists()  # nor a meeting folder that would never be listed
 
 
 def test_a_recording_cut_short_by_a_crash_can_still_be_processed(tmp_path):
@@ -290,3 +291,239 @@ def test_the_microphone_list_is_read_afresh_only_while_no_microphone_is_open(mon
     assert not mic.rescan() and restarted == []
     monkeypatch.setattr(mic, "_open_streams", 0)
     assert mic.rescan() and restarted == ["stop", "start"]
+
+
+# ---------------------------------------------------------------- sound that arrives late, or not at all
+
+
+def _track(writer, path):
+    writer.start()
+    writer.finish()
+    samples, _ = sf.read(path, dtype="float32")
+    return samples
+
+
+def test_sound_held_up_and_then_delivered_all_at_once_gets_no_silence_in_front_of_it(tmp_path):
+    clock = _Clock()
+    writer = TrackWriter(tmp_path / "mic.flac", RATE, started=clock.now, clock=clock)
+    tone = np.full(480, 0.25, dtype=np.float32)  # 10 ms
+    for _ in range(100):  # a second, as it should come
+        clock.now += 0.01
+        writer.push(tone)
+    clock.now += 0.6  # the computer was busy: nothing for 0.6 s...
+    for _ in range(60):
+        writer.push(tone)  # ...then the 0.6 s the device kept back, at once
+    for _ in range(40):
+        clock.now += 0.01
+        writer.push(tone)
+
+    samples = _track(writer, tmp_path / "mic.flac")
+
+    assert len(samples) == 2 * RATE  # every sample, and the track still ends with the clock
+    assert np.allclose(samples, 0.25, atol=1e-4)  # nothing was lost, so no silence went in and nothing moved
+
+
+def test_sound_really_lost_is_made_up_with_silence_where_it_was_lost(tmp_path):
+    clock = _Clock()
+    writer = TrackWriter(tmp_path / "mic.flac", RATE, started=clock.now, clock=clock)
+    tone = np.full(480, 0.25, dtype=np.float32)
+    for _ in range(100):
+        clock.now += 0.01
+        writer.push(tone)
+    clock.now += 0.6  # a dropout: those 0.6 s never come
+    for _ in range(40):
+        clock.now += 0.01
+        writer.push(tone)
+
+    samples = _track(writer, tmp_path / "mic.flac")
+
+    assert len(samples) == 2 * RATE
+    assert np.allclose(samples[:RATE], 0.25, atol=1e-4)
+    assert not samples[RATE + 10 : round(1.6 * RATE) - 10].any()  # the lost 0.6 s is silence...
+    assert np.allclose(samples[round(1.6 * RATE) :], 0.25, atol=1e-4)  # ...and what came after is where it was said
+
+
+def test_a_burst_that_makes_up_only_part_of_a_gap_gets_silence_for_the_rest(tmp_path):
+    clock = _Clock()
+    writer = TrackWriter(tmp_path / "mic.flac", RATE, started=clock.now, clock=clock)
+    tone = np.full(480, 0.25, dtype=np.float32)
+    for _ in range(100):
+        clock.now += 0.01
+        writer.push(tone)
+    clock.now += 1.0  # a second late, with only half of it kept back
+    for _ in range(50):
+        writer.push(tone)
+
+    samples = _track(writer, tmp_path / "mic.flac")
+
+    assert len(samples) == 2 * RATE
+    assert np.count_nonzero(samples == 0) == RATE // 2  # the half second that was lost, and no more
+
+
+class _SteadySource(_FakeSource):
+    """A microphone: it sends sound all the time, silence included, until it is unplugged."""
+
+    steady = True
+
+    def __init__(self, name, rate, opens=True):
+        super().__init__(name, rate)
+        self.starts, self._opens = 0, opens
+
+    def start(self, on_audio):
+        self.starts += 1
+        if self.starts > 1 and not self._opens:
+            raise CaptureError("Device unavailable")
+        self.on_audio = on_audio
+
+
+def test_a_microphone_that_stops_sending_sound_is_reported_and_opened_again(tmp_path):
+    clock = _Clock()
+    mic, system = _SteadySource("USB headset", RATE), _FakeSource("Speakers", RATE)
+    recorder = Recorder(tmp_path / "meeting", mic, system, clock=clock)
+    recorder.start()
+    clock.now += 1.0
+    mic.on_audio(np.zeros(480, dtype=np.float32))  # silence is still sound arriving
+    recorder.check_sources()
+    assert recorder.errors() == {}
+
+    clock.now += 6.0  # unplugged: no more calls, and nothing playing on the speakers either
+    recorder.check_sources()
+    assert recorder.errors() == {"mic": 'no sound has come from "USB headset" for 5 seconds: it may have been unplugged or disconnected'}
+    assert mic.starts == 2  # opened again on the same device, once
+    clock.now += 10.0
+    recorder.check_sources()
+    assert mic.starts == 2
+
+    mic.on_audio(np.zeros(480, dtype=np.float32))  # it came back
+    recorder.check_sources()
+    assert recorder.errors() == {}
+    recorder.stop()
+
+
+def test_a_microphone_that_cannot_be_opened_again_says_so(tmp_path):
+    clock = _Clock()
+    mic = _SteadySource("USB headset", RATE, opens=False)
+    recorder = Recorder(tmp_path / "meeting", mic, None, clock=clock)
+    recorder.start()
+    clock.now += 6.0
+    recorder.check_sources()
+    recorder.stop()
+    assert recorder.errors()["mic"].endswith("and it could not be opened again (Device unavailable)")
+
+
+def test_a_recording_is_never_made_over_another(tmp_path):
+    from datetime import datetime
+
+    from app.store.paths import new_meeting_folder
+
+    folder = tmp_path / "meeting"
+    folder.mkdir()
+    (folder / "mic.flac").write_bytes(b"the last meeting")
+    with pytest.raises(CaptureError, match="already been recorded"):
+        Recorder(folder, _FakeSource("Mic", RATE), None).start()
+    assert (folder / "mic.flac").read_bytes() == b"the last meeting"
+
+    # A meeting started in the same second as the last one gets a folder of its own.
+    started = datetime(2026, 12, 15, 9, 30)
+    first, second = new_meeting_folder(tmp_path / "meetings", started), new_meeting_folder(tmp_path / "meetings", started)
+    assert (first.name, second.name) == ("2026-12-15_093000", "2026-12-15_093000-2")
+    assert first.is_dir() and second.is_dir() and not any(second.iterdir())
+    recorder = Recorder(second, _FakeSource("Mic", RATE), None)  # an empty folder made for it is fine
+    recorder.start()
+    recorder.stop()
+    assert (second / "mic.flac").is_file()
+
+
+def test_a_folder_that_was_there_before_is_kept_when_recording_cannot_start(tmp_path):
+    class Broken(_FakeSource):
+        def start(self, on_audio):
+            raise CaptureError("The microphone could not be opened.")
+
+    folder = tmp_path / "meeting"
+    folder.mkdir()
+    (folder / "notes.txt").write_text("the user's own file", encoding="utf-8")
+    with pytest.raises(CaptureError):
+        Recorder(folder, Broken("Mic", RATE), None).start()
+    assert (folder / "notes.txt").is_file()
+
+
+class _Kernel32:
+    """Stands in for Windows' power calls, noting each one."""
+
+    def __init__(self, request=7, allowed=(1, 3)):
+        self.request, self.allowed, self.calls = request, allowed, []
+
+    def PowerCreateRequest(self, reason):  # noqa: N802 - Windows' name
+        self.calls.append(("create", reason._obj.SimpleReasonString))
+        return self.request
+
+    def PowerSetRequest(self, request, kind):  # noqa: N802
+        self.calls.append(("set", request, kind))
+        return kind in self.allowed
+
+    def PowerClearRequest(self, request, kind):  # noqa: N802
+        self.calls.append(("clear", request, kind))
+        return True
+
+    def CloseHandle(self, handle):  # noqa: N802
+        self.calls.append(("close", handle))
+
+    def SetThreadExecutionState(self, flags):  # noqa: N802
+        self.calls.append(("state", flags))
+        return 1
+
+
+def test_the_laptop_is_kept_awake_with_a_power_request_that_says_why():
+    from app.capture.recorder import _KeepAwake
+
+    kernel32 = _Kernel32()
+    awake = _KeepAwake(kernel32)
+    awake.start()
+    awake.stop()
+    awake.stop()  # twice is harmless
+    assert kernel32.calls == [
+        ("create", "Afterword is recording a meeting"),
+        ("set", 7, 1),  # the system stays on...
+        ("set", 7, 3),  # ...and this program keeps running, on a laptop with Modern Standby too
+        ("clear", 7, 1),
+        ("clear", 7, 3),
+        ("close", 7),
+    ]
+
+    # Where no power request can be made, the older call does what it can.
+    old = _Kernel32(request=0)
+    awake = _KeepAwake(old)
+    awake.start()
+    awake.stop()
+    assert old.calls == [("create", "Afterword is recording a meeting"), ("state", 0x80000001), ("state", 0x80000000)]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="makes a Windows power request")
+def test_the_power_request_can_be_made_on_this_computer():
+    from app.capture.recorder import _KeepAwake
+
+    awake = _KeepAwake()
+    awake.start()
+    assert awake._request is not None and awake._kinds  # not the older call
+    awake.stop()
+    assert awake._request is None
+
+
+def test_the_computer_sound_lets_go_of_the_sound_system_when_its_devices_cannot_be_listed(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.capture import system_win
+
+    ended = []
+
+    class Audio:
+        def get_loopback_device_info_generator(self):
+            raise OSError("The audio service is not running")
+
+        def terminate(self):
+            ended.append(True)
+
+    monkeypatch.setitem(sys.modules, "pyaudiowpatch", SimpleNamespace(PyAudio=Audio))
+    with pytest.raises(CaptureError, match="audio service is not running"):
+        system_win.SystemSource()
+    assert ended == [True]

@@ -12,6 +12,7 @@ copy would then think one was already running.
 """
 
 import hashlib
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -24,6 +25,9 @@ TRAY = b"tray"  # started at login: nothing to show
 LOCK_FILE = "afterword.lock"
 _ANSWER = b"ok\n"
 _WAIT_MS = 1000
+# A copy started while the running one is still opening keeps asking it this long, this often.
+HAND_OVER_SECONDS = 15.0
+_RETRY_SECONDS = 0.25
 
 
 def claim(data_dir: Path) -> QLockFile | None:
@@ -57,6 +61,20 @@ def hand_over(name: str, request: bytes) -> bool:
     if socket.state() != QLocalSocket.LocalSocketState.UnconnectedState:
         socket.waitForDisconnected(_WAIT_MS)
     return True
+
+
+def hand_over_patiently(name: str, request: bytes, seconds: float = HAND_OVER_SECONDS) -> bool:
+    """Pass the request to the copy that has the lock, waiting up to `seconds` for it to listen.
+
+    The running copy takes the lock first and listens only once its window is made, which can take a few
+    seconds; a copy started in between would otherwise find nobody to ask, and close without a word."""
+    deadline = time.monotonic() + seconds
+    while True:
+        if hand_over(name, request):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(_RETRY_SECONDS)
 
 
 class Listener(QObject):

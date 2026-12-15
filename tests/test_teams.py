@@ -2,7 +2,8 @@ import sys
 
 import pytest
 
-from app.capture.teams import ENDED, STARTED, MeetingDetector, in_meeting, is_prejoin, mic_in_use, window_titles
+from app.capture import teams
+from app.capture.teams import ENDED, STARTED, MeetingDetector, in_meeting, is_prejoin, mic_in_use, teams_running, window_titles
 
 # Window titles seen in the test meetings of 1 Dec 2026.
 MAIN = "Calendar | Microsoft Teams"
@@ -54,3 +55,37 @@ def test_the_windows_readings_run_on_this_computer():
     assert isinstance(mic_in_use(), bool)
     titles = window_titles()
     assert all(isinstance(title, str) and title for title in titles)
+
+
+def test_a_microphone_dropping_out_for_a_few_seconds_does_not_end_the_meeting():
+    detector = MeetingDetector()  # read ten times a second, as the app does
+    assert [detector.update(True) for _ in range(3)][-1] == STARTED
+    # A Bluetooth headset reconnecting: Teams has no microphone for four seconds.
+    assert [detector.update(False) for _ in range(40)] == [None] * 40
+    assert detector.update(True) is None and detector.active
+    # Gone for good: noticed five seconds later.
+    readings = [detector.update(False) for _ in range(50)]
+    assert readings[-1] == ENDED and readings[:-1] == [None] * 49
+
+
+def test_teams_must_be_running_for_a_meeting(monkeypatch):
+    assert teams_running(["explorer.exe", "ms-teams.exe"])
+    assert teams_running(["Teams.exe"])  # classic Teams
+    assert not teams_running(["explorer.exe", "msedgewebview2.exe"])
+
+    # Teams crashed while it had the microphone: Windows still says the microphone is in use.
+    monkeypatch.setattr(teams, "mic_in_use", lambda: True)
+    monkeypatch.setattr(teams, "window_titles", lambda: [MEETING])
+    monkeypatch.setattr(teams, "process_names", lambda: ["explorer.exe"])
+    monkeypatch.setattr(teams, "_running", (float("-inf"), False))
+    assert not teams.probe()
+    monkeypatch.setattr(teams, "process_names", lambda: ["explorer.exe", "ms-teams.exe"])
+    assert not teams.probe()  # the list is read again only every couple of seconds: it takes a while
+    monkeypatch.setattr(teams, "_running", (float("-inf"), False))
+    assert teams.probe()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="reads the Windows process list")
+def test_the_running_programs_can_be_listed_on_this_computer():
+    names = teams.process_names()
+    assert any(name.lower() == "python.exe" or name.lower().startswith("python") for name in names)

@@ -45,7 +45,11 @@ class SystemSource:
         import pyaudiowpatch as pyaudio
 
         self._audio = pyaudio.PyAudio()
-        devices, default = _loopback_devices(self._audio)
+        try:
+            devices, default = _loopback_devices(self._audio)
+        except Exception as error:
+            self._audio.terminate()  # not left holding the sound system when the devices cannot be listed
+            raise CaptureError(f"The output devices could not be listed to record the computer sound: {error}") from error
         wanted = device_name or default
         info = next((d for d in devices if _display_name(d) == wanted), None)
         if info is None:

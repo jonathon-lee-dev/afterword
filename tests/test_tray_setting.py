@@ -84,3 +84,15 @@ def test_a_path_written_with_a_known_folder_is_matched(icons):
     ours = add(r"{F38BF404-1D43-42F2-9305-67DE0B28FC23}\Afterword\Afterword.exe")  # FOLDERID_Windows
     assert tray_setting.show_by_clock(windows + r"\Afterword\Afterword.exe", key) is True
     assert shown(ours) == 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' known folders")
+def test_finding_a_known_folder_leaves_the_shared_shell32_as_it_was():
+    import ctypes
+
+    from app import tray_setting
+
+    shared = ctypes.windll.shell32.SHGetKnownFolderPath
+    before = shared.argtypes
+    assert tray_setting._known_folder("{6D809377-6AF0-444B-8957-A3773F02200E}")  # Program Files
+    assert shared.argtypes == before  # its own copy of shell32 had the types set, not everyone's

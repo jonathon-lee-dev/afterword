@@ -93,11 +93,12 @@ def test_each_speaker_stretch_is_transcribed_alone_and_keeps_its_speaker():
 
     turns = _transcribe_by_speaker(transcriber, track, stretches)
 
-    # Two padded stretches as known speech, then the uncovered start and end of the track.
-    assert transcriber.clips == [(3.2, True), (1.4, True), (1.0, False), (5.0, False)]
+    # Two padded stretches as known speech, then the uncovered start and end of the track, less the
+    # padding the stretches next to them already took in: a word there is not heard twice.
+    assert transcriber.clips == [(3.2, True), (1.4, True), (0.9, False), (4.9, False)]
     assert [(t.speaker, t.text, t.start) for t in turns] == [
         ("A", "word", 2.5),
-        ("B", "word stray", 4.4),  # the stray word at 5.2 s goes to the nearest speaker
+        ("B", "word stray", 4.4),  # the stray word at 5.3 s goes to the nearest speaker
     ]
 
 
@@ -187,3 +188,85 @@ def test_a_voice_is_compared_with_the_invited_people_first():
     named = _speakers(turns, ids, prints, known, None, None, 0.7, 0.15, {7})
     assert (named[0]["name"], named[0]["auto_named"]) == ("Priya", True)
     assert named[0]["match"] == {"score": 0.96, "next": None, "invited": True}
+
+
+def test_the_owner_is_left_out_of_the_attendees_however_their_name_is_typed():
+    assert speaker_hints("own-laptop", "system", None, ["alex  smith", "Priya"], "Alex Smith") == {"max_speakers": 1}
+    assert one_speaker(speaker_hints("own-laptop", "system", None, ["ALEX", "Priya"], "Alex"))
+
+
+def test_a_track_with_one_speaker_gets_a_voiceprint_from_all_its_turns(monkeypatch):
+    from app.pipeline import run as run_module
+
+    asked = []
+    monkeypatch.setattr(run_module, "speaker_print", lambda embedder, samples, spans: asked.append(spans) or SpeakerPrint(np.ones(2), 9.0))
+    one = [Turn(0.0, 2.0, "SPEAKER_00", "mic", [Word("Hi.", 0.0, 2.0)]), Turn(3.0, 9.0, "SPEAKER_00", "mic", [Word("Yes.", 3.0, 9.0)])]
+    assert list(run_module._one_voice_print(None, np.zeros(10), one)) == ["SPEAKER_00"]
+    assert asked == [[(0.0, 2.0), (3.0, 9.0)]]
+
+    # A separated track none of whose speakers got a print: one print of all of it would mix two voices.
+    two = [one[0], Turn(3.0, 9.0, "SPEAKER_01", "mic", [Word("Yes.", 3.0, 9.0)])]
+    assert run_module._one_voice_print(None, np.zeros(10), two) == {}
+    assert run_module._one_voice_print(None, np.zeros(10), []) == {}
+    assert len(asked) == 1
+
+
+def _meeting_folder(tmp_path, mic: bool = True):
+    import json
+
+    import soundfile as sf
+
+    (tmp_path / "meeting.json").write_text(json.dumps({"mode": "own-laptop", "attendee_names": []}), encoding="utf-8")
+    if mic:
+        sf.write(tmp_path / "mic.flac", np.zeros(MODEL_SAMPLE_RATE, dtype=np.float32), MODEL_SAMPLE_RATE, format="FLAC")
+    else:
+        (tmp_path / "mic.flac").write_bytes(b"")
+    (tmp_path / "system.flac").write_bytes(b"")  # a recording that never got going: no FLAC heading at all
+    return tmp_path
+
+
+def test_a_track_that_cannot_be_read_is_skipped_and_the_rest_still_processed(tmp_path):
+    from app.pipeline import transcribe
+    from app.pipeline.run import Loaded, run
+
+    loaded = Loaded(
+        nemotron=object(), embedder=object(), detector=object(), transcriber=object(), engine=transcribe.DEFAULT_ENGINE, recorded={}
+    )
+    transcript = run(_meeting_folder(tmp_path), models_dir=tmp_path, loaded=loaded)
+
+    tracks = transcript["meta"]["tracks"]
+    assert tracks["system"]["status"] == "unreadable" and tracks["system"]["error"]
+    assert tracks["mic"]["status"] == "silent"
+    assert (tmp_path / "transcript.json").is_file()
+    # The live worker's models are let go of once used, so the memory goes back as the run goes on.
+    assert (loaded.nemotron, loaded.embedder, loaded.detector, loaded.transcriber, loaded.recorded) == (None,) * 5
+
+
+def test_a_meeting_with_no_track_that_can_be_read_says_so(tmp_path):
+    import pytest
+
+    from app.pipeline.run import PipelineError, run
+
+    with pytest.raises(PipelineError, match="could not be read .mic.flac and system.flac"):
+        run(_meeting_folder(tmp_path, mic=False), models_dir=tmp_path)
+
+
+def test_work_queued_beside_the_main_steps_is_dropped_when_the_run_fails(tmp_path, monkeypatch):
+    import pytest
+
+    from app.pipeline import run as run_module
+
+    stopped = []
+
+    class Pool:
+        def shutdown(self, wait=True, cancel_futures=False):
+            stopped.append((wait, cancel_futures))
+
+    def fails(pools, *args):
+        pools.append(Pool())
+        raise run_module.PipelineError("the speaker model failed")
+
+    monkeypatch.setattr(run_module, "_run", fails)
+    with pytest.raises(run_module.PipelineError):
+        run_module.run(tmp_path)
+    assert stopped == [(False, True)]  # not waited for, and what had not started is cancelled
