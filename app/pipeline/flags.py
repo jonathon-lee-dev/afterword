@@ -10,7 +10,13 @@ LOW_CONFIDENCE = "low-confidence"
 CROSSTALK = "crosstalk"
 SPEAKER_DOUBT = "speaker-doubt"
 # Set by the app, not the pipeline: the AI service suggested a correction to words in the line (app/corrections.py).
+# Only transcripts checked before 0.2.40 have these: a check now makes its corrections itself.
 SUGGESTED_WORDS = "suggested-words"
+# Set by the app: the AI service's word check corrected words in the line. It marks the line, so the change can be
+# seen and put back, without calling for it to be checked.
+CORRECTED_WORDS = "corrected-words"
+# Flags that only say what was done, not that anything needs a person's look.
+FOR_INFORMATION = frozenset({CORRECTED_WORDS})
 
 # A word the speech model gave less than this probability counts as doubtful.
 # A starting value: on the synthetic test recordings it marks about three words

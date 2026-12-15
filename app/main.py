@@ -146,6 +146,7 @@ def main(argv: list[str] | None = None) -> int:
     window.report_update(updates.take_result())  # the update that started this run, if one did
     window.watch_meetings()
     try:
+        autostart.switch_on_once(window.db)  # a copy installed before starting at login was the default
         autostart.keep_current(window.db)
     except autostart.AutostartError:
         pass  # the switch in Settings shows it is off, and turning it on again says why
