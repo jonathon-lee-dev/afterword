@@ -217,6 +217,18 @@ Afterword does not check the connection itself. Windows already keeps track of i
 - Only meetings processed while the box is ticked are done automatically. Older ones are done when you click **Check words** or **Summarise**.
 - A meeting waits for the service that was chosen when it finished. If you switch to another service before it is sent, it is not sent anywhere by itself; click **Check words** or **Summarise** to send it to the new one.
 
+## Find a meeting
+
+The list shows your meetings newest first, in groups: this week, last week, earlier this month, then one group for each month before. Click a group's heading to fold it or open it. The older groups start folded.
+
+- **Search meetings** looks through each meeting's subject, attendees, kind and date. Every word you type must match.
+- **The calendar** marks each day that has a meeting with a dot. Click a day, **This week** or the month's name to show only those meetings. In a wide window the calendar sits left of the list; in a narrower one, the calendar button beside the search opens it.
+- **Today** and the two arrows over the list step through the dates. The arrows go a day, a week or a month earlier or later, whichever is showing, and **Today** comes back to now. With no dates picked, they start at this week.
+- The dates showing, and how many meetings match, are named over the list: "7 – 13 Dec · 4". Click that, or **Show all**, to see every meeting again.
+- Under the calendar, untick a kind of meeting to hide it, or tick **Only those needing attention** to see only the meetings that are not processed. While some are hidden this way, **Filtered · Show all** over the list shows them all again.
+
+Click a processed meeting to see who spoke and its summary. Double-click it, or click **Open transcript**, for the transcript.
+
 ## Delete a meeting
 
 Click the **⋯** at the right of the meeting in the list (or right-click the meeting, or select it and press the Menu key or Shift+F10) and choose **Delete meeting…**, or select the meeting and press the Delete key. The same menu has **Open transcript**, **Process again…** and **Show in folder** where they apply. After you confirm, its recording, transcript and exported files go to the Recycle Bin, so you can still restore them until the Recycle Bin is emptied. A meeting restored from the Recycle Bin is back in the list the next time Afterword starts.
@@ -274,7 +286,7 @@ Updating on a Mac is the same, with `install.command` in step 4.
 ## Light or dark, and small windows
 
 - **Look** near the bottom of the bar down the left edge offers **Match Windows**, **Light** and **Dark**. The app starts by matching Windows, and follows it when Windows changes, until you pick Light or Dark; it remembers your choice.
-- The window can be made as small as you like. When it is narrow, the list of meetings and the screen you picked take turns: click **Meetings** at the top to go back to the list. Buttons wrap onto a second line, and the panel of voices moves under the transcript.
+- The window can be made as small as you like. When it is narrow, the list of meetings and the screen you picked take turns: click **Meetings** in the bar down the left edge to go back to the list. Buttons wrap onto a second line, and the panel of voices moves under the transcript.
 
 ## Where your files are
 

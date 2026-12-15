@@ -188,6 +188,54 @@ def range_words(chosen: DateRange) -> str:
     return f"{first:%d %b} to {last:%d %b %Y}"
 
 
+def short_range(chosen: DateRange, now: date) -> str:
+    """The dates shown, briefly, for the bar over the list: "Fri 11 Dec", "7 – 13 Dec", "30 Nov – 6 Dec",
+    "December". The year is given only when it is not this one."""
+    first, last = chosen
+    year = "" if first.year == last.year == now.year else f" {last.year}"
+    if first == last:
+        return f"{first:%a} {first.day} {first:%b}{year}"
+    if (first, last) == month_of(first.year, first.month):
+        return f"{first:%B}{year}"
+    if (first.year, first.month) == (last.year, last.month):
+        return f"{first.day} – {last.day} {last:%b}{year}"
+    return f"{first.day} {first:%b} – {last.day} {last:%b}{year}"
+
+
+def span_of(chosen: DateRange | None) -> str:
+    """What the dates shown amount to: "day", "week", "month", or "days" for anything else. With none
+    picked the list moves by the week."""
+    if chosen is None:
+        return "week"
+    first, last = chosen
+    if first == last:
+        return "day"
+    if chosen == month_of(first.year, first.month):
+        return "month"
+    return "week" if chosen == week_of(first) else "days"
+
+
+def stepped(chosen: DateRange | None, direction: int, now: date) -> DateRange:
+    """The dates one step earlier (direction -1) or later (+1): the day, week or month before or after,
+    or as many days again. With none picked, either way starts at this week."""
+    if chosen is None:
+        return week_of(now)
+    first, last = chosen
+    if span_of(chosen) == "month":
+        months = first.year * 12 + first.month - 1 + direction
+        return month_of(months // 12, months % 12 + 1)
+    by = timedelta(days=direction * ((last - first).days + 1))
+    return first + by, last + by
+
+
+def around_today(chosen: DateRange | None, now: date) -> DateRange:
+    """Today, keeping the span shown: today for a day, this month for a month, otherwise this week."""
+    span = span_of(chosen)
+    if span == "day":
+        return now, now
+    return month_of(now.year, now.month) if span == "month" else week_of(now)
+
+
 class MeetingCalendar(QCalendarWidget):
     """A month at a time, weeks starting on Monday, with a dot under each day that has a meeting.
     Today is a filled circle; the days being shown in the list are washed in the accent's pale blue."""
