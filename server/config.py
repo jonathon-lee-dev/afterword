@@ -46,6 +46,9 @@ class Config:
     # The shared library (docs/shared-library-design.md): the server keeps meetings, people and voiceprints
     # for the computers that share them. Off unless switched on, because it changes what the server keeps.
     library: bool = False
+    # The speech engine for every meeting (app.pipeline.transcribe.ENGINES), whatever the laptop chose. None: the
+    # laptop's choice, as saved in meeting.json. "cohere" is the server's own (setup_models.py --cohere).
+    engine: str | None = None
     max_file_bytes: int = 64 * 1024**2  # one of a kept meeting's files other than its sound: a transcript, say
     min_free_bytes: int = 2 * 1024**3  # a file is refused when keeping it would leave the disk with less than this
     # A kept meeting's sound is deleted this many days after the meeting, its transcript kept; 0 keeps it for good.
@@ -76,6 +79,13 @@ class Config:
         config.library = _switch("AFTERWORD_SERVER_LIBRARY")
         config.min_free_bytes = int(_number("AFTERWORD_SERVER_MIN_FREE_MB", config.min_free_bytes / 1024**2) * 1024**2)
         config.keep_sound_days = max(0.0, _number("AFTERWORD_SERVER_KEEP_SOUND_DAYS", config.keep_sound_days))
+        engine = (os.environ.get("AFTERWORD_SERVER_ENGINE") or "").strip().lower()
+        if engine:
+            from app.pipeline.transcribe import ENGINES
+
+            if engine not in ENGINES:
+                raise SystemExit(f"AFTERWORD_SERVER_ENGINE must be one of {', '.join(ENGINES)}, not {engine!r}")
+            config.engine = engine
         command = os.environ.get("AFTERWORD_SERVER_PIPELINE")
         if command:
             config.pipeline = json.loads(command)
