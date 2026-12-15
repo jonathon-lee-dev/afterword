@@ -9,6 +9,7 @@ The shared library's calls, under /v1/library, are in library_api.py.
 
 import asyncio
 import hashlib
+import logging
 import time
 from contextlib import asynccontextmanager
 
@@ -27,7 +28,10 @@ from .jobs import DONE, FINISHED, JobError, JobStore
 from .library import Library
 from .library_api import add_library_routes, free_bytes
 
+log = logging.getLogger("afterword.server")
+
 API_VERSION = 1
+TIDY_SECONDS = 3600  # how often the shared library's old sound is looked for
 LONGEST_WAIT = 25.0  # seconds a request for progress may wait for the next line
 POLL_SECONDS = 0.2  # how often a waiting request for progress looks again
 
@@ -52,11 +56,25 @@ def create_app(config: Config, start_workers: bool = True) -> FastAPI:
     model = voiceprint_model()
     gpu = _gpu()
 
+    async def tidy_library() -> None:
+        """Once an hour: the sound kept longer than AFTERWORD_SERVER_KEEP_SOUND_DAYS goes (Library.drop_old_sound)."""
+        while True:
+            try:
+                await run_in_threadpool(library.drop_old_sound)
+            except Exception:  # noqa: BLE001 - tried again in an hour; the server goes on
+                log.exception("library: deleting old sound went wrong")
+            await asyncio.sleep(TIDY_SECONDS)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        tidying = None
         if start_workers:
             store.start()
+            if library is not None:
+                tidying = asyncio.create_task(tidy_library())
         yield
+        if tidying is not None:
+            tidying.cancel()
         store.stop()
         if library is not None:
             library.close()

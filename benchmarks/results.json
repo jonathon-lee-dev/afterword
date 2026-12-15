@@ -24965,6 +24965,79 @@
    ]
   },
   {
+   "id": "2026-12-15-ai-word-check-openai-reasoning-effort-low-vs-as-sent-now",
+   "when": "2026-12-15T06:41:37+00:00",
+   "kind": "other",
+   "name": "AI word check: OpenAI reasoning effort low vs as sent now",
+   "solution": null,
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "4aca73b + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "First 30 min of 03-board-room-hour (248 lines, ~7,600 tokens), sent as the app sends it, to OpenAI gpt-6.1-terra with the app's own key, from this PC on 15 Dec 2026. 3 rounds, order shuffled in each round; medians (ranges). Word error rate against reference.json cut to the same 30 min. Script: scratchpad ai_speed_test.py / score_words.py.",
+   "results": {
+    "now_seconds": 48.8,
+    "now_range": "41.4-50.9",
+    "low_seconds": 15.5,
+    "low_range": "13.2-18.6",
+    "short_reason_seconds": 42.3,
+    "short_reason_range": "40.3-51.7",
+    "wer_no_check": "3.28%",
+    "wer_now": "2.66-2.70%",
+    "wer_low": "2.64-2.68%",
+    "wer_short_reason": "2.68-2.70%",
+    "now_output_tokens": 1962,
+    "low_output_tokens": 1216
+   },
+   "notes": [
+    "Low effort is about 3x faster and fixes as many words (118-120 errors left vs 119-121). Asking for a five-word reason made no difference that could be seen."
+   ]
+  },
+  {
+   "id": "2026-12-15-ai-summary-openai-reasoning-effort-low-vs-as-sent-now-streamed",
+   "when": "2026-12-15T06:41:39+00:00",
+   "kind": "other",
+   "name": "AI summary: OpenAI reasoning effort low vs as sent now, streamed",
+   "solution": null,
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "4aca73b + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "First 30 min of 03-board-room-hour (248 lines, ~7,600 tokens), sent as the app sends it, to OpenAI gpt-6.1-terra with the app's own key, from this PC on 15 Dec 2026. 3 rounds, order shuffled in each round; medians (ranges). Word error rate against reference.json cut to the same 30 min. Script: scratchpad ai_speed_test.py / score_words.py.",
+   "results": {
+    "now_seconds": 29.4,
+    "now_range": "23.0-33.0",
+    "low_seconds": 30.6,
+    "low_range": "27.9-31.0",
+    "now_first_text_seconds": 8.7,
+    "low_first_text_seconds": 3.9,
+    "now_output_tokens": 1513,
+    "low_output_tokens": 1254,
+    "words": "~900 both"
+   },
+   "notes": [
+    "Total time unchanged: the summary's ~1,300 tokens of writing set it (~45 tokens/s). Low effort shows the first words 5 s sooner when streamed. Content compared by eye only (round 1): same headings, similar decisions and actions."
+   ]
+  },
+  {
    "id": "2026-12-15-cohere-and-parakeet-in-the-processing-server-s-linux-image",
    "when": "2026-12-15T23:06:25+00:00",
    "kind": "server-image-check",

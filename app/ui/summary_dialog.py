@@ -209,6 +209,7 @@ class SummaryDialog(QDialog):
 
         service.started.connect(self._changed)
         service.finished.connect(self._changed)
+        service.writing.connect(self._grew)
         self.show_state()
 
     def _say(self, text: str, role: str = "small") -> None:
@@ -221,24 +222,34 @@ class SummaryDialog(QDialog):
         if folder == self._folder:  # a word check matters too: its suggestions are mentioned here
             self.show_state()
 
+    def _grew(self, folder: str) -> None:
+        if folder == self._folder:
+            self.show_state()
+
     def show_state(self) -> None:
-        """Show the saved summary, and say where things stand."""
+        """Show the saved summary, or the one being written as it comes, and say where things stand."""
         saved = summary.saved(self._transcript.folder)
         ready = self._service.ready()
         busy = self._service.busy(SUMMARY, self._folder)
         error = self._service.errors.get((SUMMARY, self._folder))
-        if saved:
-            show_markdown(self.view.document(), saved.text)
+        draft = self._service.draft(self._folder) if busy else ""
+        scrolled = self.view.verticalScrollBar().value()  # kept while the summary being written grows
+        if draft or saved:
+            show_markdown(self.view.document(), draft or saved.text)
+            if draft:
+                self.view.verticalScrollBar().setValue(scrolled)
         else:
             self.view.setHtml(f"<p style='color: gray'>{escape('No summary yet.')}</p>")
         self.buttons["summarise"].setText("Summarise again" if saved else "Summarise")
         self.buttons["summarise"].setEnabled(ready and not busy)
-        self.buttons["copy"].setEnabled(saved is not None)
+        self.buttons["copy"].setEnabled(saved is not None and not draft)  # Copy takes what is on show
 
         if not ready:
             self._say("The AI service is off or not set up. Switch it on, and choose a service and add its key, under Settings.", "warn")
         elif busy and self._service.waiting_behind(SUMMARY, self._folder):
             self._say("Waiting for the AI service to finish another request…")
+        elif busy and draft:
+            self._say(f"{self._service.model_name()} is writing the summary…")
         elif busy:
             self._say(f"{self._service.model_name()} is writing the summary. A long meeting takes a minute or two.")
         elif error:
@@ -279,4 +290,5 @@ class SummaryDialog(QDialog):
     def done(self, result: int) -> None:
         self._service.started.disconnect(self._changed)
         self._service.finished.disconnect(self._changed)
+        self._service.writing.disconnect(self._grew)
         super().done(result)

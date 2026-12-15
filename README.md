@@ -1,6 +1,6 @@
 # Afterword
 
-Afterword records a meeting on your laptop and turns it into a transcript of who said what. Nothing joins the call and nothing is uploaded: transcription, speaker separation and voiceprints all run on the laptop after the meeting, without internet. Two things are optional and off until you switch them on: AI summaries and word corrections send the transcript's text to the service you choose, and an organisation can run its own processing server, which makes the transcripts on its own network instead of on the laptop.
+Afterword records a meeting on your laptop and turns it into a transcript of who said what. Nothing joins the call and nothing is uploaded: transcription, speaker separation and voiceprints all run on the laptop after the meeting, without internet. Two things are optional and off until you switch them on: AI summaries and word corrections send the transcript's text to the service you choose, and an organisation can run its own processing server, which makes the transcripts on its own network instead of on the laptop and, if each laptop chooses, keeps a shared library of people, voices and meetings for them all.
 
 ![The transcript screen](docs/images/transcript.png)
 
