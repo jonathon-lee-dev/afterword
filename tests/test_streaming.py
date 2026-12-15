@@ -110,17 +110,17 @@ def test_the_model_s_thread_works_every_track_and_stops_when_closed(monkeypatch)
     recognizer = _Recognizer()
     _Stream.accept_waveform = lambda self, rate, samples: recognizer.accept(self, samples)
     model = streaming.StreamingModel.__new__(streaming.StreamingModel)
-    model._recognizer, model._tracks, model._lock, model._closed = recognizer, [], threading.Condition(), False
-    model._thread = threading.Thread(target=model._run, daemon=True)
-    model._thread.start()
+    model._recognizer, model._threads, model._lock, model._closed = recognizer, {}, threading.Condition(), False
     first, second = model.track(), model.track()
     first.feed(np.full(RATE, 0.1, dtype=np.float32))
     second.feed(np.full(2 * RATE, 0.1, dtype=np.float32))
     deadline = time.monotonic() + 5
     while (len(first.words_from(0.0)) < 1 or len(second.words_from(0.0)) < 2) and time.monotonic() < deadline:
         time.sleep(0.01)
+    threads = list(model._threads.values())
+    assert len(threads) == 2  # a thread for each track
     model.close()
-    assert not model._thread.is_alive()
+    assert not any(thread.is_alive() for thread in threads)
     assert [w.text for w in second.words_from(0.0)] == ["w0", "w1"]
 
 

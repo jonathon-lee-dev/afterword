@@ -44,10 +44,10 @@ WARM_SECONDS = 3.0
 # Silence given to a stream before it ends, without which it keeps its last words.
 TAIL_SECONDS = 0.8
 
-# Processor threads for the model. It runs beside the speaker pass and the transcript's own engine, which
-# have the worker's threads (live.default_threads). With 3 the worker took 2.5-3.9 cores and the speaker
-# pass fell behind; with 1 a call's two tracks fell 6-20 s behind; 2 kept up with both (benchmarks).
-THREADS = 2
+# Processor threads for each track's stream, which has a thread of its own. One kept up with a track at about
+# half a core; two cost twice that for a fifth less time, the second mostly waiting (spinning), and three
+# held the speaker pass back (benchmarks).
+THREADS = 1
 
 # Sound this far behind (a slow or busy computer) is skipped: those words show later, from the transcript.
 MAX_BEHIND_SECONDS = 20.0
@@ -94,31 +94,31 @@ class StreamingModel:
             decoding_method="greedy_search",
             enable_endpoint_detection=False,  # streams are begun again here, warm (StreamingTrack._new_stream)
         )
-        self._tracks: list[StreamingTrack] = []
         self._lock = threading.Condition()
         self._closed = False
-        self._thread = threading.Thread(target=self._run, daemon=True, name="live-notes")
-        self._thread.start()
+        self._threads: dict[StreamingTrack, threading.Thread] = {}
 
     def track(self) -> "StreamingTrack":
+        """A new track's stream, worked on a thread of its own: two tracks are read at once, each on one
+        processor thread, rather than one after the other on two (whose second thread mostly waits)."""
         track = StreamingTrack(self._recognizer, self._lock)
+        thread = threading.Thread(target=self._run, args=(track,), daemon=True, name="live-notes")
         with self._lock:
-            self._tracks.append(track)
+            self._threads[track] = thread
+        thread.start()
         return track
 
     def drop(self, track: "StreamingTrack") -> None:
         with self._lock:
-            self._tracks.remove(track)
+            self._threads.pop(track, None)
+            self._lock.notify_all()
 
-    def _run(self) -> None:
+    def _run(self, track: "StreamingTrack") -> None:
         try:
-            while not self._closed:
-                worked = False
-                for track in list(self._tracks):
-                    worked = track.work() or worked
-                if not worked:
+            while not self._closed and track in self._threads:
+                if not track.work():
                     with self._lock:
-                        if not self._closed:
+                        if not self._closed and track in self._threads and not track.waiting:
                             self._lock.wait(0.5)
         except Exception:  # noqa: BLE001 - the notes go without these words; the transcript is unaffected
             pass
@@ -127,7 +127,9 @@ class StreamingModel:
         with self._lock:
             self._closed = True
             self._lock.notify_all()
-        self._thread.join(wait)
+            threads = list(self._threads.values())
+        for thread in threads:
+            thread.join(wait)
 
 
 class StreamingTrack:
@@ -166,6 +168,11 @@ class StreamingTrack:
             self._waiting_samples += len(samples)
             self._received += len(samples)
             self._lock.notify_all()
+
+    @property
+    def waiting(self) -> bool:
+        """Whether sound has arrived that the stream has not had. Read with the lock held."""
+        return bool(self._waiting)
 
     def work(self) -> bool:
         """Give the stream the sound that has arrived and decode what it can. False when there was none."""
