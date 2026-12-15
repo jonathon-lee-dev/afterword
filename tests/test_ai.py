@@ -111,6 +111,48 @@ def test_a_model_that_refuses_the_effort_is_asked_again_without_it():
     assert len(other.requests) == 1
 
 
+@pytest.mark.parametrize("chosen, fake", [(CLAUDE, FakeClaude), (OPENAI, FakeOpenAI), (LOCAL, FakeOpenAI)])
+def test_the_answer_can_be_shown_as_it_is_written(chosen, fake):
+    answer = "## Overview\nThe budget was agreed, and Priya will send the figures."
+    client, drafts, used = fake(answer=answer), [], []
+    assert ai.complete(chosen, "x", client=client, spent=used.append, on_text=drafts.append) == (answer, False)
+    assert len(drafts) > 2 and drafts[-1] == answer
+    assert all(answer.startswith(draft) for draft in drafts)  # each draft the one before and more
+    assert used and used[0].output_tokens > 0  # the tokens are still counted
+    if fake is FakeOpenAI:
+        assert client.requests[0]["stream"] is True and client.requests[0]["stream_options"] == {"include_usage": True}
+
+
+def test_a_streamed_answer_is_judged_as_one_that_was_not():
+    with pytest.raises(ai.AIError, match="declined"):
+        ai.complete(OPENAI, "x", client=FakeOpenAI(answer="", refusal="I can't"), on_text=lambda _: None)
+    with pytest.raises(ai.AIError, match="declined"):
+        ai.complete(GROK, "x", client=FakeOpenAI(finish_reason="content_filter"), on_text=lambda _: None)
+    with pytest.raises(ai.AIError, match="was empty"):
+        ai.complete(OPENAI, "x", client=FakeOpenAI(answer=""), on_text=lambda _: None)
+    assert ai.complete(OPENAI, "x", client=FakeOpenAI(finish_reason="length"), on_text=lambda _: None)[1]  # cut off
+    long = "word " * 4000
+    with pytest.raises(ai.AIError, match="only part"):
+        ai.complete(LOCAL, long, client=FakeOpenAI(prompt_tokens=2048), on_text=lambda _: None)
+
+
+class _NoStreamOptions(FakeOpenAI):
+    """A service that streams but does not know stream_options, and so cannot say the tokens used."""
+
+    def _create(self, **request):
+        if "stream_options" in request:
+            self.requests.append(request)
+            raise status_error(openai, "BadRequestError", 400, "Unrecognized request argument supplied: stream_options")
+        return super()._create(**request)
+
+
+def test_a_service_that_does_not_know_stream_options_is_asked_again_without_it():
+    client, drafts, used = _NoStreamOptions(answer="All agreed."), [], []
+    assert ai.complete(GROK, "x", client=client, spent=used.append, on_text=drafts.append)[0] == "All agreed."
+    assert ["stream_options" in request for request in client.requests] == [True, False]
+    assert drafts[-1] == "All agreed." and used == []  # no count given, none recorded
+
+
 def test_a_schema_asks_each_kind_for_json_in_its_own_way():
     schema = {"type": "object", "properties": {"a": {"type": "integer"}}, "required": ["a"], "additionalProperties": False}
     claude = FakeClaude(answer='{"a": 1}')

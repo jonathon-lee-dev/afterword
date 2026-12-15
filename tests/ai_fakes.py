@@ -22,15 +22,22 @@ class _Stream:
         return False
 
 
+def pieces(text: str, size: int = 8) -> list[str]:
+    """The answer as a service streams it: a few characters at a time."""
+    return [text[i:i + size] for i in range(0, len(text), size)]
+
+
 class FakeClaude:
     """Stands in for anthropic.Anthropic: records each request and answers with `answer`, or raises `error`."""
 
     def __init__(self, answer="An answer.", stop_reason="end_turn", error=None, models=("claude-sonnet-5-5", "claude-haiku-5-5"),
                  usage=(1200, 300, 0, 0)):
-        """`usage`: (input, output, cache written, cache read) tokens, as Claude counts them; None for no count."""
+        """`usage`: (input, output, cache written, cache read) tokens, as Claude counts them; None for no count.
+        `during`, if set, is called with the text streamed so far after each piece."""
         self.requests = []
         self.answer, self.stop_reason, self.error, self._models = answer, stop_reason, error, models
         self.usage = usage
+        self.during = None
         self.beta = SimpleNamespace(messages=SimpleNamespace(stream=lambda **request: _Stream(self, request)))
         self.models = SimpleNamespace(retrieve=self._retrieve, list=self._list)
 
@@ -44,7 +51,15 @@ class FakeClaude:
             names = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
             usage = SimpleNamespace(**dict(zip(names, self.usage)))
         message = SimpleNamespace(stop_reason=self.stop_reason, content=content, usage=usage)
-        return SimpleNamespace(get_final_message=lambda: message)
+        return SimpleNamespace(get_final_message=lambda: message, text_stream=self._text_stream())
+
+    def _text_stream(self):
+        written = ""
+        for piece in pieces(self.answer):
+            written += piece
+            yield piece
+            if self.during:
+                self.during(written)
 
     def _retrieve(self, model):
         self.requests.append({"retrieve": model})
@@ -77,9 +92,25 @@ class FakeOpenAI:
         self.requests.append(request)
         if self.error:
             raise self.error
-        message = SimpleNamespace(content=self.answer, refusal=self.refusal)
         usage = None if self.usage is None else SimpleNamespace(prompt_tokens=self.usage[0], completion_tokens=self.usage[1])
+        if request.get("stream"):
+            return self._chunks(usage if (request.get("stream_options") or {}).get("include_usage") else None)
+        message = SimpleNamespace(content=self.answer, refusal=self.refusal)
         return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=self.finish_reason)], usage=usage)
+
+    def _chunks(self, usage):
+        """The answer as Chat Completions streams it: pieces of text, then the reason it stopped, then the tokens used."""
+        def chunk(content=None, refusal=None, finish_reason=None):
+            delta = SimpleNamespace(content=content, refusal=refusal)
+            return SimpleNamespace(choices=[SimpleNamespace(index=0, delta=delta, finish_reason=finish_reason)], usage=None)
+
+        for piece in pieces(self.answer or ""):
+            yield chunk(content=piece)
+        if self.refusal:
+            yield chunk(refusal=self.refusal)
+        yield chunk(finish_reason=self.finish_reason)
+        if usage is not None:
+            yield SimpleNamespace(choices=[], usage=usage)
 
     def _retrieve(self, model):
         self.requests.append({"retrieve": model})
