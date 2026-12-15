@@ -32,7 +32,7 @@ from difflib import SequenceMatcher
 from app import ai
 from app.pipeline.flags import LOW_CONFIDENCE, SUGGESTED_WORDS
 
-ENABLED_SETTING = "corrections_enabled"  # "1": suggest corrections (with the AI service switched on)
+ENABLED_SETTING = "corrections_enabled"  # "1" (the default): suggest corrections (with the AI service switched on)
 PENDING_FILE = "words.pending"  # in a meeting's folder: waiting to be checked when the computer is online
 
 MAX_WRONG_WORDS = 4  # the most words one suggestion may replace
@@ -108,7 +108,7 @@ SCHEMA = {
 def is_on(db) -> bool:
     from app import summary  # the AI service's own switch lives with the summaries
 
-    return summary.is_on(db) and db.get_setting(ENABLED_SETTING, "0") == "1"
+    return summary.is_on(db) and db.get_setting(ENABLED_SETTING, "1") == "1"
 
 
 def is_automatic(db) -> bool:
