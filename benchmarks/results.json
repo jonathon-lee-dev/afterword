@@ -24133,6 +24133,838 @@
    ]
   },
   {
+   "id": "2026-12-15-01-teams-call-whole-pipeline-with-parakeet-as-the-speech-engine-nothing-done-during-the-meeting-server-engine-check",
+   "kind": "pipeline",
+   "name": "Whole pipeline with parakeet as the speech engine, nothing done during the meeting (server engine check)",
+   "solution": null,
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "63aa42f + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-15T06:39:36+00:00",
+   "app_version": "0.2.40",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "system": {
+       "passes": 2,
+       "first_pass_done_before": 0.0,
+       "second_pass_seconds": 108.8,
+       "second_pass_done_before": 0.0,
+       "speakers_first_pass": 3,
+       "speakers": 3
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 46.1,
+    "voiceprints": 2.5,
+    "transcribe": 17.2,
+    "total": 66.3
+   },
+   "times_recording_length": 0.538,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "transcribed_before_seconds": 0.0,
+     "words": 122,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "speech_found_before_seconds": 0.0,
+     "non_speech_segments_dropped": 0,
+     "speaker_prints_made_before": 0,
+     "speaker_doubt_segments": 0,
+     "checked_before_segments": 0,
+     "speakers_detected": 3,
+     "transcribed_before_seconds": 0.0,
+     "words": 198,
+     "segments": 21,
+     "der_percent": {
+      "no_collar": {
+       "der": 1.76,
+       "missed": 1.11,
+       "false_alarm": 0.65,
+       "confusion": 0.0
+      },
+      "collar_0.25": {
+       "der": 0.0,
+       "missed": 0.0,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 3.95,
+    "errors": 13,
+    "reference_words": 329,
+    "wrong": 9,
+    "missing": 2,
+    "extra": 2
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 320,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.0,
+     "wrong_words": 0
+    }
+   },
+   "peak_memory_gb": 3.26,
+   "raw": "test-data/benchmark-runs/2026-12-15-01-teams-call-whole-pipeline-with-parakeet-as-the-speech-engine-nothing-done-during-the-meeting-server-engine-check",
+   "notes": [
+    "Run from the cohere-engine branch, one engine after the other on fresh copies, 15 Dec 2026. Cohere uses every core (the pipeline sets no thread limit)."
+   ]
+  },
+  {
+   "id": "2026-12-15-02-board-room-whole-pipeline-with-parakeet-as-the-speech-engine-nothing-done-during-the-meeting-server-engine-check",
+   "kind": "pipeline",
+   "name": "Whole pipeline with parakeet as the speech engine, nothing done during the meeting (server engine check)",
+   "solution": null,
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "63aa42f + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-15T06:40:16+00:00",
+   "app_version": "0.2.40",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "parakeet-tdt-0.6b-v2",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "mic": {
+       "passes": 2,
+       "first_pass_done_before": 0.0,
+       "second_pass_seconds": 108.8,
+       "second_pass_done_before": 0.0,
+       "speakers_first_pass": 5,
+       "speakers": 5
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.2,
+    "diarize": 15.5,
+    "voiceprints": 3.4,
+    "transcribe": 12.7,
+    "total": 31.7
+   },
+   "times_recording_length": 0.283,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "speech_found_before_seconds": 0.0,
+     "non_speech_segments_dropped": 0,
+     "speaker_prints_made_before": 0,
+     "speaker_doubt_segments": 0,
+     "checked_before_segments": 0,
+     "speakers_detected": 5,
+     "transcribed_before_seconds": 0.0,
+     "words": 310,
+     "segments": 33,
+     "der_percent": {
+      "no_collar": {
+       "der": 4.27,
+       "missed": 3.79,
+       "false_alarm": 0.49,
+       "confusion": 0.0
+      },
+      "collar_0.25": {
+       "der": 2.71,
+       "missed": 2.71,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 3.15,
+    "errors": 10,
+    "reference_words": 317,
+    "wrong": 8,
+    "missing": 1,
+    "extra": 1
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 310,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.0,
+     "wrong_words": 0
+    }
+   },
+   "peak_memory_gb": 3.23,
+   "raw": "test-data/benchmark-runs/2026-12-15-02-board-room-whole-pipeline-with-parakeet-as-the-speech-engine-nothing-done-during-the-meeting-server-engine-check",
+   "notes": [
+    "Run from the cohere-engine branch, one engine after the other on fresh copies, 15 Dec 2026. Cohere uses every core (the pipeline sets no thread limit)."
+   ]
+  },
+  {
+   "id": "2026-12-15-01-teams-call-whole-pipeline-with-cohere-as-the-speech-engine-nothing-done-during-the-meeting-server-engine-check",
+   "kind": "pipeline",
+   "name": "Whole pipeline with cohere as the speech engine, nothing done during the meeting (server engine check)",
+   "solution": null,
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "63aa42f + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-15T06:54:35+00:00",
+   "app_version": "0.2.40",
+   "settings": {
+    "mode": "own-laptop",
+    "speaker_count": null,
+    "engine": "cohere-transcribe-2.0",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "system": {
+       "passes": 2,
+       "first_pass_done_before": 0.0,
+       "second_pass_seconds": 108.8,
+       "second_pass_done_before": 0.0,
+       "speakers_first_pass": 3,
+       "speakers": 3
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 123.21,
+   "seconds": {
+    "load": 0.1,
+    "diarize": 39.9,
+    "voiceprints": 2.4,
+    "transcribe": 85.2,
+    "total": 128.0
+   },
+   "times_recording_length": 1.039,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 123.21,
+     "transcribed_before_seconds": 0.0,
+     "words": 123,
+     "bleed_words_removed": 0
+    },
+    "system": {
+     "status": "processed",
+     "duration": 123.21,
+     "speaker_hint": {
+      "max_speakers": 3
+     },
+     "speech_found_before_seconds": 0.0,
+     "non_speech_segments_dropped": 0,
+     "speaker_prints_made_before": 0,
+     "speaker_doubt_segments": 0,
+     "checked_before_segments": 0,
+     "speakers_detected": 3,
+     "transcribed_before_seconds": 0.0,
+     "words": 194,
+     "segments": 21,
+     "der_percent": {
+      "no_collar": {
+       "der": 1.76,
+       "missed": 1.11,
+       "false_alarm": 0.65,
+       "confusion": 0.0
+      },
+      "collar_0.25": {
+       "der": 0.0,
+       "missed": 0.0,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      }
+     }
+    }
+   },
+   "words": {
+    "wer_percent": 2.13,
+    "errors": 7,
+    "reference_words": 329,
+    "wrong": 5,
+    "missing": 2,
+    "extra": 0
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 317,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 4,
+    "speakers_in_reference": 4,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.0,
+     "wrong_words": 0
+    }
+   },
+   "peak_memory_gb": 9.14,
+   "raw": "test-data/benchmark-runs/2026-12-15-01-teams-call-whole-pipeline-with-cohere-as-the-speech-engine-nothing-done-during-the-meeting-server-engine-check",
+   "notes": [
+    "Run from the cohere-engine branch, one engine after the other on fresh copies, 15 Dec 2026. Cohere uses every core (the pipeline sets no thread limit)."
+   ]
+  },
+  {
+   "id": "2026-12-15-02-board-room-whole-pipeline-with-cohere-as-the-speech-engine-nothing-done-during-the-meeting-server-engine-check",
+   "kind": "pipeline",
+   "name": "Whole pipeline with cohere as the speech engine, nothing done during the meeting (server engine check)",
+   "solution": null,
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/bench.py --record",
+   "commit": "63aa42f + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "when": "2026-12-15T06:57:45+00:00",
+   "app_version": "0.2.40",
+   "settings": {
+    "mode": "board-room",
+    "speaker_count": 5,
+    "engine": "cohere-transcribe-2.0",
+    "diarizer": "nvidia/Nemotron-3-Diarization",
+    "diarizer_settings": {
+     "runtime": "pytorch",
+     "tracks": {
+      "mic": {
+       "passes": 2,
+       "first_pass_done_before": 0.0,
+       "second_pass_seconds": 108.8,
+       "second_pass_done_before": 0.0,
+       "speakers_first_pass": 5,
+       "speakers": 5
+      }
+     }
+    },
+    "low_confidence_below": 0.6,
+    "vocabulary_corrections": 0,
+    "voiceprints": {
+     "known_people": 0,
+     "invited_people": 0,
+     "threshold": 0.7,
+     "margin": 0.15,
+     "fast": true
+    }
+   },
+   "recording_seconds": 112.14,
+   "seconds": {
+    "load": 0.1,
+    "diarize": 25.2,
+    "voiceprints": 4.9,
+    "transcribe": 149.8,
+    "total": 180.0
+   },
+   "times_recording_length": 1.605,
+   "network_attempts": 0,
+   "tracks": {
+    "mic": {
+     "status": "processed",
+     "duration": 112.14,
+     "speaker_hint": {
+      "num_speakers": 5
+     },
+     "speech_found_before_seconds": 0.0,
+     "non_speech_segments_dropped": 0,
+     "speaker_prints_made_before": 0,
+     "speaker_doubt_segments": 0,
+     "checked_before_segments": 0,
+     "speakers_detected": 5,
+     "transcribed_before_seconds": 0.0,
+     "words": 308,
+     "segments": 33,
+     "der_percent": {
+      "no_collar": {
+       "der": 4.27,
+       "missed": 3.79,
+       "false_alarm": 0.49,
+       "confusion": 0.0
+      },
+      "collar_0.25": {
+       "der": 2.71,
+       "missed": 2.71,
+       "false_alarm": 0.0,
+       "confusion": 0.0
+      }
+     }
+    },
+    "system": {
+     "status": "silent",
+     "duration": 112.14
+    }
+   },
+   "words": {
+    "wer_percent": 2.84,
+    "errors": 9,
+    "reference_words": 317,
+    "wrong": 8,
+    "missing": 1,
+    "extra": 0
+   },
+   "speakers": {
+    "wrong_speaker_percent": 0.0,
+    "wrong_words": 0,
+    "words": 308,
+    "doubt_turns": 0,
+    "doubt_words": 0,
+    "wrong_words_in_doubt_turns": 0,
+    "speakers_found": 5,
+    "speakers_in_reference": 5,
+    "if_suggestions_accepted": {
+     "wrong_speaker_percent": 0.0,
+     "wrong_words": 0
+    }
+   },
+   "peak_memory_gb": 9.09,
+   "raw": "test-data/benchmark-runs/2026-12-15-02-board-room-whole-pipeline-with-cohere-as-the-speech-engine-nothing-done-during-the-meeting-server-engine-check",
+   "notes": [
+    "Run from the cohere-engine branch, one engine after the other on fresh copies, 15 Dec 2026. Cohere uses every core (the pipeline sets no thread limit)."
+   ]
+  },
+  {
+   "id": "2026-12-15-whole-pipeline-on-the-real-recording-parakeet-against-cohere-transcribe-2-server-engine",
+   "when": "2026-12-15T06:59:42+00:00",
+   "kind": "speech-to-text-comparison",
+   "name": "Whole pipeline on the real recording: Parakeet against Cohere Transcribe 2 (server engine)",
+   "solution": null,
+   "recording": "real recording 15 Dec 2026 (130 s, one speaker reading technical text, Jabra microphone, board-room mode)",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "63aa42f + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "scripts/bench.py --no-live from the cohere-engine branch on fresh copies of the recording, one engine after the other; transcript.raw.json scored against the best-guess references, plus 18 hard terms",
+   "results": {
+    "reference": "best-guess references, not yet checked by the speaker (reference-draft.txt word for word, reference-clean.txt without stumbles)",
+    "word_errors_percent_word_for_word": {
+     "parakeet": 14.1,
+     "cohere": 10.5
+    },
+    "word_errors_percent_clean": {
+     "parakeet": 19.8,
+     "cohere": 10.4
+    },
+    "hard_terms_right_of_18": {
+     "parakeet": 6,
+     "cohere": 13
+    },
+    "total_x_recording_length": {
+     "parakeet": 0.38,
+     "cohere": 0.57
+    },
+    "speech_to_text_minutes": {
+     "parakeet": 0.3,
+     "cohere": 0.8
+    },
+    "peak_memory_gb": {
+     "parakeet": 3.3,
+     "cohere": 9.0
+    }
+   },
+   "notes": [
+    "Cohere: about half Parakeet's word errors and 13/18 hard terms against 6, at 0.57 x the recording length against 0.38 and 9.0 GB peak memory against 3.3. No vocabulary list in either run. References not yet checked by the speaker."
+   ]
+  },
+  {
+   "id": "2026-12-15-live-notes-quick-phrase-text-against-a-rolling-re-read-replayed-before-building-either",
+   "when": "2026-12-15T06:59:42+00:00",
+   "kind": "live-lag",
+   "name": "Live notes: quick phrase text against a rolling re-read, replayed before building either",
+   "solution": null,
+   "recording": "01-teams-call, 02-board-room, real recording 15 Dec 2026",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "63aa42f + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "live_sim.py (test-data/benchmark-runs/2026-12-15-real-recording-engines/scripts) plays each meeting in 0.1 s blocks through the app's SpeechPass and charges each engine call its real time on 3 threads (live.default_threads), one worker for both tracks. Quick: each phrase transcribed once after 0.25 s of silence, capped at 10 or 5 s, with or without 4 s of earlier audio. Rolling: the last up to 10 s read again every 1 or 2 s, a word fixed when two reads agree (LocalAgreement-2).",
+   "results": {
+    "measure": "per word: seconds from the end of the word to when it was first shown (median / p90 / max, worst track); engine work in seconds per second of audio on 3 threads; word errors of the live text",
+    "app_final_transcript_word_errors_percent": {
+     "01-teams-call": 4.3,
+     "02-board-room": 3.8,
+     "real recording": 11.8
+    },
+    "quick, Parakeet v2, phrases capped at 10 s": {
+     "first_shown_seconds": {
+      "01-teams-call": [
+       2.58,
+       6.88,
+       11.21
+      ],
+      "02-board-room": [
+       2.35,
+       6.67,
+       10.65
+      ],
+      "real recording": [
+       1.92,
+       5.14,
+       8.98
+      ]
+     },
+     "engine_work": {
+      "01-teams-call": 0.129,
+      "02-board-room": 0.113,
+      "real recording": 0.099
+     },
+     "word_errors_percent": {
+      "01-teams-call": 5.5,
+      "02-board-room": 13.2,
+      "real recording": 20.0
+     }
+    },
+    "quick, Parakeet v2, phrases capped at 5 s": {
+     "first_shown_seconds": {
+      "01-teams-call": [
+       2.21,
+       4.52,
+       5.57
+      ],
+      "02-board-room": [
+       2.09,
+       4.18,
+       5.6
+      ],
+      "real recording": [
+       1.66,
+       3.81,
+       5.33
+      ]
+     },
+     "engine_work": {
+      "01-teams-call": 0.14,
+      "02-board-room": 0.108,
+      "real recording": 0.098
+     },
+     "word_errors_percent": {
+      "01-teams-call": 6.7,
+      "02-board-room": 5.7,
+      "real recording": 21.4
+     }
+    },
+    "quick, Parakeet v2, 5 s cap, 4 s of earlier audio as context": {
+     "first_shown_seconds": {
+      "01-teams-call": [
+       2.61,
+       4.88,
+       5.88
+      ],
+      "02-board-room": [
+       2.36,
+       4.51,
+       5.95
+      ],
+      "real recording": [
+       1.96,
+       4.1,
+       5.71
+      ]
+     },
+     "engine_work": {
+      "01-teams-call": 0.271,
+      "02-board-room": 0.198,
+      "real recording": 0.239
+     },
+     "word_errors_percent": {
+      "01-teams-call": 11.9,
+      "02-board-room": 5.4,
+      "real recording": 20.5
+     }
+    },
+    "quick, Parakeet v2 8-bit, 5 s cap, 4 s context": {
+     "first_shown_seconds": {
+      "01-teams-call": [
+       2.49,
+       4.68,
+       5.63
+      ],
+      "02-board-room": [
+       2.37,
+       4.48,
+       5.77
+      ],
+      "real recording": [
+       1.91,
+       4.28,
+       5.8
+      ]
+     },
+     "engine_work": {
+      "01-teams-call": 0.224,
+      "02-board-room": 0.187,
+      "real recording": 0.222
+     },
+     "word_errors_percent": {
+      "01-teams-call": 8.5,
+      "02-board-room": 4.7,
+      "real recording": 20.9
+     }
+    },
+    "rolling, Parakeet v2, re-read every 1 s, up to 10 s": {
+     "first_shown_seconds": {
+      "01-teams-call": [
+       1.08,
+       2.21,
+       5.15
+      ],
+      "02-board-room": [
+       1.01,
+       1.89,
+       3.02
+      ],
+      "real recording": [
+       0.97,
+       1.74,
+       10.03
+      ]
+     },
+     "fixed_seconds": {
+      "01-teams-call": [
+       2.28,
+       4.49,
+       7.23
+      ],
+      "02-board-room": [
+       2.11,
+       3.38,
+       4.9
+      ],
+      "real recording": [
+       2.15,
+       3.88,
+       11.15
+      ]
+     },
+     "engine_work": {
+      "01-teams-call": 0.699,
+      "02-board-room": 0.57,
+      "real recording": 0.624
+     },
+     "word_errors_percent": {
+      "01-teams-call": 4.9,
+      "02-board-room": 6.0,
+      "real recording": 17.3
+     }
+    },
+    "rolling, Parakeet v2, re-read every 2 s": {
+     "first_shown_seconds": {
+      "01-teams-call": [
+       1.94,
+       3.03,
+       4.16
+      ],
+      "02-board-room": [
+       1.79,
+       2.72,
+       10.55
+      ],
+      "real recording": [
+       1.49,
+       2.49,
+       9.71
+      ]
+     },
+     "fixed_seconds": {
+      "01-teams-call": [
+       4.04,
+       6.1,
+       10.66
+      ],
+      "02-board-room": [
+       4.29,
+       8.43,
+       10.55
+      ],
+      "real recording": [
+       4.02,
+       7.54,
+       10.18
+      ]
+     },
+     "engine_work": {
+      "01-teams-call": 0.618,
+      "02-board-room": 0.419,
+      "real recording": 0.358
+     },
+     "word_errors_percent": {
+      "01-teams-call": 9.1,
+      "02-board-room": 5.7,
+      "real recording": 14.1
+     }
+    },
+    "rolling, Parakeet v2 8-bit, re-read every 1 s": {
+     "first_shown_seconds": {
+      "01-teams-call": [
+       0.91,
+       1.8,
+       5.14
+      ],
+      "02-board-room": [
+       0.71,
+       1.45,
+       4.25
+      ],
+      "real recording": [
+       0.78,
+       1.57,
+       8.32
+      ]
+     },
+     "fixed_seconds": {
+      "01-teams-call": [
+       1.98,
+       3.6,
+       6.19
+      ],
+      "02-board-room": [
+       1.89,
+       4.58,
+       9.66
+      ],
+      "real recording": [
+       1.98,
+       4.06,
+       9.47
+      ]
+     },
+     "engine_work": {
+      "01-teams-call": 0.608,
+      "02-board-room": 0.349,
+      "real recording": 0.434
+     },
+     "word_errors_percent": {
+      "01-teams-call": 6.1,
+      "02-board-room": 6.0,
+      "real recording": 17.3
+     }
+    }
+   },
+   "notes": [
+    "Quick with a 5 s cap: a word shows a median 1.7-2.2 s after it is said (worst 5.6 s), for 0.10-0.14 s of engine work per second of audio. Rolling every 1 s: 0.7-1.1 s, but 0.57-0.70 s of work per second (5-6x), which would starve the speaker pass on 3 threads.",
+    "Live text is about twice as error-prone as the final transcript on real speech (17-21% against 11.8%), so it must be replaced when the stretch settles. Earlier audio as context did not help. Shared with the sessions working on branch live-words-first."
+   ]
+  },
+  {
    "id": "2026-12-15-ai-word-check-openai-reasoning-effort-low-vs-as-sent-now",
    "when": "2026-12-15T06:41:37+00:00",
    "kind": "other",

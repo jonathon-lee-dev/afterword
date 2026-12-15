@@ -9,7 +9,7 @@ from typing import Protocol
 
 import numpy as np
 
-from app.store.paths import PARAKEET_DIR, SILERO_VAD_DIR, WHISPER_DIR
+from app.store.paths import COHERE_DIR, PARAKEET_DIR, SILERO_VAD_DIR, WHISPER_DIR
 
 from .types import Word
 
@@ -388,7 +388,125 @@ def words_from_whisper(pieces: list) -> list[Word]:
     return words
 
 
-ENGINES = ("parakeet", "parakeet-int8", "whisper")
+# Sound kept on each side of the speech the detector finds, so first and last sounds are not clipped.
+_COHERE_PADDING = 0.1
+
+
+class CohereTranscriber:
+    """Cohere Transcribe 2 (2B, Apache 2.0) on PyTorch through transformers: the processing server's engine.
+
+    More accurate than Parakeet (benchmarks/README.md, 15 Dec 2026: through the whole pipeline 10.5% of words
+    wrong against 14.1% on a real recording of technical talk), but the pipeline took up to three times as long
+    on a processor and needed 9 GB of memory, so the laptops keep Parakeet and a server chooses this one
+    (AFTERWORD_SERVER_ENGINE). It runs on the graphics
+    card when there is one. It takes no prompt or word list; the vocabulary list still applies afterwards.
+    """
+
+    name = "cohere-transcribe-2.0"
+
+    def __init__(self, models_dir: Path, threads: int | None = None):
+        model_dir = models_dir / COHERE_DIR
+        if not (model_dir / "model.safetensors").is_file():
+            raise ModelMissingError(
+                f"Cohere Transcribe model folder not found: {model_dir}. Run scripts/setup_models.py --cohere."
+            )
+
+        import torch
+        from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
+
+        if threads:
+            torch.set_num_threads(threads)
+        self._torch = torch
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        dtype = torch.bfloat16 if device == "cuda" else torch.float32
+        self._processor = AutoProcessor.from_pretrained(model_dir, local_files_only=True)
+        self._model = AutoModelForSpeechSeq2Seq.from_pretrained(model_dir, local_files_only=True, dtype=dtype)
+        self._model.to(device).eval()
+        self._detector = SpeechDetector(models_dir)
+
+    def transcribe(self, samples: np.ndarray, sample_rate: int, *, is_speech: bool = False) -> list[Word]:
+        if sample_rate != 16_000:
+            raise ValueError("Cohere Transcribe needs 16 kHz audio")
+        if is_speech:
+            return self._read(samples, sample_rate)
+        # Audio not known to be speech (between speaker stretches) is searched for speech first, as Parakeet's is:
+        # given room noise alone, the model wrote "thank you" in it (02-board-room, 15 Dec 2026).
+        words: list[Word] = []
+        for start, end in self._detector.speech(samples, sample_rate):
+            first, last = max(int((start - _COHERE_PADDING) * sample_rate), 0), int((end + _COHERE_PADDING) * sample_rate)
+            offset = first / sample_rate
+            for word in self._read(samples[first:last], sample_rate):
+                words.append(Word(word.text, round(word.start + offset, 2), round(word.end + offset, 2), word.conf))
+        return words
+
+    def _read(self, samples: np.ndarray, sample_rate: int) -> list[Word]:
+        if len(samples) < sample_rate // 10:
+            return []
+        processor, model = self._processor, self._model
+        # Verbatim, as Parakeet writes: "uh" and repeated words are kept, as the transcript has always had them.
+        inputs = processor.apply_transcription_request(samples, language="en", transcript_mode="verbatim")
+        inputs = inputs.to(model.device, dtype=model.dtype)
+        with self._torch.inference_mode():
+            # With the alignment logits, generate returns a dict of outputs itself; scores give word confidence.
+            out = model.generate(**inputs, return_alignment_logits=True, output_scores=True)
+        texts = processor.decode(out.sequences, skip_special_tokens=True)
+        timed = processor.align_word_timestamps(
+            texts, out.alignment_logits, inputs["attention_mask"], language="en",
+            audio_chunk_index=inputs["audio_chunk_index"],
+        )
+        chunks = [chunk for part in (timed if isinstance(timed, list) else [timed]) for chunk in part["chunks"]]
+        return words_from_cohere(chunks, self._token_probabilities(out), len(samples) / sample_rate)
+
+    def _token_probabilities(self, out) -> list[tuple[str, float]]:
+        """Each token the model wrote, with how sure it was of it. Only for audio read in one piece: a longer
+        recording is split by the processor, and its tokens are then not matched to words (no confidence)."""
+        if out.sequences.shape[0] != 1 or not out.scores:
+            return []
+        sequence = out.sequences[0]
+        first = len(sequence) - len(out.scores)
+        tokenizer = self._processor.tokenizer
+        found = []
+        for step, logits in enumerate(out.scores):
+            token = int(sequence[first + step])
+            if token in tokenizer.all_special_ids:
+                continue
+            probability = float(self._torch.softmax(logits[0].float(), dim=-1)[token])
+            found.append((tokenizer.convert_ids_to_tokens(token), probability))
+        return found
+
+
+def words_from_cohere(chunks: list[dict], tokens: list[tuple[str, float]], duration: float) -> list[Word]:
+    """The app's words from Cohere's timed words (`chunks`: text and (start, end)) and its tokens.
+
+    A token starting with "▁" starts a word, as SentencePiece writes them. A word's confidence is the
+    probability of its least certain token, leaving punctuation out (as words_from_tokens). When the
+    tokens do not add up to the same words as the timed ones, the words carry no confidence rather
+    than a wrong one."""
+    confidences: list[float | None] = []
+    for piece, probability in tokens:
+        text = piece.replace("▁", " ")
+        alnum = any(character.isalnum() for character in text)
+        if text.startswith(" ") and text.strip() and text.strip()[0] not in _CLOSING_PUNCTUATION or not confidences:
+            confidences.append(probability if alnum else None)
+        elif alnum:
+            last = confidences[-1]
+            confidences[-1] = probability if last is None else min(last, probability)
+    if len(confidences) != len(chunks):
+        confidences = [None] * len(chunks)
+    words = []
+    for chunk, confidence in zip(chunks, confidences, strict=True):
+        text = str(chunk.get("text", "")).strip()
+        start, end = chunk.get("timestamp") or (None, None)
+        if not text or start is None:
+            continue
+        end = start if end is None else end
+        start, end = min(max(float(start), 0.0), duration), min(max(float(end), 0.0), duration)
+        conf = None if confidence is None else round(min(confidence, 1.0), 3)
+        words.append(Word(text, round(start, 2), round(max(end, start), 2), conf))
+    return words
+
+
+ENGINES = ("parakeet", "parakeet-int8", "whisper", "cohere")
 
 # The engines whose words the live worker can find during the meeting (pieces.py).
 PARAKEET_ENGINES = ("parakeet", "parakeet-int8")
@@ -406,4 +524,6 @@ def create_transcriber(
         return ParakeetTranscriber(models_dir, threads, int8=engine == "parakeet-int8")
     if engine == "whisper":
         return WhisperTranscriber(models_dir, terms)
+    if engine == "cohere":
+        return CohereTranscriber(models_dir, threads)
     raise ValueError(f"Unknown speech engine: {engine}")
