@@ -186,6 +186,19 @@ As built (`server/library.py`, `server/library_api.py`, `tests/test_library.py`)
 - **Clips** come apart from the list, 20 a pass, so joining a large library does not wait for them.
 - **Not yet:** a way to make two people one by hand on the People page. Until then, renaming is the only remedy when two people turn out to be the same.
 
+### 10.2 As built: meetings (step 4)
+
+`app/library_meetings.py`, database layout 6, `tests/test_shared_meetings.py`.
+
+- **A second box,** *Share meetings too*, under the first, off by default and usable only while people are shared. It differs from section 10's single switch so that a computer can share voices and keep its meetings to itself. Ticking it asks once, with the number of processed meetings and their size, recordings included, and says deleting a meeting then deletes it on every computer.
+- **What goes up:** each processed meeting (status done, with a transcript): its details, transcript, raw transcript, summary and voices, then its two tracks, one track a pass so people and small files are not held up. A file changed here is sent again as the next version; the size and time of each file here are remembered, so a file is read again only when they change. A meeting being recorded or processed waits.
+- **What comes down:** each meeting the library holds, without its sound, made whole in `library-incoming/` in the data folder and then moved into the meetings folder under its start time (with `-2` for a second meeting in the same second), so a stop part way never leaves half a meeting in the list. Its sound comes when it is opened here, or when it is to be processed again.
+- **The list** marks a meeting from another computer whose sound is not here (*sound on the server*); its tooltip and its preview say which computer recorded it. Playing a line before the sound is here says it is being fetched.
+- **Transcripts** carry `person_uid` for each named speaker in the library; each computer fills in its own `person_id` from it, so naming and forgetting work everywhere.
+- **Both changed:** the version that reached the library first wins everywhere. A transcript or summary changed here too is kept beside it as `transcript.conflict-<when>.json`. An open transcript that changes underneath reports it is stale, as before.
+- **Deleting:** a meeting deleted here is deleted in the library, with its voices only when *forget the voices* was ticked (`forget_voices`); on the other computers its folder is removed for good. What the library says of a meeting deleted here and not yet sent (this computer's own earlier uploads, coming back in the list of changes) does not bring it back.
+- What the library lists is noted even while meetings are not shared here, so ticking the box later misses nothing.
+
 ## 11. Build order
 
 Each step is its own pull request and leaves the app working.
@@ -193,7 +206,7 @@ Each step is its own pull request and leaves the app working.
 1. **Permanent ids on the computer.** Database layout 4 and `meeting.json`. No change in behaviour. **Built** (section 5.1).
 2. **The library on the server.** Storage, the change list, the calls in section 8.1, libraries on device keys, tests. **Built** (section 8.1).
 3. **People and voiceprints in step,** with forgetting everywhere. Small, and the most useful part: every computer recognises everyone. **Built** (section 10.1).
-4. **Meetings in step:** transcripts and summaries first, then sound on demand, with deleting everywhere. The list and status changes.
+4. **Meetings in step:** transcripts and summaries first, then sound on demand, with deleting everywhere. The list and status changes. **Built** (section 10.2).
 5. **Jobs filed in the library** (section 7), and voiceprints for a job taken from it.
 6. **Keeping sound for a set time, disk report, README, plan.md and server/README.md.**
 

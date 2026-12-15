@@ -1317,8 +1317,18 @@ class TranscriptView(QWidget):
         if not 0 <= row < len(self._transcript.turns):
             return
         turn = self._transcript.turns[row]
+        self._say_if_no_sound(turn["track"])
         self._player.play(self._transcript.track_file(turn["track"]), turn["start"], turn["end"])
         self._clip_stopped()  # a naming clip that was playing has given way to the line
+
+    def _say_if_no_sound(self, track: str) -> None:
+        """A meeting from the shared library has its sound fetched from the processing server once it is opened
+        (app/library_meetings.py). Until it is here, nothing plays: say why."""
+        if not self._transcript.track_file(track).is_file():
+            self._say(
+                "This meeting's recording is not on this computer yet. It is fetched from the processing server "
+                "when the server can be reached; try again in a moment."
+            )
 
     def play_clip(self, speaker_id: str) -> None:
         """Play a voice's naming clip; while it plays, its button stops it."""
@@ -1326,6 +1336,7 @@ class TranscriptView(QWidget):
             self._player.stop()
             return
         speaker = self._transcript.speaker(speaker_id)
+        self._say_if_no_sound(speaker["track"])
         clip = speaker["clip"]
         trace = self._clip_traces.get(speaker_id)
         for other in self._clip_traces.values():

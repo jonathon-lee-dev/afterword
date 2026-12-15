@@ -112,6 +112,36 @@ END;
 """
         for table in ("people", "voiceprints")
     ),
+    # 6: the meetings this computer has in step with the shared library (app/library_meetings.py), and for each
+    # of their files the version the library holds and the version here. A meeting deleted here is deleted in
+    # the library too; its voices are forgotten there only when delete_meeting says so.
+    """
+CREATE TABLE shared_meetings (
+    uid TEXT PRIMARY KEY,
+    sent TEXT,
+    device TEXT,
+    ours INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE shared_files (
+    meeting TEXT NOT NULL,
+    name TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 0,
+    sha256 TEXT,
+    size INTEGER,
+    have INTEGER NOT NULL DEFAULT 0,
+    local_sha256 TEXT,
+    local_size INTEGER,
+    local_mtime INTEGER,
+    PRIMARY KEY (meeting, name)
+);
+CREATE TRIGGER meetings_shared_gone AFTER DELETE ON meetings
+BEGIN
+    INSERT OR IGNORE INTO shared_deletions (uid, forget)
+        SELECT OLD.uid, 0 WHERE OLD.uid IN (SELECT uid FROM shared_meetings WHERE sent IS NOT NULL);
+    DELETE FROM shared_meetings WHERE uid = OLD.uid;
+    DELETE FROM shared_files WHERE meeting = OLD.uid;
+END;
+""",
 ]
 LAYOUT = 1 + len(_UPGRADES)
 
@@ -545,7 +575,12 @@ class Database:
         Returns how many voiceprints were deleted.
         """
         with self._db:
-            if forget_voices:
+            if forget_voices:  # deleted in the library with its voices too, if the library has it
+                self._db.execute(
+                    "INSERT OR REPLACE INTO shared_deletions (uid, forget) SELECT uid, 1 FROM meetings WHERE id = ? "
+                    "AND uid IN (SELECT uid FROM shared_meetings WHERE sent IS NOT NULL)",
+                    (meeting_id,),
+                )
                 forgotten = self._db.execute("DELETE FROM voiceprints WHERE meeting_id = ?", (meeting_id,)).rowcount
             else:
                 forgotten = 0
@@ -603,6 +638,8 @@ class Database:
         with self._db:
             self._db.execute("DELETE FROM shared")
             self._db.execute("DELETE FROM shared_deletions")
+            self._db.execute("DELETE FROM shared_meetings")
+            self._db.execute("DELETE FROM shared_files")
 
     def set_uid(self, table: str, row_id: int, uid: str) -> bool:
         """Give a person or voiceprint the permanent id it has in the library: it was found to be the same one.
@@ -689,6 +726,68 @@ class Database:
         computer dropped only to keep a person's newest ten, and for a second copy of the same voice."""
         with self._db:
             self._db.execute("DELETE FROM voiceprints WHERE id = ?", (voiceprint_id,))
+
+    def library_meeting(self, uid: str) -> tuple[str | None, str | None, bool] | None:
+        """(what the library last agreed for a meeting, the computer that recorded it, whether this one added it)."""
+        row = self._db.execute("SELECT sent, device, ours FROM shared_meetings WHERE uid = ?", (uid,)).fetchone()
+        return (row[0], row[1], bool(row[2])) if row else None
+
+    def library_meetings(self) -> dict[str, tuple[str | None, str | None, bool]]:
+        rows = self._db.execute("SELECT uid, sent, device, ours FROM shared_meetings")
+        return {uid: (sent, device, bool(ours)) for uid, sent, device, ours in rows}
+
+    def set_library_meeting(self, uid: str, sent: str | None = None, device: str | None = None, ours: bool | None = None) -> None:
+        """Record what the library holds for a meeting; a value left None stays as it was."""
+        with self._db:
+            self._db.execute("INSERT OR IGNORE INTO shared_meetings (uid) VALUES (?)", (uid,))
+            for column, value in (("sent", sent), ("device", device), ("ours", None if ours is None else int(ours))):
+                if value is not None:
+                    self._db.execute(f"UPDATE shared_meetings SET {column} = ? WHERE uid = ?", (value, uid))
+
+    def library_files(self, meeting: str | None = None) -> list[tuple]:
+        """(meeting, name, library's version, its sha256, its size, version here, the file here's sha256, size, time)."""
+        query = "SELECT meeting, name, version, sha256, size, have, local_sha256, local_size, local_mtime FROM shared_files"
+        if meeting is None:
+            return list(self._db.execute(query + " ORDER BY meeting, name"))
+        return list(self._db.execute(query + " WHERE meeting = ? ORDER BY name", (meeting,)))
+
+    def library_file_listed(self, meeting: str, name: str, version: int, sha256: str, size: int) -> None:
+        """The library holds this version of a meeting's file (from its list of changes)."""
+        with self._db:
+            self._db.execute(
+                "INSERT INTO shared_files (meeting, name, version, sha256, size) VALUES (?, ?, ?, ?, ?) ON CONFLICT(meeting, name) "
+                "DO UPDATE SET version = excluded.version, sha256 = excluded.sha256, size = excluded.size WHERE excluded.version > version",
+                (meeting, name, version, sha256, size),
+            )
+
+    def library_file_here(
+        self, meeting: str, name: str, version: int, sha256: str, size: int, local: tuple[str, int, int]
+    ) -> None:
+        """This computer has the library's version `version` of a file, as the file here (sha256, size, time)."""
+        with self._db:
+            self._db.execute(
+                "INSERT INTO shared_files (meeting, name, version, sha256, size, have, local_sha256, local_size, local_mtime) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(meeting, name) DO UPDATE SET "
+                "version = MAX(version, excluded.version), sha256 = CASE WHEN excluded.version >= version THEN excluded.sha256 ELSE sha256 END, "
+                "size = CASE WHEN excluded.version >= version THEN excluded.size ELSE size END, have = excluded.have, "
+                "local_sha256 = excluded.local_sha256, local_size = excluded.local_size, local_mtime = excluded.local_mtime",
+                (meeting, name, version, sha256, size, version, *local),
+            )
+
+    def library_file_seen(self, meeting: str, name: str, local: tuple[str, int, int]) -> None:
+        """The file here is unchanged, only touched: remember its size and time, so it is not read again."""
+        with self._db:
+            self._db.execute(
+                "UPDATE shared_files SET local_sha256 = ?, local_size = ?, local_mtime = ? WHERE meeting = ? AND name = ?",
+                (*local, meeting, name),
+            )
+
+    def forget_library_meeting(self, uid: str) -> None:
+        """The library deleted this meeting: forget it was shared, so deleting it here is not sent back."""
+        with self._db:
+            self._db.execute("DELETE FROM shared_meetings WHERE uid = ?", (uid,))
+            self._db.execute("DELETE FROM shared_files WHERE meeting = ?", (uid,))
+            self._db.execute("DELETE FROM shared_deletions WHERE uid = ?", (uid,))
 
     def meeting_numbers(self) -> dict[str, int]:
         """Each meeting's number here, by its permanent id."""
