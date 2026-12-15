@@ -410,13 +410,18 @@ class RemoteRun(threading.Thread):
             self.outcome = DONE
         except Cancelled:
             self.outcome = CANCELLED
-        except JobFailed as error:
-            self.outcome, self.message = FAILED, str(error)
-        except ServerError as error:
-            self.outcome, self.message = FALLBACK, str(error)
-            self.unreachable = isinstance(error, Unreachable)
         except Exception as error:  # noqa: BLE001 - the laptop takes over rather than the meeting being lost
-            self.outcome, self.message = FALLBACK, f"Sending the meeting to the processing server went wrong ({type(error).__name__}: {error})."
+            if self._cancelled.is_set():
+                # Asked to stop: cancel() has the server delete the job at once, so a request made meanwhile
+                # (such as asking for progress) fails because the job is gone. That is the stop, not a fault.
+                self.outcome = CANCELLED
+            elif isinstance(error, JobFailed):
+                self.outcome, self.message = FAILED, str(error)
+            elif isinstance(error, ServerError):
+                self.outcome, self.message = FALLBACK, str(error)
+                self.unreachable = isinstance(error, Unreachable)
+            else:
+                self.outcome, self.message = FALLBACK, f"Sending the meeting to the processing server went wrong ({type(error).__name__}: {error})."
         finally:
             if self._job is not None and self._client is not None:
                 try:
