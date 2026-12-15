@@ -105,6 +105,7 @@ All are environment variables (`docker run -e NAME=value`).
 | `AFTERWORD_SERVER_MAX_TRACK_MB` | 2048 | The largest recording accepted, per track |
 | `AFTERWORD_SERVER_LIBRARY` | off | `on` makes the server keep a shared library (next section) |
 | `AFTERWORD_SERVER_MIN_FREE_MB` | 2048 | The shared library refuses a file that would leave the disk with less free space than this |
+| `AFTERWORD_SERVER_KEEP_SOUND_DAYS` | 0 | The shared library deletes a meeting's sound this many days after the meeting, keeping its transcript, summary and voices; 0 keeps it until the meeting is deleted |
 
 ## Shared library (optional)
 
@@ -125,6 +126,7 @@ It is all under `library` in the data folder: `library.db`, and one folder per m
 - **Back it up.** With a library, the server holds the master copy. A laptop keeps the meetings it recorded or opened, but not the others. Back up the whole data folder while the server is stopped, or with a snapshot of the volume.
 - **Encrypt the disk.** It now holds recordings and voiceprints for as long as they are kept.
 - **Disk.** Sound is nearly all of it: up to about 400 MB for each hour of meeting (to be measured). The library refuses new files when the disk is nearly full, and the laptops say so.
+- **Keeping sound for a set time.** Set `AFTERWORD_SERVER_KEEP_SOUND_DAYS` to delete each meeting's two tracks that many days after the meeting (looked for once an hour). The transcript, summary and voices stay, and so does any copy a laptop already has. Elsewhere the meeting says *sound no longer kept*, and it can no longer be played there or processed again. Off by default.
 
 ### Libraries
 
@@ -135,7 +137,7 @@ docker exec afterword-server python -m server add-device "Board laptop" --librar
 docker exec afterword-server python -m server list-libraries
 ```
 
-`list-libraries` shows what each library holds and which laptops are in it. To move a laptop to another library, remove it and add it again; it gets a new key.
+`list-libraries` shows what each library holds (and how much of it is sound), which laptops are in it, how much room is left on the disk, and how long sound is kept. To move a laptop to another library, remove it and add it again; it gets a new key.
 
 A removed laptop's key stops working at once, but what that laptop already holds stays on it. Disk encryption on the laptops is what protects a lost one.
 

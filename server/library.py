@@ -36,6 +36,7 @@ import threading
 import time
 import zipfile
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -51,7 +52,7 @@ from .jobs import JobError
 
 log = logging.getLogger("afterword.server")
 
-LAYOUT = 2
+LAYOUT = 3
 PAGE = 500  # the most rows one answer to "what changed" holds; the computer asks again for the rest
 
 SUMMARY_JSON = "summary.json"  # app/summary.py's name for it, written out so the AI code is not loaded here
@@ -130,6 +131,12 @@ _UPGRADES = [
 ALTER TABLE voiceprints ADD COLUMN forgotten INTEGER NOT NULL DEFAULT 1;
 CREATE TABLE libraries (name TEXT PRIMARY KEY, id TEXT NOT NULL);
 """,
+    # 3: when each file arrived, and whether a meeting's sound was deleted after the days it is kept for
+    # (Config.keep_sound_days), its transcript kept.
+    """
+ALTER TABLE files ADD COLUMN accepted REAL;
+ALTER TABLE files ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;
+""",
 ]
 
 _TABLES = ("people", "voiceprints", "meetings", "files")
@@ -172,6 +179,21 @@ def _replace(partial: Path, path: Path) -> None:
             if attempt == 4:
                 raise
             time.sleep(0.1 * (attempt + 1))
+
+
+def _timestamp(text) -> float | None:
+    """A meeting's start, as written by the computer that recorded it, in seconds; None when it cannot be read."""
+    try:
+        return datetime.fromisoformat(text).timestamp() if isinstance(text, str) else None
+    except ValueError:
+        return None
+
+
+def _modified(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
 
 
 def _speakers_of(folder: Path, person: str) -> set[str]:
@@ -291,11 +313,14 @@ class Library:
             ):
                 item = {"uid": uid, "started_at": started_at, "mode": mode, "device": device, "deleted": bool(deleted), "change": change}
                 rows.append((change, "meetings", item))
-            for meeting, name, sha256, size, version, change in self._db.execute(
-                "SELECT meeting, name, sha256, size, version, change FROM files WHERE library = ? AND change > ? ORDER BY change LIMIT ?",
+            for meeting, name, sha256, size, version, change, removed in self._db.execute(
+                "SELECT meeting, name, sha256, size, version, change, removed FROM files WHERE library = ? AND change > ? "
+                "ORDER BY change LIMIT ?",
                 (library, after, limit + 1),
             ):
                 item = {"meeting": meeting, "name": name, "sha256": sha256, "size": size, "version": version, "change": change}
+                if removed:
+                    item["removed"] = True  # the sound is no longer kept (keep_sound_days)
                 rows.append((change, "files", item))
             newest = self._db.execute("SELECT value FROM state WHERE key = 'change'").fetchone()[0]
         rows.sort(key=lambda row: row[0])
@@ -556,6 +581,39 @@ class Library:
         log.info("library %s: meeting %s filed from its job, %d tracks", library, uid, filed)
         return filed
 
+    def drop_old_sound(self, now: float | None = None) -> int:
+        """Delete the sound of each kept meeting older than Config.keep_sound_days, keeping its transcript, summary
+        and voices. The computers learn of it as a new version of the track, marked removed. Returns how many
+        tracks went. With keep_sound_days 0 (the default), nothing goes."""
+        days = self.config.keep_sound_days
+        if days <= 0:
+            return 0
+        cutoff = (now if now is not None else time.time()) - days * 86_400
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT f.library, f.meeting, f.name, m.started_at, f.accepted FROM files f JOIN meetings m ON m.uid = f.meeting "
+                f"WHERE f.removed = 0 AND f.name IN ({', '.join('?' for _ in TRACK_FILES)})",
+                tuple(TRACK_FILES.values()),
+            ).fetchall()
+        dropped = 0
+        for library, meeting, name, started_at, accepted in rows:
+            when = _timestamp(started_at)
+            if when is None:
+                when = accepted if accepted is not None else _modified(self._folder(meeting) / name)
+            if when is None or when >= cutoff:
+                continue
+            with self._write(library) as number:
+                self._db.execute(
+                    "UPDATE files SET removed = 1, sha256 = '', size = 0, version = version + 1, change = ? "
+                    "WHERE meeting = ? AND name = ? AND removed = 0",
+                    (number(), meeting, name),
+                )
+            (self._folder(meeting) / name).unlink(missing_ok=True)
+            dropped += 1
+        if dropped:
+            log.info("library: the sound of meetings older than %g days deleted, %d tracks", days, dropped)
+        return dropped
+
     def delete_meeting(self, library: str, uid: str, forget_voices: bool = False) -> None:
         """Delete a meeting and its files everywhere. The voiceprints learned from it are deleted too when
         `forget_voices`; otherwise they are kept, no longer tied to it, as on a computer."""
@@ -633,7 +691,9 @@ class Library:
             self._check_content(name, partial, size)
             with self._write(library) as number:
                 self._kept_meeting(library, meeting)  # it may have been deleted while this was sent
-                held = self._db.execute("SELECT sha256, version FROM files WHERE meeting = ? AND name = ?", (meeting, name)).fetchone()
+                held = self._db.execute("SELECT sha256, version, removed FROM files WHERE meeting = ? AND name = ?", (meeting, name)).fetchone()
+                if held is not None and held[2]:
+                    raise LibraryError("The server no longer keeps this meeting's recording.", 409, clash="removed", version=held[1])
                 if held is None or held[0] != sha256:
                     if (held[1] if held else 0) != replaces:
                         raise LibraryError(
@@ -641,10 +701,10 @@ class Library:
                         )
                     _replace(partial, self._folder(meeting) / name)
                     self._db.execute(
-                        "INSERT INTO files (meeting, name, library, sha256, size, version, change) VALUES (?, ?, ?, ?, ?, 1, ?) "
+                        "INSERT INTO files (meeting, name, library, sha256, size, version, change, accepted) VALUES (?, ?, ?, ?, ?, 1, ?, ?) "
                         "ON CONFLICT(meeting, name) DO UPDATE SET sha256 = excluded.sha256, size = excluded.size, "
-                        "version = version + 1, change = excluded.change",
-                        (meeting, name, library, sha256, size, number()),
+                        "version = version + 1, change = excluded.change, accepted = excluded.accepted",
+                        (meeting, name, library, sha256, size, number(), time.time()),
                     )
                 return self._file(meeting, name)
         finally:
@@ -660,9 +720,11 @@ class Library:
         """One of a meeting's files, to send: where it is, and its entry as in the list of changes."""
         with self._lock:
             self._kept_meeting(library, meeting)
-            held = self._db.execute("SELECT 1 FROM files WHERE meeting = ? AND name = ?", (meeting, name)).fetchone()
+            held = self._db.execute("SELECT removed FROM files WHERE meeting = ? AND name = ?", (meeting, name)).fetchone()
             if held is None:
                 raise LibraryError("This meeting has no such file.", 404)
+            if held[0]:
+                raise LibraryError("The server no longer keeps this meeting's recording.", 404)
             return self._folder(meeting) / name, self._file(meeting, name)
 
 
@@ -680,6 +742,11 @@ def sizes(config: Config) -> dict[str, dict[str, int]]:
                 found.setdefault(library, {})[table] = count
         for library, size in connection.execute("SELECT library, SUM(size) FROM files GROUP BY library"):
             found.setdefault(library, {})["bytes"] = size
+        sound = tuple(TRACK_FILES.values())
+        for library, size in connection.execute(
+            f"SELECT library, SUM(size) FROM files WHERE name IN ({', '.join('?' for _ in sound)}) GROUP BY library", sound
+        ):
+            found.setdefault(library, {})["sound_bytes"] = size
     finally:
         connection.close()
     return found

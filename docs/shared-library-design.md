@@ -160,6 +160,7 @@ As built (`server/library.py`, `server/library_api.py`, `tests/test_library.py`)
 
 - **Disk.** Sound is nearly all of it. As a first estimate, 30 computers recording five hours a week each is 150 hours a week, or up to about 60 GB a week. This must be measured on real meetings before a disk is chosen.
 - **Keeping sound for a set time.** A server setting can delete the sound tracks of meetings older than a number of days and keep their transcripts. Off by default. A meeting without its sound cannot be processed again or played.
+- As built (step 6): `AFTERWORD_SERVER_KEEP_SOUND_DAYS` (default 0, for good). The server looks once an hour for tracks of meetings that started longer ago than that (or, without a start, that arrived longer ago), deletes the files and lists each as a new version marked `removed`, with no contents. A computer that has the sound keeps it and does not send it back (the server refuses it, 409 `removed`); one that does not marks the meeting *sound no longer kept* and stops asking for it. `list-libraries` now also shows how much of each library is sound, the free disk, and how long sound is kept. Server library layout 3 records when each file arrived and whether it was removed.
 - **Backup.** The server is now the master copy, so the client's IT must back up the data volume. A laptop still holds the meetings it recorded or opened, but not the others.
 
 ## 9. Privacy and security
@@ -215,7 +216,7 @@ Each step is its own pull request and leaves the app working.
 3. **People and voiceprints in step,** with forgetting everywhere. Small, and the most useful part: every computer recognises everyone. **Built** (section 10.1).
 4. **Meetings in step:** transcripts and summaries first, then sound on demand, with deleting everywhere. The list and status changes. **Built** (section 10.2).
 5. **Jobs filed in the library** (section 7), and voiceprints for a job taken from it. **Built** (section 7).
-6. **Keeping sound for a set time, disk report, README, plan.md and server/README.md.**
+6. **Keeping sound for a set time, disk report, README, plan.md and server/README.md.** **Built** (section 8.3).
 
 ## 12. Open questions
 

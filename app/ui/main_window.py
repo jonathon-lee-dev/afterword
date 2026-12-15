@@ -928,6 +928,7 @@ class MainWindow(QMainWindow):
         filtering = bool(query) or self._dates_shown is not None or pane.filtering()
         meetings = self.db.meetings()
         library = self.db.library_meetings()  # the shared library's meetings (app/library_meetings.py)
+        sound_gone = self.db.sound_gone_from_library()
         self._meeting_days = {when.date() for when in map(meeting_list.started, meetings) if when}
         groups: dict[str, list] = {}  # by heading, in the order they first come: newest first
         for meeting in meetings:
@@ -972,7 +973,8 @@ class MainWindow(QMainWindow):
                 title, detail = meeting_list.row_text(meeting, info, kind, Path(meeting.folder).name)
                 elsewhere = library_origin(meeting, library)
                 if elsewhere and not has_sound(meeting):
-                    detail = f"{detail} · sound on the server" if detail else "sound on the server"
+                    where = "sound no longer kept" if meeting.uid in sound_gone else "sound on the server"
+                    detail = f"{detail} · {where}" if detail else where
                 item.setData(Qt.ItemDataRole.UserRole, meeting.id)
                 item.setData(_DETAILS, (title, detail, status, words))
                 hint = STATUS_HINTS.get(status, "")

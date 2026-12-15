@@ -110,9 +110,18 @@ def main(argv: list[str] | None = None) -> int:
         for name in sorted(set(held) | set(laptops), key=str.lower):
             has = held.get(name, {})
             print(
-                f"{name}: {has.get('meetings', 0)} meetings ({has.get('bytes', 0) / 1024**2:,.0f} MB), {has.get('people', 0)} people, "
+                f"{name}: {has.get('meetings', 0)} meetings ({has.get('bytes', 0) / 1024**2:,.0f} MB, of which sound "
+                f"{has.get('sound_bytes', 0) / 1024**2:,.0f} MB), {has.get('people', 0)} people, "
                 f"{has.get('voiceprints', 0)} voiceprints. Laptops: {', '.join(sorted(laptops.get(name, []), key=str.lower)) or 'none'}."
             )
+        if config.library:
+            import shutil
+
+            where = config.library_dir if config.library_dir.is_dir() else config.data_dir
+            if where.is_dir():
+                print(f"Free on the disk: {shutil.disk_usage(where).free / 1024**3:,.1f} GB.")
+            days = config.keep_sound_days
+            print(f"Sound is kept for {days:g} days after each meeting." if days else "Sound is kept until its meeting is deleted.")
         return 0
     if args.command == "remove-device":
         device = devices.remove(args.name)

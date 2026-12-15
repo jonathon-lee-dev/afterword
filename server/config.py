@@ -48,6 +48,8 @@ class Config:
     library: bool = False
     max_file_bytes: int = 64 * 1024**2  # one of a kept meeting's files other than its sound: a transcript, say
     min_free_bytes: int = 2 * 1024**3  # a file is refused when keeping it would leave the disk with less than this
+    # A kept meeting's sound is deleted this many days after the meeting, its transcript kept; 0 keeps it for good.
+    keep_sound_days: float = 0.0
 
     @property
     def jobs_dir(self) -> Path:
@@ -73,6 +75,7 @@ class Config:
         config.job_hours = _number("AFTERWORD_SERVER_JOB_HOURS", config.job_hours)
         config.library = _switch("AFTERWORD_SERVER_LIBRARY")
         config.min_free_bytes = int(_number("AFTERWORD_SERVER_MIN_FREE_MB", config.min_free_bytes / 1024**2) * 1024**2)
+        config.keep_sound_days = max(0.0, _number("AFTERWORD_SERVER_KEEP_SOUND_DAYS", config.keep_sound_days))
         command = os.environ.get("AFTERWORD_SERVER_PIPELINE")
         if command:
             config.pipeline = json.loads(command)

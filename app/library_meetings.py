@@ -139,7 +139,9 @@ class MeetingSync:
         for item in files:
             meeting, name = item.get("meeting"), item.get("name")
             if meeting in known and name in SMALL + SOUND and isinstance(item.get("version"), int):
-                self.db.library_file_listed(meeting, name, item["version"], item.get("sha256") or "", int(item.get("size") or 0))
+                # A track the server no longer keeps (AFTERWORD_SERVER_KEEP_SOUND_DAYS) is listed with no contents.
+                sha256 = "" if item.get("removed") else item.get("sha256") or ""
+                self.db.library_file_listed(meeting, name, item["version"], sha256, int(item.get("size") or 0))
 
     def _remove(self, uid: str) -> None:
         """Deleted on another computer: deleted here, for good. Its voices go only if the library says so,
@@ -185,7 +187,7 @@ class MeetingSync:
                 else:
                     self._fetch(folder, row)
         # A meeting asked for whose sound is all here, or not in the library, is asked for no more.
-        missing = {row[0] for row in self.db.library_files() if row[1] in SOUND and row[5] < row[2]}
+        missing = {row[0] for row in self.db.library_files() if row[1] in SOUND and row[5] < row[2] and row[3]}
         self.wanted.intersection_update(missing)
 
     def _arrive(self, uid: str, known: tuple, files: list[tuple]) -> None:
@@ -258,6 +260,8 @@ class MeetingSync:
     def _sound(self, uid: str, folder: Path, row: tuple) -> None:
         meeting, name, version, sha256, size = row[:5]
         target = folder / name
+        if not sha256:
+            return  # the server no longer keeps it: a copy here stays here
         if target.is_file():
             here = _sha(target)
             if here == sha256:  # this computer recorded it
