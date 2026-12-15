@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import __version__, ai, autostart, corrections, library_sync, remote, summary, updates
+from app import __version__, ai, autostart, corrections, library_meetings, library_sync, remote, summary, updates
 from app.capture import teams
 from app import graph_calendar
 from app.capture.live_feed import LIVE_SETTING
@@ -469,6 +469,10 @@ class SettingsDialog(QDialog):
         # The shared library (app/library_sync.py): off unless ticked
         self._library = QCheckBox()
         self._library.setChecked(library_sync.is_on(db))
+        self._library_meetings = QCheckBox()
+        self._library_meetings.setChecked(library_sync.meetings_on(db))
+        self._library_meetings.setEnabled(self._library.isChecked())
+        self._library.toggled.connect(self._library_meetings.setEnabled)
         self._library_status = QLabel(library_status if self._library.isChecked() else "")
         self._library_status.setWordWrap(True)
         self._library_status.setVisible(bool(self._library_status.text()))
@@ -495,7 +499,13 @@ class SettingsDialog(QDialog):
                 "this laptop knows, with their emails and voiceprints and the few seconds of speech each was made "
                 "from, is then kept on the server, and everyone the other computers know comes here, so a voice "
                 "named on one computer is recognised on all of them. Deleting a person or a voiceprint then deletes "
-                "it on every computer. Meetings stay on this laptop. Without the server, everything works as before."
+                "it on every computer. Without the server, everything works as before."
+            ),
+            self._check_row(self._library_meetings, "Share meetings too: their recordings, transcripts and summaries"),
+            self._note(
+                "Off unless ticked. This laptop's processed meetings are then kept on the server, and the meetings of "
+                "the other computers come here: their transcripts at once, their recordings when you open them. A "
+                "meeting deleted on one computer is deleted on all of them."
             ),
             self._library_status,
         )
@@ -957,6 +967,30 @@ class SettingsDialog(QDialog):
         return True
 
     def _library_agreed(self) -> bool:
+        return self._people_agreed() and self._meetings_agreed()
+
+    def _meetings_agreed(self) -> bool:
+        """Sharing meetings, newly ticked, is confirmed once, with how many and how much would be sent."""
+        if not (self._library.isChecked() and self._library_meetings.isChecked()) or library_sync.meetings_on(self._db):
+            return True
+        count, size = library_meetings.upload_size(self._db)
+        megabytes = f"{size / 1024**3:.1f} GB" if size >= 1024**3 else f"{max(1, round(size / 1024**2)) if size else 0} MB"
+        answer = QMessageBox.question(
+            self,
+            "Share meetings",
+            f"Send the {count} processed meeting{'' if count == 1 else 's'} on this laptop ({megabytes}, recordings "
+            "included) to the processing server, where every computer that uses it can open them, and take theirs?\n\n"
+            "Deleting a meeting will then delete it on every computer.",
+            _YES_NO,
+            _NO,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            return True
+        self._show_page(self._server_page)
+        self._library_meetings.setChecked(False)
+        return False
+
+    def _people_agreed(self) -> bool:
         """Sharing people and voices, newly ticked, is confirmed once: from then on deleting is for every computer."""
         if not self._library.isChecked() or library_sync.is_on(self._db):
             return True
@@ -988,6 +1022,9 @@ class SettingsDialog(QDialog):
         self._db.set_setting(remote.FINGERPRINT_SETTING, remote.normal_fingerprint(self._server_fingerprint.text()) or "")
         self._db.set_setting(remote.FALLBACK_SETTING, self._server_fallback.currentData())
         self._db.set_setting(library_sync.ON_SETTING, "1" if self._library.isChecked() else "0")
+        self._db.set_setting(
+            library_meetings.MEETINGS_SETTING, "1" if self._library.isChecked() and self._library_meetings.isChecked() else "0"
+        )
 
     # The AI service
 

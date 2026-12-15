@@ -39,8 +39,10 @@ import numpy as np
 
 from app import remote
 from app.ai import same_address_form
+from app.library_meetings import MEETINGS_SETTING, MeetingSync
 from app.store.db import Database
-from app.store.ids import PERSON, VOICEPRINT, valid_uid
+from app.store.ids import MEETING, PERSON, VOICEPRINT, valid_uid
+from app.store.paths import MEETINGS_DIR
 
 log = logging.getLogger("afterword.library")
 
@@ -61,6 +63,11 @@ DEFAULT_THRESHOLD = 0.7  # app/pipeline/voiceprints.py's MATCH_THRESHOLD, unless
 
 def is_on(db) -> bool:
     return db.get_setting(ON_SETTING, "0") == "1"
+
+
+def meetings_on(db) -> bool:
+    """Whether this computer's meetings are shared too (app/library_meetings.py). Only with people and voices."""
+    return is_on(db) and db.get_setting(MEETINGS_SETTING, "0") == "1"
 
 
 def person_sent(name: str, email: str | None) -> str:
@@ -99,10 +106,15 @@ def check_library(client: remote.Client) -> dict:
 class Sync:
     """One pass of keeping a database in step with the library (see the module's description)."""
 
-    def __init__(self, db: Database, client: remote.Client):
+    def __init__(self, db: Database, client: remote.Client, data_dir: Path | None = None, wanted: set[str] | None = None):
         self.db = db
         self.client = client
         self.changed = False  # people or voiceprints here changed in this pass
+        # The meetings' part of the pass, with the data folder they are kept in; `wanted` names the meetings whose
+        # sound is asked for here.
+        self.meetings = (
+            MeetingSync(db, client, Path(data_dir), Path(data_dir) / MEETINGS_DIR, wanted) if data_dir is not None else None
+        )
         self._meeting_uids: dict[int, str] = {}  # each meeting's permanent id, by its number here
 
     # The library's calls
@@ -127,14 +139,23 @@ class Sync:
         self._join_check()
         if self.db.shared_deletions() or self._unsent_people() or self._unsent_voiceprints():
             wait = 0.0  # something here waits to be sent: no waiting for news first
-        people, prints, cursor = self._pull(wait)
+        people, prints, meetings, files, cursor = self._pull(wait)
         if people or prints:
             self._take(people, prints)
+        if self.meetings is not None:
+            self.meetings.take(meetings, files)
         self.db.set_setting(CURSOR_SETTING, str(cursor))
+        sharing_meetings = self.meetings is not None and meetings_on(self.db)
+        if sharing_meetings:
+            self.meetings.settle()
         self._send_deletions()
         self._send_people()
         self._send_voiceprints()
+        if sharing_meetings:
+            self.meetings.send()
         self._fetch_clips()
+        if self.meetings is not None and self.meetings.changed:
+            self.changed = True
         return self.changed
 
     def _join_check(self) -> None:
@@ -149,11 +170,13 @@ class Sync:
         self.db.set_setting(CURSOR_SETTING, "0")
         self.db.set_setting(ID_SETTING, "")
 
-    def _pull(self, wait: float) -> tuple[list, list, int]:
+    def _pull(self, wait: float) -> tuple[list, list, list, list, int]:
         """Everything changed in the library since the last change seen here, every page of it."""
         cursor = int(self.db.get_setting(CURSOR_SETTING, "0") or 0)
         people: list[dict] = []
         prints: list[dict] = []
+        meetings: list[dict] = []
+        files: list[dict] = []
         while True:
             answer = self._changes(cursor, wait)
             wait = 0.0
@@ -162,16 +185,18 @@ class Sync:
             if (known and library != known) or int(answer.get("newest", cursor)) < cursor:
                 log.info("library: not the one this computer was in step with; joining it again")
                 self._leave()
-                cursor, people, prints = 0, [], []
+                cursor, people, prints, meetings, files = 0, [], [], [], []
                 self.db.set_setting(ID_SETTING, library or "")
                 continue
             if not known and library:
                 self.db.set_setting(ID_SETTING, library)
             people += [item for item in answer.get("people", []) if isinstance(item, dict) and valid_uid(PERSON, item.get("uid"))]
             prints += [item for item in answer.get("voiceprints", []) if isinstance(item, dict) and valid_uid(VOICEPRINT, item.get("uid"))]
+            meetings += [item for item in answer.get("meetings", []) if isinstance(item, dict)]
+            files += [item for item in answer.get("files", []) if isinstance(item, dict)]
             cursor = max(cursor, answer["next"])
             if not answer.get("more"):
-                return people, prints, cursor
+                return people, prints, meetings, files, cursor
 
     # Taking what came from the library
 
@@ -366,6 +391,8 @@ class Sync:
         for uid, forget in self.db.shared_deletions():
             if uid.startswith(PERSON + "_"):
                 path = f"/v1/library/people/{quote(uid)}"
+            elif uid.startswith(MEETING + "_"):
+                path = f"/v1/library/meetings/{quote(uid)}?forget_voices={int(forget)}"
             else:
                 path = f"/v1/library/voiceprints/{quote(uid)}?forget={int(forget)}"
             try:
@@ -466,7 +493,13 @@ class LibrarySync(threading.Thread):
         self._changed = changed or (lambda: None)
         self._stopping = threading.Event()
         self._wake = threading.Event()
+        self._wanted: set[str] = set()  # meetings whose sound is asked for (want_sound)
         self.status = ""
+
+    def want_sound(self, meeting_uid: str) -> None:
+        """A meeting from the library was opened here: fetch its sound, if the library has it, on the next pass."""
+        self._wanted.add(meeting_uid)
+        self._wake.set()
 
     def stop(self) -> None:
         self._stopping.set()
@@ -499,7 +532,10 @@ class LibrarySync(threading.Thread):
                 client = remote.client_for(db, self._data_dir)
                 if passes % HEALTH_EVERY == 0:
                     check_library(client)
-                changed = Sync(db, client).run_once(wait=WAIT if passes else 0.0)
+                if not meetings_on(db):
+                    self._wanted.clear()
+                wait = 0.0 if not passes or self._wanted else WAIT
+                changed = Sync(db, client, self._data_dir, self._wanted).run_once(wait=wait)
             except remote.Unreachable as error:
                 passes = 0
                 self.status = f"Not connected to the shared library: {error}"

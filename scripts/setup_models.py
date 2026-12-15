@@ -23,6 +23,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -36,6 +37,7 @@ from app.store.paths import (  # noqa: E402
     SILERO_VAD_DIR,
     WHISPER_DIR,
 )
+from app.pipeline.streaming import STREAMING_DIR  # noqa: E402
 
 HASHES_FILE = Path(__file__).with_name("model_hashes.json")
 
@@ -47,11 +49,19 @@ WHISPER_REVISION = "edaa852ec7e145841d8ffdb056a99866b5f0a478"
 
 # The folders under models/ whose files are checked. Files made on this computer from a model
 # (app/pipeline/onnx_models.py) and Hugging Face's download notes are not models.
-MODEL_FOLDERS = (PARAKEET_DIR, SILERO_VAD_DIR, NEMOTRON_DIR, DIARIZATION_DIR, WHISPER_DIR)
+MODEL_FOLDERS = (PARAKEET_DIR, SILERO_VAD_DIR, NEMOTRON_DIR, DIARIZATION_DIR, WHISPER_DIR, STREAMING_DIR)
 MADE_HERE = ("segmentation/model.onnx", "embedding/backbone.onnx", "embedding/head.npz")
 
 NEMOTRON_REPO = "nvidia/Nemotron-3-Diarization"
 NEMOTRON_FILES = ("config.json", "model.safetensors", "processor_config.json")
+
+# The live notes' streaming model (app/pipeline/streaming.py): NVIDIA Nemotron Speech Streaming EN 0.6B, 560 ms
+# chunks, 8-bit, as sherpa-onnx exported it. Released files, so pinned by name and checked by hash.
+STREAMING_URL = (
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
+    "sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25.tar.bz2"
+)
+STREAMING_FILES = ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")
 
 DIARIZATION_REPO = "pyannote/speaker-diarization-community-1"
 DIARIZATION_FILES = (
@@ -213,6 +223,33 @@ def convert_diarization_model() -> None:
         print(f"  could not convert it ({error}). Speaker separation will still work, but more slowly.", flush=True)
 
 
+def download_streaming_model() -> bool:
+    """The live notes' streaming model (about 440 MB). Optional: without it the live notes use the quick draft."""
+    import tarfile
+    import urllib.request
+
+    target = MODELS_DIR / STREAMING_DIR
+    if all((target / name).is_file() for name in STREAMING_FILES):
+        return True
+    print(f"Live notes model (Nemotron Speech Streaming, about 440 MB) -> {target}", flush=True)
+    target.mkdir(parents=True, exist_ok=True)
+    archive = target / "download.partial"
+    try:
+        urllib.request.urlretrieve(STREAMING_URL, archive)
+        with tarfile.open(archive, "r:bz2") as tar:
+            for member in tar.getmembers():
+                name = Path(member.name).name
+                if member.isfile() and name in STREAMING_FILES:  # only these, by name: nothing else is written
+                    with tar.extractfile(member) as source, open(target / name, "wb") as out:
+                        shutil.copyfileobj(source, out)
+    except (OSError, tarfile.TarError) as error:
+        print(f"  Could not download it ({error}); the live notes will use the quick draft.", file=sys.stderr)
+        return False
+    finally:
+        archive.unlink(missing_ok=True)
+    return True
+
+
 def download_whisper_model() -> None:
     from faster_whisper.utils import download_model
 
@@ -244,6 +281,7 @@ def main() -> int:
     speech_ok = fetched(download_speech_models, PARAKEET_DIR, SILERO_VAD_DIR)
     if args.whisper:
         speech_ok &= fetched(download_whisper_model, WHISPER_DIR)
+    fetched(download_streaming_model, STREAMING_DIR)  # optional: without it, the live notes use the quick draft
     fetched(download_nemotron_model, NEMOTRON_DIR)  # optional: without it, speaker separation runs after the meeting
     ok = fetched(download_diarization_model, DIARIZATION_DIR, made_here=True)
     if ok:

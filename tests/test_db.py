@@ -178,7 +178,7 @@ def test_a_database_from_before_emails_is_upgraded_with_a_copy_kept(tmp_path):
     assert database.set_email(2, "priya@example.org")
     database.close()
     with sqlite3.connect(path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == db_module.LAYOUT == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == db_module.LAYOUT == 6
     assert (path.parent / "app-layout-1.db").is_file()  # the data as it was, in case the upgrade went wrong
 
 

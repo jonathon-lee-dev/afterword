@@ -25,6 +25,7 @@ dependencies = [
     "msal>=1.40",
     "anthropic>=2.20.0",
     "openai>=3.66.0",
+    "sherpa-onnx>=2.0.4",
 ]
 
 [dependency-groups]
