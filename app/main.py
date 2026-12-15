@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -19,6 +20,15 @@ WINDOWS_APP_ID = "Afterword.Desktop"
 UPDATING = "Afterword is being updated. It will open by itself when the update is done."
 UNDONE_LOG = "update/undone.log"  # in the app's data folder: an update cut short, undone as Afterword started
 BUSY, PUT_BACK = "busy", "put back"
+# How long an update by an older runner, which takes no lock, is taken to be still at work (update_in_the_way).
+OLDER_RUNNER_MINUTES = 30
+
+
+def _minutes_since(path: Path) -> float:
+    try:
+        return (time.time() - path.stat().st_mtime) / 60
+    except OSError:
+        return 0.0
 
 
 def update_in_the_way(root: Path = REPO_ROOT, log: Path | None = None) -> str | None:
@@ -32,6 +42,11 @@ def update_in_the_way(root: Path = REPO_ROOT, log: Path | None = None) -> str | 
     if not update_runner.left_over(root):
         return None
     cut_short = (root / update_runner.NAMES).exists()  # otherwise the update had finished: only tidying is left
+    if cut_short and not (root / update_runner.RUNNING).exists() and _minutes_since(root / update_runner.NAMES) < OLDER_RUNNER_MINUTES:
+        # An update by the runner of a version from before the lock (0.2.36 and earlier), which never makes
+        # .update-running: it may well still be at work (installing the libraries takes minutes), and undoing
+        # its files under it would leave a mix of both versions. Only once it is clearly over is it undone.
+        return BUSY
     undo_log = update_runner.Log(str(log) if log and cut_short else None)
     try:
         update_runner.undo_leftovers(root, undo_log)

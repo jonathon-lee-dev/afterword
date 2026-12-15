@@ -34,7 +34,7 @@ $UvVersion = "0.13.10"  # the uv Afterword is tested with: keep in step with scr
 # The SHA-256 of uv-x86_64-pc-windows-msvc.zip for $UvVersion, from that release's page on GitHub
 # (https://github.com/astral-sh/uv/releases). While it is empty, uv comes from astral.sh's installer
 # instead, whose download is not checked against a checksum here. Change it with $UvVersion.
-$UvSha256 = ""  # TO FILL IN before a release
+$UvSha256 = "297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683"  # checked 15 Dec 2026 against GitHub's digest and uv's own .sha256 file
 $AppOpen = 1618  # Windows Installer's "another installation is in progress": IT tools try again later
 $StartupApproved = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder"
 $Source = Split-Path $PSScriptRoot -Parent

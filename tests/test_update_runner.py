@@ -2,7 +2,9 @@
 folders made here, with its steps and the app's start replaced."""
 
 import json
+import os
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -282,6 +284,11 @@ def test_afterword_puts_back_an_update_cut_short_when_it_starts(setup, tmp_path)
     finally:
         runner.let_go(held, root)
     assert (root / runner.NAMES).exists()
+
+    # No .update-running at all: the runner of an older version, which takes no lock, may still be at work.
+    assert update_in_the_way(root) == BUSY and (root / runner.NAMES).exists()
+    long_ago = time.time() - 31 * 60
+    os.utime(root / runner.NAMES, (long_ago, long_ago))  # half an hour on, it is clearly over
 
     log = tmp_path / "data" / "update" / "undone.log"
     assert update_in_the_way(root, log) == PUT_BACK  # then Afterword starts afresh, from the old files
