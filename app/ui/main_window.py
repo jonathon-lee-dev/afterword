@@ -517,7 +517,8 @@ class MainWindow(QMainWindow):
         self._people, self._settings = self._rail.people, self._rail.settings
         self._view_before_people: tuple[QWidget | None, str | None] = (None, None)  # where Meetings goes back to
 
-        # Sidebar, top to bottom: the heading and New recording, finding a meeting, the meetings, processing.
+        # The sidebar's meetings, top to bottom: the heading and New recording, finding a meeting, the meetings.
+        # Processing goes under them, and under the list of people on the People page.
         name = QLabel("Meetings")
         name.setProperty("role", "appname")
         self._new = QPushButton("New recording")
@@ -626,19 +627,15 @@ class MainWindow(QMainWindow):
         self.processing_view.finished.connect(self._processing_finished)
         self.processing_view.server_unavailable.connect(self._waiting_for_server)
         self.processing_view.stop_requested.connect(self._stop_current)
-
-        self._side = QFrame()
-        self._side.setObjectName("sidebar")
-        self._side.setMinimumWidth(232)
-        side_layout = QVBoxLayout(self._side)
-        side_layout.setContentsMargins(12, 14, 12, 12)
-        side_layout.setSpacing(12)
-        side_layout.addLayout(head)
-        side_layout.addLayout(find)
-        side_layout.addLayout(shown)
-        side_layout.addWidget(self._no_match)
-        side_layout.addWidget(self._list, 1)
-        side_layout.addWidget(self.processing_view)
+        meetings_side = QWidget()
+        meetings_layout = QVBoxLayout(meetings_side)
+        meetings_layout.setContentsMargins(0, 0, 0, 0)
+        meetings_layout.setSpacing(12)
+        meetings_layout.addLayout(head)
+        meetings_layout.addLayout(find)
+        meetings_layout.addLayout(shown)
+        meetings_layout.addWidget(self._no_match)
+        meetings_layout.addWidget(self._list, 1)
 
         self.record_view = RecordView(self.db)
         self.record_view.recording_started.connect(self._recording_started)
@@ -655,6 +652,8 @@ class MainWindow(QMainWindow):
         self.pending_view = PendingView()  # a meeting with no transcript yet: being processed, or waiting its turn
         self.pending_view.action.connect(self._pending_action)
         self.people_view = PeopleView(self.db, self._data_dir, lambda: self.record_view.is_recording)
+        self.people_view.open_meeting.connect(self.open_preview)
+        self.people_view.person_picked.connect(self._person_picked)
         # A processed meeting at a glance: who spoke and its summary.
         self.meeting_preview = MeetingPreview(self.db, self.ai)
         self.meeting_preview.try_again.connect(self._try_again_from_preview)
@@ -671,6 +670,20 @@ class MainWindow(QMainWindow):
         self._stack = QStackedWidget()
         for view in (self.record_view, self.transcript_view, self.pending_view, self.people_view, self.meeting_preview):
             self._stack.addWidget(view)
+
+        # The sidebar's column, as in Outlook, belongs to the page in front: the meetings, or on the People
+        # page its list of people. Processing stays at its foot on both.
+        self._side_pages = QStackedWidget()
+        self._side_pages.addWidget(meetings_side)
+        self._side_pages.addWidget(self.people_view.side_panel)
+        self._side = QFrame()
+        self._side.setObjectName("sidebar")
+        self._side.setMinimumWidth(232)
+        side_layout = QVBoxLayout(self._side)
+        side_layout.setContentsMargins(12, 14, 12, 12)
+        side_layout.setSpacing(12)
+        side_layout.addWidget(self._side_pages, 1)
+        side_layout.addWidget(self.processing_view)
 
         # The calendar's own column, in a wide window: the month, and which meetings to show.
         self._calendar_pane = meeting_list.CalendarPane({key: label.split(" (")[0] for key, label in MODE_LABELS.items()})
@@ -797,13 +810,14 @@ class MainWindow(QMainWindow):
         wide = self.width() >= CALENDAR_PANE_FROM and browsing and not focused
         self._calendar_pane.setVisible(wide)
         self._dates.setVisible(not wide)  # the pane's calendar is always in view
+        people = self._stack.currentWidget() is self.people_view
+        self._side_pages.setCurrentIndex(1 if people else 0)  # on People, the column lists the people
         self._side.setMaximumWidth(_NO_LIMIT if narrow else SIDEBAR_MAX)
         self._side.setVisible((not narrow or self._show_side) and not focused)
         self._content.setVisible(not narrow or not self._show_side)
         if self._rail.compact != narrow:
             self._rail.set_compact(narrow)
-        # People is lit while its page is in front, even in a narrow window showing the meetings over it.
-        self._rail.show_page(self._stack.currentWidget() is self.people_view and not (narrow and self._show_side))
+        self._rail.show_page(people)  # its list in the column, or the person picked
         self.processing_view.set_compact(self.height() < SHORT_BELOW)
 
     def show_sidebar(self) -> None:
@@ -1428,6 +1442,14 @@ class MainWindow(QMainWindow):
         self._list.setCurrentRow(-1)
         self.people_view.refresh()  # a voice named in a transcript since it was last open is there now
         self._show_view(self.people_view)
+        if self.width() < NARROW_BELOW:
+            self.show_sidebar()  # the list of people first, as the rail's Meetings shows the meetings
+
+    def _person_picked(self) -> None:
+        """Someone was clicked in the list of people: in a narrow window, their profile comes in front of it."""
+        if self.width() < NARROW_BELOW and self._stack.currentWidget() is self.people_view:
+            self._show_side = False
+            self._apply_layout()
 
     def open_settings(self) -> None:
         dialog = SettingsDialog(self.db, self, busy=self.update_blocker)

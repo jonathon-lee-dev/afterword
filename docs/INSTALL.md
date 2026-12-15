@@ -124,7 +124,7 @@ The app remembers each voice you name, so that person is named for you in later 
 
 ## People and their voices
 
-Click **People** in the bar down the left edge. The page lists everyone the app knows and how many voiceprints it holds for each. A voiceprint is what lets the app name a voice by itself.
+Click **People** in the bar down the left edge. The column where the meetings were now lists everyone the app knows; click a person to see their voiceprints and the meetings they were in. A voiceprint is what lets the app name a voice by itself. Click one of their meetings to open its summary, and **Meetings** in the bar to go back to the meeting you had open.
 
 There are two ways to give someone a voiceprint:
 
@@ -174,8 +174,8 @@ Open **Settings**. Under **AI summaries and corrections (optional)**:
    - **Other OpenAI-compatible service**: any service that accepts OpenAI's request format. Enter its **Web address** too. It must start with `https://`, so the transcript and key are encrypted on the way; `http://` is accepted only for a service on this computer. For Ollama running on this computer, that is `http://localhost:11434/v1`, and no key is needed. Ollama reads only as much as fits its context length, and quietly drops the start of anything longer. An hour's meeting needs about 20,000 tokens, more than Ollama's default, so set the environment variable `OLLAMA_CONTEXT_LENGTH` to `32768` (or more for longer meetings) and restart Ollama. If Ollama reads only part of a transcript, Afterword says so rather than show a summary of the end alone. A key saved for this service is only ever sent to the web address it was saved with: after changing the address, paste the key for the new one.
 3. The **Model** starts with a suggestion for each service. **Load models** fills the drop-down with the models your key can use, so you can pick another.
 4. Paste the API key. **Test key** checks the key and the model without spending anything. Each service's key is saved separately, encrypted for your Windows account, and never shown again; **Remove key** deletes the key of the service shown.
-5. Tick **Suggest corrections to misheard names and words** if you want them.
-6. To have each new meeting done without asking, tick **Do this automatically for each new transcript, as soon as the computer is online**.
+5. **Suggest corrections to misheard names and words** is ticked when you switch the service on. Untick it if you don't want them.
+6. **Do this automatically for each new transcript, as soon as the computer is online** is ticked too, so each new meeting is checked and summarised without asking. Untick it to do this only when you press **Summarise** or **Check words**.
 7. Change the summary prompt if you like (see below), and click **Save**.
 
 Anthropic, OpenAI and xAI each say they do not train their models on what is sent through their APIs unless the account allows it. For another service, check its own terms. Each request is charged to the key's account: a few US cents for a one-hour meeting on a mid-sized model.

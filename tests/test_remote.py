@@ -303,3 +303,25 @@ def test_a_server_s_own_certificate_is_trusted_only_by_its_fingerprint(tmp_path,
             remote.Client(running.address, key, "0" * 64).health()
         with pytest.raises(remote.ServerError, match="does not trust"):
             remote.Client(running.address, key).health()  # not issued by an authority this computer trusts
+
+
+@pytest.mark.parametrize("error", [remote.ServerError("job not found"), remote.Unreachable("gone"), RuntimeError("closed")])
+def test_a_request_failing_because_the_job_was_stopped_ends_as_cancelled(tmp_path, monkeypatch, error):
+    """cancel() has the server delete the job at once; a request on its way then fails because the job is gone.
+    That ends the run as cancelled, not as a server the laptop should take over from."""
+    job = remote.RemoteRun(tmp_path, tmp_path / "app.db", tmp_path)
+
+    def stopped_meanwhile():
+        job.cancel()
+        raise error
+
+    monkeypatch.setattr(job, "_run", stopped_meanwhile)
+    job.run()
+    assert job.outcome == remote.CANCELLED and not job.message
+
+
+def test_a_server_error_without_a_stop_still_hands_the_meeting_back(tmp_path, monkeypatch):
+    job = remote.RemoteRun(tmp_path, tmp_path / "app.db", tmp_path)
+    monkeypatch.setattr(job, "_run", lambda: (_ for _ in ()).throw(remote.Unreachable("no answer")))
+    job.run()
+    assert job.outcome == remote.FALLBACK and job.unreachable

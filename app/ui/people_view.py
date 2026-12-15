@@ -8,9 +8,11 @@ them is chosen) before any meeting, so the app can name them the first time it h
 A voiceprint is a list of numbers and cannot be played, so a few seconds of the speech it was made
 from are kept with it (app/store/voice_clips.py), and that is what each voiceprint's tile plays.
 
-The page is laid out like Microsoft's Delve: a list of people on the left; then the person's profile
-card (their badge, name and email, which its Edit button turns into a form), and beside it their
-voiceprints as tiles, the card to teach the app their voice, and a row of everyone's faces to hear.
+The list of people is not on the page itself: it is `side_panel`, which the main window shows in the
+sidebar's column in place of the meetings while the page is in front, as Outlook's People does, so
+the page has the window's width for the person picked. The page is their profile card (their badge,
+name and email, which its Edit button turns into a form), and beside it the meetings they were in,
+their voiceprints as tiles, the card to teach the app their voice, and a row of everyone's faces to hear.
 
 The voiceprint is worked out in a process of its own, as a meeting is, so the window stays
 responsive and the model's memory is given back afterwards.
@@ -72,13 +74,14 @@ from app.capture.mic_check import assess
 from app.capture.sample import VoiceSample, write_sample
 from app.pipeline.voiceprints import MATCH_THRESHOLD, match_people
 from app.store import voice_clips
-from app.store.db import FROM_FILE, FROM_SAMPLE, MAX_VOICEPRINTS_PER_PERSON, Database, Person, SavedVoice, normal_email
-from app.store.paths import REPO_ROOT
+from app.store.db import FROM_FILE, FROM_SAMPLE, MAX_VOICEPRINTS_PER_PERSON, Database, Meeting, Person, SavedVoice, normal_email
+from app.store.paths import REPO_ROOT, TRANSCRIPT_JSON
 from app.store.transcript import MeetingTranscript
 
-from . import plain_tip, theme
+from . import meeting_list, plain_tip, theme
 from .badges import badge_height, badge_width, draw_badge, tint
 from .processing import pipeline_python
+from .record_view import MODE_LABELS
 from .transcript_view import initials
 from .widgets import BusyBar, FlowLayout, LevelTrace, note
 
@@ -97,12 +100,12 @@ SAMPLE_MAX_SECONDS = 45.0
 _UNUSABLE = {"silent", "too-quiet", "clipping"}
 
 _METER_RANGE_DB = 60
-# Below this width the list of people sits above the profile, not beside it.
-_STACK_BELOW = 700
-# Below this width of the profile itself, its cards are in one column, not two.
+# Below this width of the page, its cards are in one column, not two.
 _ONE_COLUMN_BELOW = 800
-_RAIL_WIDTH = 220
+# Below this width the page keeps a narrower margin round its cards.
+_ROOMY_FROM = 600
 _PROFILE_WIDTH = 280
+_MEETINGS_SHOWN = 8  # the newest meetings the person was in; the rest are counted
 _TILE_MIN = 190  # a voiceprint tile is never narrower; the grid has up to three a row
 _TILE_GAP = 14
 _FACES_SHOWN = 12  # faces in the row to hear; the rest are counted
@@ -122,10 +125,8 @@ _NAME_ROLE = Qt.ItemDataRole.UserRole + 1
 _OWNER_ROLE = Qt.ItemDataRole.UserRole + 2
 _SEARCH_ROLE = Qt.ItemDataRole.UserRole + 3
 
-# What the page draws that the app's stylesheet does not: its side panel, its cards, its tiles.
+# What the page draws that the app's stylesheet does not: its list of people, its cards, its tiles.
 _QSS = Template("""
-QFrame#people_side { background: $panel; border: 0; border-right: 1px solid $line; }
-QFrame#people_side[stacked="true"] { border-right: 0; border-bottom: 1px solid $line; }
 QListWidget#people_list { background: transparent; border: 0; outline: 0; }
 QListWidget#people_list::item { background: transparent; border: 0; padding: 0; }
 QFrame#pcard { background: $panel; border: 1px solid $line; border-radius: 12px; }
@@ -229,6 +230,74 @@ def kept_caption(voices: list[SavedVoice]) -> str:
     return f"{text} · last named in a meeting {heard}" if heard else text
 
 
+# The meetings a person was in
+
+_spoken: dict[str, tuple[tuple[int, int], dict[int, float]]] = {}  # by folder: the transcript's stamp, and what it says
+
+
+def time_spoken(folder: str) -> dict[int, float]:
+    """Each person named in a meeting's transcript, by id, and how many seconds of its lines are theirs.
+
+    A person named on a voice with no lines left is still in it, with 0. Read once for each version of
+    the transcript: the People page asks again each time a person is picked."""
+    path = Path(folder) / TRANSCRIPT_JSON
+    try:
+        status = path.stat()
+    except OSError:
+        return {}
+    stamp = (status.st_mtime_ns, status.st_size)
+    kept = _spoken.get(folder)
+    if kept and kept[0] == stamp:
+        return kept[1]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    speakers = data.get("speakers") if isinstance(data.get("speakers"), list) else []
+    turns = data.get("turns") if isinstance(data.get("turns"), list) else []
+    named = {s.get("id"): s.get("person_id") for s in speakers if isinstance(s, dict) and isinstance(s.get("person_id"), int)}
+    spoken = dict.fromkeys(named.values(), 0.0)
+    for turn in turns:
+        who = named.get(turn.get("speaker")) if isinstance(turn, dict) else None
+        if who is None:
+            continue
+        try:
+            spoken[who] += max(0.0, float(turn["end"]) - float(turn["start"]))
+        except (KeyError, TypeError, ValueError):
+            pass
+    _spoken[folder] = (stamp, spoken)
+    return spoken
+
+
+def meetings_with(db: Database, person_id: int) -> list[tuple[Meeting, float]]:
+    """The meetings whose transcript names the person, newest first, each with their seconds of speech."""
+    found = []
+    for meeting in db.meetings():
+        spoken = time_spoken(meeting.folder)
+        if person_id in spoken:
+            found.append((meeting, spoken[person_id]))
+    return found
+
+
+def meeting_row_text(meeting: Meeting, seconds: float, this_year: int) -> tuple[str, str]:
+    """A meeting in the profile's list: its subject, or else when it was; then the rest, with how long they spoke.
+
+    Unlike the meetings list, which has headings for the weeks and months, a meeting from another year says so."""
+    info = meeting_list.meeting_info(meeting.folder)
+    when = meeting_list.started(meeting)
+    if when is None:
+        stamp = Path(meeting.folder).name
+    else:
+        stamp = f"{when:%a %d %b, %H:%M}" if when.year == this_year else f"{when:%a %d %b %Y, %H:%M}"
+    kind = MODE_LABELS.get(meeting.mode, "").split(" (")[0]
+    length = meeting_list.short_length(info.duration)
+    spoke = f"spoke {meeting_list.short_length(seconds)}" if seconds > 0 else ""
+    if info.subject:
+        return info.subject, " · ".join(part for part in (stamp, length, spoke) if part)
+    return stamp, " · ".join(part for part in (kind, length, spoke) if part)
+
+
 # Drawing
 
 
@@ -297,6 +366,9 @@ def _glyph(name: str, colour: QColor, size: int = 16) -> QPixmap:
         lines(11, 8, 15, 8)
     elif name == "chevron":
         lines(6, 3.5, 10.5, 8, 10.5, 8, 6, 12.5)
+    elif name == "calendar":
+        painter.drawRoundedRect(QRectF(2.5, 3.5, 11, 10), 2, 2)
+        lines(2.5, 6.8, 13.5, 6.8, 5.5, 2, 5.5, 4.8, 10.5, 2, 10.5, 4.8)
     elif name == "search":
         painter.drawEllipse(QPointF(7, 7), 4.2, 4.2)
         lines(10.2, 10.2, 13.5, 13.5)
@@ -984,6 +1056,9 @@ class VoiceprintJob(QObject):
 
 
 class PeopleView(QWidget):
+    open_meeting = Signal(str)  # a meeting's folder, picked from the meetings the person was in
+    person_picked = Signal()  # the user picked someone in the list (not the page picking one itself)
+
     def __init__(
         self,
         db: Database,
@@ -999,7 +1074,6 @@ class PeopleView(QWidget):
         self._job: VoiceprintJob | None = None  # a voiceprint being worked out now
         # The job's person, source, the file to delete after it (None for the user's own), and the clip it writes.
         self._job_for: tuple[int, str, Path | None, Path | None] = (0, "", None, None)
-        self._stacked: bool | None = None
         self._two_columns: bool | None = None
         self._tile_columns = 0
         self._voice_rows: list[VoiceTile] = []
@@ -1010,20 +1084,17 @@ class PeopleView(QWidget):
         self._player.progress.connect(self._played)
         self._player.stopped.connect(lambda voice_id: self._mark_playing(voice_id, False))
 
+        # Who the app knows: the heading and Add person, then a search box over a list of badges and
+        # names. The main window shows it in the sidebar's column, where the meetings are on their page.
         title = QLabel("People")
-        title.setProperty("role", "title")
+        title.setProperty("role", "appname")
         self._add = QPushButton("Add person")
         self._add.setProperty("kind", "primary")
         self._add.clicked.connect(self.add_person)
-        header = QFrame()
-        header.setObjectName("bar")
-        header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(20, 12, 20, 12)
-        header_layout.addWidget(title)
-        header_layout.addStretch()
-        header_layout.addWidget(self._add)
-
-        # Who the app knows: a search box over a list of badges and names
+        head = QHBoxLayout()
+        head.addWidget(title)
+        head.addStretch()
+        head.addWidget(self._add)
         self._search = QLineEdit()
         self._search.setPlaceholderText("Search people")
         self._search.setAccessibleName("Search people")
@@ -1037,13 +1108,19 @@ class PeopleView(QWidget):
         self._list.setMouseTracking(True)
         self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._list.currentItemChanged.connect(lambda *_: self._show_person())
+        # A click or Enter, not the arrow keys: in a narrow window it brings the profile in front of the list.
+        self._list.itemClicked.connect(lambda *_: self.person_picked.emit())
+        self._list.itemActivated.connect(lambda *_: self.person_picked.emit())
         self._known = QLabel()
         self._known.setProperty("role", "caption")
         self._known.setFont(theme.spaced_capitals(self._known.font()))
-        self._list_side = QFrame()
-        self._list_side.setObjectName("people_side")
-        list_layout = QVBoxLayout(self._list_side)
-        list_layout.setSpacing(8)
+        # The page's child until the main window takes it, and hidden so it never lies over the page.
+        self.side_panel = QWidget(self)
+        self.side_panel.hide()
+        list_layout = QVBoxLayout(self.side_panel)
+        list_layout.setContentsMargins(0, 0, 0, 0)
+        list_layout.setSpacing(12)
+        list_layout.addLayout(head)
         list_layout.addWidget(self._search)
         list_layout.addWidget(self._known)
         list_layout.addWidget(self._list, 1)
@@ -1074,6 +1151,15 @@ class PeopleView(QWidget):
         manage.addWidget(self._delete_voices)
         manage.addWidget(self._delete_person)
         self._manage_card.add(manage)
+
+        # The meetings they were in, newest first: one opens on the Meetings page
+        self._meetings_card = Card("Meetings they were in", " ")
+        self._meetings_note = self._meetings_card.subtitle
+        self._meeting_rows: list[ActionRow] = []
+        self._meetings_layout = QVBoxLayout()
+        self._meetings_layout.setSpacing(2)
+        self._meetings_more = note("")
+        self._meetings_card.add(self._meetings_layout, self._meetings_more)
 
         # Their voiceprints, as tiles that play
         self._voices_card = Card("Voiceprints", " ")
@@ -1154,6 +1240,7 @@ class PeopleView(QWidget):
         self._side_layout.addStretch(1)
         self._main_layout = QVBoxLayout()
         self._main_layout.setSpacing(16)
+        self._main_layout.addWidget(self._meetings_card)
         self._main_layout.addWidget(self._voices_card)
         self._main_layout.addWidget(self._sample_card)
         self._main_layout.addWidget(self._faces_card)
@@ -1169,7 +1256,7 @@ class PeopleView(QWidget):
         details_layout.addLayout(self._columns)
         self._empty = QLabel(
             "Nobody yet. Click Add person to set someone up before a meeting, "
-            "or name a voice in a transcript and they appear here."
+            "or name a voice in a transcript and they appear in the list."
         )
         self._empty.setProperty("role", "muted")
         self._empty.setWordWrap(True)
@@ -1181,21 +1268,13 @@ class PeopleView(QWidget):
         inside_layout.addStretch(1)
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
-        # Sideways only as a last resort: stacked, in one column, with text too large for even that.
+        # Sideways only as a last resort: in one column, with text too large for even that.
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._scroll.setWidget(inside)
-
-        # Side by side in a wide window; in a narrow one the list sits above the person.
-        self._body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
-        self._body.setContentsMargins(0, 0, 0, 0)
-        self._body.setSpacing(0)
-        self._body.addWidget(self._list_side)
-        self._body.addWidget(self._scroll, 1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        layout.addWidget(header)
-        layout.addLayout(self._body, 1)
+        layout.addWidget(self._scroll, 1)
 
         self._timer = QTimer(self)
         self._timer.setInterval(100)
@@ -1208,6 +1287,9 @@ class PeopleView(QWidget):
     def restyle(self) -> None:
         """Redraw what takes its colours from the look: called when the look is switched."""
         self.setStyleSheet(_QSS.substitute(theme.tokens()))
+        self.side_panel.setStyleSheet(_QSS.substitute(theme.tokens()))  # in the sidebar, not under the page
+        for row in self._meeting_rows:
+            row.update()
         self._add.setIcon(theme.icon("plus", "on_accent"))
         self._search_icon.setIcon(_icon("search", "muted"))
         self._record.setIcon(_icon("mic", "on_accent"))
@@ -1228,35 +1310,22 @@ class PeopleView(QWidget):
             self._lay_out_tiles()
         return super().eventFilter(watched, event)
 
-    def _least_widths(self) -> tuple[int, int]:
-        """The narrowest the page beside the list can be with no card cut off: in one column, and in two.
+    def _least_two_columns(self) -> int:
+        """The narrowest the page can be with its cards in two columns and none cut off.
 
         Measured, not fixed: the cards' words and buttons grow with the font and the display scaling.
         The voiceprint tiles count at one a row, as they rearrange to fit whatever width they get.
         """
         margins = self._voices_card.layout().contentsMargins()
         voices = _TILE_MIN + margins.left() + margins.right()
-        main = max(voices, self._sample_card.minimumSizeHint().width(), self._faces_card.minimumSizeHint().width())
-        side = max(self._profile.minimumSizeHint().width(), self._manage_card.minimumSizeHint().width())
+        main = max(voices, *(card.minimumSizeHint().width() for card in (self._meetings_card, self._sample_card, self._faces_card)))
         edges = 2 * 24 + self._scroll.verticalScrollBar().sizeHint().width() + 2 * self._scroll.frameWidth()
-        return max(main, side) + edges, _PROFILE_WIDTH + self._columns.spacing() + main + edges
+        return _PROFILE_WIDTH + self._columns.spacing() + main + edges
 
     def _arrange(self) -> None:
-        one_column, two_columns = self._least_widths()
-        stacked = self.width() < max(_STACK_BELOW, _RAIL_WIDTH + one_column)
-        if stacked != self._stacked:
-            self._stacked = stacked
-            self._body.setDirection(QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight)
-            if stacked:
-                self._list_side.setMinimumWidth(0)
-                self._list_side.setMaximumSize(_NO_LIMIT, 220)
-            else:
-                self._list_side.setMaximumSize(_RAIL_WIDTH, _NO_LIMIT)
-                self._list_side.setMinimumWidth(_RAIL_WIDTH)
-            theme.restyle(self._list_side, stacked=stacked)
-            self._list_side.layout().setContentsMargins(12, 14, 12, 10 if stacked else 14)
-            self._scroll.widget().layout().setContentsMargins(16 if stacked else 24, 20, 16 if stacked else 24, 24)
-        two = self.width() - (0 if stacked else _RAIL_WIDTH) >= max(_ONE_COLUMN_BELOW, two_columns)
+        margin = 24 if self.width() >= _ROOMY_FROM else 16
+        self._scroll.widget().layout().setContentsMargins(margin, 20, margin, 24)
+        two = self.width() >= max(_ONE_COLUMN_BELOW, self._least_two_columns())
         if two == self._two_columns:
             return
         self._two_columns = two
@@ -1382,6 +1451,7 @@ class PeopleView(QWidget):
         self._profile.set_editing(False)
         if person is None:
             self._fill_voices([], 0)
+            self._fill_meetings(None)
             self._update_controls()
             return
         voices = self._db.person_voices(person.id)
@@ -1418,6 +1488,7 @@ class PeopleView(QWidget):
             if own
             else "Removes them and their voiceprints. Transcripts already made are not changed."
         )
+        self._fill_meetings(person)
         self._update_controls()
         self._arrange()  # their cards may need more width than the last person's
 
@@ -1433,6 +1504,40 @@ class PeopleView(QWidget):
             self._voice_rows.append(tile)
         self._voices.setVisible(bool(voices))
         self._lay_out_tiles(force=True)
+
+    def _fill_meetings(self, person: Person | None) -> None:
+        """The meetings whose transcript names the person, newest first: a row each, which opens it."""
+        for row in self._meeting_rows:
+            self._meetings_layout.removeWidget(row)
+            row.hide()  # until it is deleted it would still be drawn, over the new rows
+            row.deleteLater()
+        self._meeting_rows = []
+        found = meetings_with(self._db, person.id) if person is not None else []
+        own = person is not None and person.is_owner
+        self._meetings_card.title.setText("Meetings you were in" if own else "Meetings they were in")
+        if found:
+            self._meetings_note.setText("Click one to open its summary on the Meetings page.")
+        elif own:
+            self._meetings_note.setText("None yet: the meetings whose transcripts name you are listed here.")
+        else:
+            self._meetings_note.setText(
+                "None yet: once they are named in a transcript, the meeting is listed here."
+            )
+        this_year = datetime.now().year
+        for meeting, seconds in found[:_MEETINGS_SHOWN]:
+            title, detail = meeting_row_text(meeting, seconds, this_year)
+            row = ActionRow("calendar", title, detail)
+            row.setAccessibleDescription(detail)
+            row.setToolTip("Open this meeting's summary")
+            row.clicked.connect(lambda checked=False, folder=meeting.folder: self.open_meeting.emit(folder))
+            self._meetings_layout.addWidget(row)
+            self._meeting_rows.append(row)
+        hidden = len(found) - _MEETINGS_SHOWN
+        self._meetings_more.setText(
+            f"And {hidden} earlier {'meeting' if hidden == 1 else 'meetings'}: search the Meetings page for them."
+            if hidden > 0 else ""
+        )
+        self._meetings_more.setVisible(hidden > 0)
 
     def _clip(self, voice: SavedVoice) -> bytes | None:
         """The voiceprint's clip; for one learned from a meeting before clips were kept, cut now from the meeting."""
@@ -1471,6 +1576,8 @@ class PeopleView(QWidget):
             tile.enable(free, not recording)
         for face in self._faces:
             face.setEnabled(face.playable and not recording)
+        for row in self._meeting_rows:  # opening one leaves the page, which a sample or voiceprint must not
+            row.setEnabled(not recording and not working)
         self._delete_voices.setEnabled(free and bool(self._voice_rows))
         self._delete_person.setEnabled(free and not person.is_owner)
 
