@@ -11,7 +11,7 @@ import pytest
 from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from ai_fakes import CLAUDE, GROK, FakeClaude, FakeOpenAI, make_meeting, switch_on
+from ai_fakes import CLAUDE, GROK, OPENAI, FakeClaude, FakeOpenAI, make_meeting, switch_on
 from app import corrections
 from app.pipeline.flags import CORRECTED_WORDS, LOW_CONFIDENCE, SUGGESTED_WORDS
 from app.store.db import Database
@@ -196,6 +196,15 @@ def test_check_asks_and_returns_what_passes(tmp_path):
     client = FakeOpenAI(answer=proposals((2, "Pria", "Priya", "An attendee."), (3, "40", "14", "Guess.")))
     assert corrections.check(transcript, [], "Alex", GROK, client) == {1: [{"wrong": "Pria", "right": "Priya", "reason": "An attendee."}]}
     assert client.requests[0]["response_format"]["json_schema"]["schema"] == corrections.SCHEMA
+    assert "reasoning_effort" not in client.requests[0]  # Grok keeps its own setting
+
+
+def test_check_asks_openai_to_think_less(tmp_path):
+    """Three times faster on a 30-minute meeting, with as many words fixed (benchmarks/results.json)."""
+    transcript = MeetingTranscript(make_meeting(tmp_path))
+    client = FakeOpenAI(answer=proposals())
+    corrections.check(transcript, [], "Alex", OPENAI, client)
+    assert client.requests[0]["reasoning_effort"] == corrections.OPENAI_EFFORT == "low"
 
 
 # ---------------------------------------------------------------- on the transcript
