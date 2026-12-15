@@ -1,7 +1,8 @@
 """Corrections to words the speech engine misheard, from the AI service (app/ai.py).
 
-The model reads the transcript with the attendees, the speakers' names, the meeting's subject and the
-vocabulary list, with the words the speech engine was unsure of marked, and proposes corrections:
+The model reads the transcript with the attendees, the speakers' names, the meeting's subject, the
+vocabulary list and the corrections made in earlier meetings (app/learned_words.py), with the words
+the speech engine was unsure of marked, and proposes corrections:
 which line, the words as they stand, what they should be, and why. The code throws out any proposal
 that breaks the rules below, and makes the rest itself, without anyone having to accept them. Each
 correction stays marked on its line with the words it replaced, so a person can see it and put the
@@ -17,7 +18,8 @@ transcripts checked then may still hold such suggestions.) The rules:
   the words, so a correction cannot turn a statement around;
 - words the speech engine was sure of change only to a close spelling of themselves ("Kaleido" to
   "Caledo") or to a name or term the app knows (an attendee, a speaker, a person saved in the app, the
-  vocabulary list), so "approved" cannot become "rejected", nor "increase" become "decrease".
+  vocabulary list, a name or term corrected to in an earlier meeting), so "approved" cannot become
+  "rejected", nor "increase" become "decrease".
 
 What was said in the meeting reaches the model, so a participant could try to steer it; these rules,
 applied here rather than asked of the model, are what keep a correction to a misheard word. They matter
@@ -76,7 +78,8 @@ You are checking a transcript made by automatic speech recognition for words it 
 starts with its number and the speaker. Words the speech engine was unsure of are marked like ⟨this⟩.
 
 Suggest a correction only when you are confident a word is wrong: a misheard name of an attendee or \
-speaker, an organisation or project name, a term from the vocabulary list, or a marked word that plainly \
+speaker, an organisation or project name, a term from the vocabulary list, words that were corrected in \
+an earlier meeting and are plainly the same mishearing here, or a marked word that plainly \
 does not fit what is being said. Do not correct grammar, filler words, repetitions or the way people \
 speak, and do not change anything that is merely unusual. Do not change numbers, amounts or dates unless \
 they are marked as unsure and the right value is certain from the transcript itself. Never add or remove \
@@ -195,13 +198,15 @@ def _joined(text: str) -> str:
     return " ".join(key(part) for part in text.split())
 
 
-def known(transcript, vocabulary: list[tuple[str, str]], owner: str | None, people=()) -> Known:
+def known(transcript, vocabulary: list[tuple[str, str]], owner: str | None, people=(), learned=()) -> Known:
     """What the app knows about the meeting's names and terms: its attendees and the owner, the speakers named
-    so far, the people saved in the app, and the vocabulary list."""
+    so far, the people saved in the app, the vocabulary list, and the names and terms that words were corrected
+    to in earlier meetings (`learned`, as learned_words.told gives them)."""
     meeting = transcript.meeting or {}
     attendees = [name for name in meeting.get("attendee_names") or [] if isinstance(name, str) and name.strip()]
     speakers = [name for name in transcript.names().values() if not name.startswith("Speaker ")]
-    return Known([*attendees, *([owner] if owner else []), *speakers, *people], [right for _, right in vocabulary])
+    terms = [right for _, right in vocabulary] + [right for _, right, term in learned if term]
+    return Known([*attendees, *([owner] if owner else []), *speakers, *people], terms)
 
 
 def unsure(word: dict, threshold: float) -> bool:
@@ -268,9 +273,9 @@ def _words_changed(turn: dict, threshold: float) -> None:
 # ---------------------------------------------------------------- the request
 
 
-def request_text(transcript, vocabulary: list[tuple[str, str]], owner: str | None) -> str:
+def request_text(transcript, vocabulary: list[tuple[str, str]], owner: str | None, learned=()) -> str:
     """What the model reads: what is known about the meeting, the numbered lines with unsure words marked,
-    then the instructions."""
+    then the instructions. `learned`: corrections made in earlier meetings, as learned_words.told gives them."""
     meeting = transcript.meeting or {}
     names = transcript.names()
     threshold = transcript.low_confidence_below()
@@ -289,6 +294,9 @@ def request_text(transcript, vocabulary: list[tuple[str, str]], owner: str | Non
     terms = sorted({right for _, right in vocabulary if right.strip()})
     if terms:
         known.append(f"Vocabulary (names and terms spelled this way): {', '.join(terms)}")
+    earlier = [f"{wrong} → {right}" for wrong, right, _ in learned if wrong.strip() and right.strip()]
+    if earlier:
+        known.append(f"Corrected in earlier meetings (as heard → as it should be written): {'; '.join(earlier)}")
     lines = []
     for number, turn in enumerate(transcript.turns, start=1):
         words = turn.get("words") or [{"w": word} for word in turn["text"].split()]
@@ -299,14 +307,16 @@ def request_text(transcript, vocabulary: list[tuple[str, str]], owner: str | Non
 
 
 def check(transcript, vocabulary: list[tuple[str, str]], owner: str | None, chosen: ai.Choice, client=None,
-          spent=None, people=()) -> dict[int, list[dict]]:
+          spent=None, people=(), learned=()) -> dict[int, list[dict]]:
     """Ask the chosen service for corrections, and keep the ones that pass the rules: {line index: suggestions}.
     `spent` is told the tokens used (ai.complete). `people`: the names of the people saved in the app.
+    `learned`: the corrections made in earlier meetings (learned_words.told).
     Raises ai.AIError. Goes online: run it off the window's thread."""
     if not transcript.turns:
         raise ai.AIError("The transcript has no lines to check.", final=True)
-    data = ai.complete_json(chosen, request_text(transcript, vocabulary, owner), SCHEMA, client, spent, OPENAI_EFFORT)
-    return valid(transcript, data.get("corrections"), known(transcript, vocabulary, owner, people))
+    text = request_text(transcript, vocabulary, owner, learned)
+    data = ai.complete_json(chosen, text, SCHEMA, client, spent, OPENAI_EFFORT)
+    return valid(transcript, data.get("corrections"), known(transcript, vocabulary, owner, people, learned))
 
 
 def valid(transcript, proposals, names: Known | None = None) -> dict[int, list[dict]]:

@@ -34,7 +34,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from app import ai, ai_usage, corrections, summary
+from app import ai, ai_usage, corrections, learned_words, summary
 from app.store.paths import TRANSCRIPT_JSON
 from app.store.transcript import MeetingTranscript
 
@@ -242,9 +242,10 @@ class AIService(QObject):
             owner = self._db.owner()
             vocabulary, owner_name = self._db.vocabulary(), owner.name if owner else None
             people = [person.name for person in self._db.people()]
+            learned = learned_words.told(self._db)  # what earlier meetings' corrections taught
             sent = [turn["text"] for turn in transcript.turns]  # to check the lines still match when the answer comes
             work = lambda: corrections.check(
-                transcript, vocabulary, owner_name, chosen, self.client, spent=spent, people=people
+                transcript, vocabulary, owner_name, chosen, self.client, spent=spent, people=people, learned=learned
             )
         else:
             text, prompt = summary.transcript_text(transcript), summary.prompt(self._db)
@@ -311,7 +312,11 @@ class AIService(QObject):
             else:
                 _pending_file(WORDS, folder).unlink(missing_ok=True)
                 self.errors.pop((kind, folder), None)
-                self.finished.emit(kind, folder, True, f"{count} correction{'' if count == 1 else 's'} made.")
+                # What was corrected is remembered for later meetings; a spelling corrected often enough
+                # becomes a vocabulary rule, and the user is told.
+                rules = learned_words.rules_text(learned_words.note_check(self._db, Path(folder).name, transcript.turns))
+                made = f"{count} correction{'' if count == 1 else 's'} made."
+                self.finished.emit(kind, folder, True, f"{made} {rules}".strip())
         else:
             summary.save(Path(folder), summary.new_summary(sent, answer, self._own_prompt, chosen.model))
             self.errors.pop((kind, folder), None)
