@@ -12,6 +12,7 @@ off in Settings, or the models are not installed) there are no live notes.
 """
 
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -38,6 +39,7 @@ from app import remote
 from app.capture import CaptureError, Device
 from app.capture.live_feed import LIVE_SETTING, LiveFeed, models_ready
 from app.capture.mic import MicSource, input_devices
+from app.capture.mic import rescan as rescan_microphones
 from app.capture.mic_check import CHECK_SECONDS, record_check
 from app.capture.recorder import Recorder
 from app import graph_calendar
@@ -87,6 +89,17 @@ COUNT_PROMPTS = {
         "the app tell them all apart. Leave it blank if you are not sure.",
     ),
 }
+
+# The devices the user picked, per meeting type for the microphone. Nothing saved, or "", means "whichever is the
+# Windows default when recording starts": a headset plugged in for a call is then the one recorded. (Before
+# this change the device used last time was saved under mic_device.<mode> and output_device and always won over the
+# default, so a call on a headset recorded the laptop speakers, silent, if they were used last. Only the board
+# room's table microphone is still read from there.)
+MIC_CHOICE = "mic_choice.{mode}"
+OUTPUT_CHOICE = "output_choice"
+_OLD_ROOM_MIC = "mic_device.board-room"
+# A second press of Record or Stop this soon after the first is the same click twice (a double-click).
+_PRESS_GAP_SECONDS = 1.0
 
 # The level traces show this many decibels below full scale.
 _METER_RANGE_DB = 60
@@ -217,7 +230,9 @@ class RecordView(QWidget):
         self._started_at: str | None = None
         self._check_worker: _MicCheckWorker | None = None
         self._warning: str | None = None
-        self._calendar_note = ""  # what the calendar look-up had to say, kept in the status while recording
+        self._calendar_note = ""  # what the calendar look-up found, kept in the status while recording
+        self._silence_reported = False
+        self._last_press = 0.0  # time.monotonic() of the last Record or Stop
         self._detected = False
         self._stacked: bool | None = None
 
@@ -260,6 +275,9 @@ class RecordView(QWidget):
         self._mic_row.addWidget(self._check_button)
 
         self._output = self._device_box()
+        # Only a device the user picks is remembered; otherwise the Windows default is used (MIC_CHOICE).
+        self._mic.activated.connect(self._mic_picked)
+        self._output.activated.connect(self._output_picked)
         self._names = QPlainTextEdit()
         self._names.setPlaceholderText("One name per line. After the meeting these become one-click choices when naming each voice.")
         self._names.setMinimumHeight(96)
@@ -410,7 +428,7 @@ class RecordView(QWidget):
         for side in (self._form_side, self._stage):
             self._body.removeWidget(side)
         if stacked:
-            # The clock and Record come first: the devices are remembered from last time.
+            # The clock and Record come first: the devices need no choosing (the Windows default, or the one picked).
             self._body.setDirection(QBoxLayout.Direction.TopToBottom)
             self._body.addWidget(self._stage)
             self._body.addWidget(self._form_side, 1)
@@ -436,7 +454,11 @@ class RecordView(QWidget):
         """This recording was offered when a Teams meeting started, and stops when that meeting ends."""
         return self._detected
 
-    def refresh_devices(self) -> None:
+    def refresh_devices(self, rescan: bool = False) -> None:
+        """List the devices again. `rescan`: read the microphones afresh too, so one plugged in since the app
+        started is there (and is chosen, when it is now the Windows default)."""
+        if rescan and not self.is_recording:
+            rescan_microphones()
         try:
             microphones = input_devices()
         except Exception:  # no sound system at all
@@ -445,11 +467,35 @@ class RecordView(QWidget):
             outputs = system_capture.output_devices() if system_capture else []
         except Exception:
             outputs = []
-        self._fill(self._mic, microphones, self._db.get_setting(f"mic_device.{self.mode}"))
-        self._fill(self._output, outputs, self._db.get_setting("output_device"))
-        self._output.setEnabled(bool(outputs))
+        self._fill(self._mic, microphones, self._mic_choice())
+        self._fill(self._output, outputs, self._db.get_setting(OUTPUT_CHOICE))
+        self._output.setEnabled(bool(outputs) and not self.is_recording)
         if not outputs:
             self._output.addItem("Not available on this computer")
+
+    def _mic_choice(self) -> str | None:
+        chosen = self._db.get_setting(MIC_CHOICE.format(mode=self.mode))
+        if chosen is None and self.mode == "board-room":
+            chosen = self._db.get_setting(_OLD_ROOM_MIC)  # the room's table microphone, saved by earlier versions
+        return chosen
+
+    @staticmethod
+    def _picked(combo: QComboBox, index: int) -> str:
+        """What to remember of a pick: the device's name, or "" for the one marked as the default, which
+        means "the default", so a device plugged in later and made the default is followed."""
+        name = combo.itemData(index)
+        return "" if name is None or combo.itemText(index).endswith(" (default)") else name
+
+    def _mic_picked(self, index: int) -> None:
+        self._db.set_setting(MIC_CHOICE.format(mode=self.mode), self._picked(self._mic, index))
+
+    def _output_picked(self, index: int) -> None:
+        self._db.set_setting(OUTPUT_CHOICE, self._picked(self._output, index))
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self.is_recording:
+            self.refresh_devices(rescan=True)  # a headset may have been plugged in since
 
     @staticmethod
     def _fill(combo: QComboBox, devices: list[Device], remembered: str | None) -> None:
@@ -484,6 +530,12 @@ class RecordView(QWidget):
     # Record and Stop
 
     def _toggle(self) -> None:
+        # A double-click is two clicks: without this it started a recording and stopped it at once, or
+        # stopped one and started another that nobody meant to make.
+        now = time.monotonic()
+        if now - self._last_press < _PRESS_GAP_SECONDS:
+            return
+        self._last_press = now
         if self.is_recording:
             self.stop()
         else:
@@ -502,6 +554,9 @@ class RecordView(QWidget):
         """
         if self.is_recording:
             return
+        # The devices as they are now, not as they were when the window opened: a call joined on a headset
+        # plugged in since then records that headset and the sound Teams plays through it.
+        self.refresh_devices(rescan=True)
         mic_name, output_name = self._mic.currentData(), self._output.currentData()
         try:
             mic = MicSource(mic_name)
@@ -526,11 +581,9 @@ class RecordView(QWidget):
         self._recorder, self._folder, self._detected, self._engine = recorder, folder, detected, engine
         self._reported: set[str] = set()  # tracks whose failure has been announced
         self._started_at = datetime.now().astimezone().isoformat(timespec="seconds")
-        self._db.set_setting(f"mic_device.{self.mode}", mic.device_name)
-        if system is not None:
-            self._db.set_setting("output_device", system.device_name)
+        self._last_press = time.monotonic()  # started from Teams or the tray counts too
+        self._calendar_note, self._silence_reported = "", False
         self._calendar_meeting = None
-        self._calendar_note = ""
         # Written now as well as at Stop, so a recording survives a crash and can still be processed.
         self._write_meeting(speaker_count=None, duration=None)
         self._write_hints()
@@ -553,12 +606,19 @@ class RecordView(QWidget):
         self._timer.stop()
         self._end_notes()  # the page of the meeting being processed shows the draft from here on
         self._detected = False
-        duration = self._recorder.stop()
-        errors = self._recorder.errors()
-        self._write_meeting(speaker_count=None, duration=round(duration, 1))
+        self._last_press = time.monotonic()  # stopped from the note, the tray or Teams counts too
+        recorder = self._recorder
+        duration = recorder.stop()
+        errors = dict(recorder.errors())
+        try:
+            self._write_meeting(speaker_count=None, duration=round(duration, 1))
+        except OSError as error:
+            # The details written at Record are still there, so the meeting can be processed; only its length
+            # is missing. Whatever happens, the view must leave the recording state.
+            errors["meeting details"] = str(error)
         # The live worker was told when the recording stopped. It waits, with its models in memory,
         # for whoever processes the meeting to take it (`take_worker`) and have it finish the job.
-        live = self._recorder.hand_over_live()
+        live = recorder.hand_over_live()
         self._worker = (str(self._folder), live) if live is not None else None
         folder, self._recorder = self._folder, None
         self._set_controls_enabled(True)
@@ -566,7 +626,7 @@ class RecordView(QWidget):
         for meter in self._meters.values():
             meter.clear()
         self._clock.setText(_CLOCK_AT_REST)
-        self._status.setText("; ".join(f"Problem writing the {name} track: {e}" for name, e in errors.items()) or "Ready.")
+        self._status.setText("; ".join(f"Problem writing the {name}: {e}" if name == "meeting details" else f"Problem writing the {name} track: {e}" for name, e in errors.items()) or "Ready.")
         self.recorded.emit(str(folder))
         # Nobody took the worker: the meeting is waiting its turn, or the app is quitting. It saves what
         # it found and goes, and the meeting is processed from that, as it always was before.
@@ -620,8 +680,9 @@ class RecordView(QWidget):
         if self._recorder is None:
             return  # the recording has already stopped
         if isinstance(result, CalendarError):
+            # Kept, not just shown: the status is written afresh ten times a second while recording (_tick).
             self._calendar_note = f"Calendar: {result}"
-            self._tick()  # the status is rewritten ten times a second: the note is part of it from now on
+            self._tick()  # shown now, and on every tick after
             return
         meeting, self._me = result
         if meeting is None:
@@ -716,6 +777,14 @@ class RecordView(QWidget):
                 "No computer sound for a while. If people are talking in the call, check that "
                 "\"Computer sound from\" is the device Teams plays through."
             )
+            if not self._silence_reported:
+                # Once, by the clock as well: during a call the window is usually behind Teams.
+                self._silence_reported = True
+                self.recording_problem.emit(
+                    f"No sound from \"{self._output.currentText()}\" for {_SILENT_WARNING_SECONDS:.0f} seconds. "
+                    "If people are talking in the call, Teams may be playing through another device: "
+                    "open Afterword and check \"Computer sound from\"."
+                )
         if self._calendar_note:
             notes.append(self._calendar_note)
         self._status.setText("\n".join(notes) or "Recording.")

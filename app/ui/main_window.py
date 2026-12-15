@@ -1387,8 +1387,7 @@ class MainWindow(QMainWindow):
             answer = QMessageBox.question(self, "Recording in progress", "Stop the recording and quit?")
             if answer != QMessageBox.StandardButton.Yes:
                 return False
-            self.record_view.recorded.disconnect(self._recorded)
-            self.record_view.stop()
+            self._stop_recording_to_quit()
         elif self.processing_view.is_running or self._queue:
             self._bring_forward()
             answer = QMessageBox.question(
@@ -1400,11 +1399,30 @@ class MainWindow(QMainWindow):
                 return False
         return True
 
+    def _stop_recording_to_quit(self) -> None:
+        """Stop the recording properly, its files finished and its length written, without processing it now.
+        It is then "not processed yet", not "interrupted", which is for a recording the app never stopped."""
+        folder = self._recording_folder
+        try:
+            self.record_view.recorded.disconnect(self._recorded)
+        except (RuntimeError, TypeError):
+            pass  # already disconnected
+        self.record_view.stop()
+        self._recording_folder = None
+        meeting = self._meeting_for(folder) if folder else None
+        if meeting:
+            self.db.set_meeting_status(meeting.id, "recorded")
+
     def shut_down(self) -> None:
-        """Stop watching for meetings, stop any processing and close the database. Runs once."""
+        """Stop any recording, stop watching for meetings, stop any processing and close the database. Runs once.
+
+        Also what runs when Windows ends the session (a restart for updates in the middle of a meeting): the
+        recording is stopped here, so the sound still waiting to be written reaches its files."""
         if self._shut:
             return
         self._shut = True
+        if self.record_view.is_recording:
+            self._stop_recording_to_quit()
         self._meeting_timer.stop()
         self._server_timer.stop()
         if self._server_check is not None:
