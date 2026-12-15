@@ -100,6 +100,15 @@ class AIError(Exception):
 
 
 @dataclass(frozen=True)
+class Usage:
+    """The tokens one request used, as the service counted them: what it read (the transcript and
+    instructions) and what it wrote (the answer, and any thinking first). Services charge by these."""
+
+    input_tokens: int
+    output_tokens: int
+
+
+@dataclass(frozen=True)
 class Choice:
     """The service, model and key chosen under Settings: what a request needs."""
 
@@ -278,9 +287,13 @@ def compatible_request(chosen: Choice, content: str, schema: dict | None = None)
     return request
 
 
-def complete(chosen: Choice, content: str, schema: dict | None = None, client=None) -> tuple[str, bool]:
+def complete(chosen: Choice, content: str, schema: dict | None = None, client=None, spent=None) -> tuple[str, bool]:
     """Ask the chosen service. Returns (the answer's text, whether it was cut off at its length limit).
-    With `schema`, the answer is JSON matching it. Raises AIError. Goes online: run it off the window's thread."""
+    With `schema`, the answer is JSON matching it. Raises AIError. Goes online: run it off the window's thread.
+
+    `spent`, if given, is called with the request's Usage as soon as the service answers, before the
+    answer is looked at: an answer that is then refused, empty or unreadable was still paid for. It is
+    not called when the service did not answer, or did not say how many tokens it used."""
     if chosen.kind == COMPATIBLE and not chosen.base_url:
         raise AIError("No web address is set for the AI service. Add one under Settings.")
     _check_address(chosen)
@@ -290,11 +303,37 @@ def complete(chosen: Choice, content: str, schema: dict | None = None, client=No
         raise AIError("No model is chosen for the AI service. Choose one under Settings.")
     client = client or make_client(chosen)
     if chosen.kind == ANTHROPIC:
-        return _complete_anthropic(chosen, content, schema, client)
-    return _complete_compatible(chosen, content, schema, client)
+        return _complete_anthropic(chosen, content, schema, client, spent)
+    return _complete_compatible(chosen, content, schema, client, spent)
 
 
-def _complete_anthropic(chosen: Choice, content: str, schema: dict | None, client) -> tuple[str, bool]:
+def _count(value) -> int:
+    return value if isinstance(value, int) and value > 0 else 0
+
+
+def anthropic_usage(message) -> Usage | None:
+    """Claude counts what it read from its prompt cache apart from the rest; all of it was read."""
+    usage = getattr(message, "usage", None)
+    if usage is None:
+        return None
+    read = sum(_count(getattr(usage, name, 0)) for name in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    return Usage(read, _count(getattr(usage, "output_tokens", 0)))
+
+
+def compatible_usage(response) -> Usage | None:
+    """OpenAI's names (prompt and completion tokens). A local service may not count them at all."""
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return None
+    return Usage(_count(getattr(usage, "prompt_tokens", 0)), _count(getattr(usage, "completion_tokens", 0)))
+
+
+def _report(spent, usage: Usage | None) -> None:
+    if spent is not None and usage is not None:
+        spent(usage)
+
+
+def _complete_anthropic(chosen: Choice, content: str, schema: dict | None, client, spent) -> tuple[str, bool]:
     import anthropic
 
     try:
@@ -303,6 +342,7 @@ def _complete_anthropic(chosen: Choice, content: str, schema: dict | None, clien
             message = stream.get_final_message()
     except anthropic.APIError as error:
         raise _error(error, anthropic, chosen) from error
+    _report(spent, anthropic_usage(message))
     if message.stop_reason == "refusal":
         raise AIError(f"{model_name(chosen.model)} declined this request.", final=True)
     answer = "".join(block.text for block in message.content if block.type == "text").strip()
@@ -311,13 +351,14 @@ def _complete_anthropic(chosen: Choice, content: str, schema: dict | None, clien
     return answer, message.stop_reason == "max_tokens"
 
 
-def _complete_compatible(chosen: Choice, content: str, schema: dict | None, client) -> tuple[str, bool]:
+def _complete_compatible(chosen: Choice, content: str, schema: dict | None, client, spent) -> tuple[str, bool]:
     import openai
 
     try:
         response = client.chat.completions.create(**compatible_request(chosen, content, schema))
     except openai.APIError as error:
         raise _error(error, openai, chosen) from error
+    _report(spent, compatible_usage(response))
     if not response.choices:
         raise AIError(f"The answer from {chosen.company} was empty. Try again.", try_later=True)
     first = response.choices[0]
@@ -329,9 +370,9 @@ def _complete_compatible(chosen: Choice, content: str, schema: dict | None, clie
     return answer, first.finish_reason == "length"
 
 
-def complete_json(chosen: Choice, content: str, schema: dict, client=None) -> dict:
+def complete_json(chosen: Choice, content: str, schema: dict, client=None, spent=None) -> dict:
     """complete() with a schema, its answer read as JSON."""
-    answer, cut_off = complete(chosen, content, schema, client)
+    answer, cut_off = complete(chosen, content, schema, client, spent)
     try:
         data = json.loads(answer)
     except ValueError as error:

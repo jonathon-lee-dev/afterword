@@ -23,7 +23,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from app import ai, corrections, summary
+from app import ai, ai_usage, corrections, summary
 from app.store.paths import TRANSCRIPT_JSON
 from app.store.transcript import MeetingTranscript
 
@@ -193,16 +193,21 @@ class AIService(QObject):
             return
         chosen = ai.choice(self._db, self._data_dir)
         self._chosen = chosen
+        data_dir = self._data_dir
+
+        def spent(usage: ai.Usage) -> None:  # on the worker thread, as soon as the service answers
+            ai_usage.record(data_dir, kind, folder, chosen, usage)  # kept in the background, never shown
+
         if kind == WORDS:
             owner = self._db.owner()
             vocabulary, owner_name = self._db.vocabulary(), owner.name if owner else None
             sent = [turn["text"] for turn in transcript.turns]  # to check the lines still match when the answer comes
-            work = lambda: corrections.check(transcript, vocabulary, owner_name, chosen, self.client)
+            work = lambda: corrections.check(transcript, vocabulary, owner_name, chosen, self.client, spent)
         else:
             text, prompt = summary.transcript_text(transcript), summary.prompt(self._db)
             self._own_prompt = summary.has_own_prompt(self._db)
             sent = text
-            work = lambda: summary.summarise(text, prompt, chosen, self.client)
+            work = lambda: summary.summarise(text, prompt, chosen, self.client, spent)
         self._running = (kind, folder)
         self.started.emit(kind, folder)
         self.start_thread(lambda: self._work(kind, folder, sent, work))

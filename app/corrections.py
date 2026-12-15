@@ -203,12 +203,13 @@ def request_text(transcript, vocabulary: list[tuple[str, str]], owner: str | Non
     return f"<meeting>\n{about}\n</meeting>\n\n<transcript>\n" + "\n".join(lines) + f"\n</transcript>\n\n{INSTRUCTIONS}"
 
 
-def check(transcript, vocabulary: list[tuple[str, str]], owner: str | None, chosen: ai.Choice, client=None) -> dict[int, list[dict]]:
+def check(transcript, vocabulary: list[tuple[str, str]], owner: str | None, chosen: ai.Choice, client=None,
+          spent=None) -> dict[int, list[dict]]:
     """Ask the chosen service for corrections, and keep the ones that pass the rules: {line index: suggestions}.
-    Raises ai.AIError. Goes online: run it off the window's thread."""
+    `spent` is told the tokens used (ai.complete). Raises ai.AIError. Goes online: run it off the window's thread."""
     if not transcript.turns:
         raise ai.AIError("The transcript has no lines to check.", final=True)
-    data = ai.complete_json(chosen, request_text(transcript, vocabulary, owner), SCHEMA, client)
+    data = ai.complete_json(chosen, request_text(transcript, vocabulary, owner), SCHEMA, client, spent)
     return valid(transcript, data.get("corrections"))
 
 

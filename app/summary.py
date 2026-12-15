@@ -143,11 +143,12 @@ def content(text: str, prompt_text: str) -> str:
     return f"<transcript>\n{text.strip()}\n</transcript>\n\n{prompt_text.strip()}"
 
 
-def summarise(text: str, prompt_text: str, chosen: ai.Choice, client=None) -> str:
-    """Ask the chosen service for the summary. Raises SummaryError. Goes online: run it off the window's thread."""
+def summarise(text: str, prompt_text: str, chosen: ai.Choice, client=None, spent=None) -> str:
+    """Ask the chosen service for the summary. `spent` is told the tokens used (ai.complete).
+    Raises SummaryError. Goes online: run it off the window's thread."""
     if not text.strip():
         raise SummaryError("The transcript has no lines to summarise.", final=True)
-    answer, cut_off = ai.complete(chosen, content(text, prompt_text), client=client)
+    answer, cut_off = ai.complete(chosen, content(text, prompt_text), client=client, spent=spent)
     if cut_off:
         answer += "\n\n*(The summary was cut off because it reached its length limit.)*"
     return answer
