@@ -89,7 +89,7 @@ Add Afterword as a **Windows app (Win32)**:
    | Detection method | String comparison, Equals, the version you are deploying (for example `0.2.33`) |
    | Associated with a 32-bit app on 64-bit clients | No |
 
-   The value is written only when setup finishes, so a half-finished setup isn't counted as installed. If people will update themselves with Check for updates, use **Version comparison, Greater than or equal to** instead of Equals. Otherwise Intune would see an updated copy as missing and reinstall the older version over it. The script refuses to do that, but it still uses a run.
+   The value is written only when setup finishes, so a half-finished setup isn't counted as installed. Afterword's own updates change it too. If people will update themselves with Check for updates, use **Version comparison, Greater than or equal to** instead of Equals. Otherwise Intune would see an updated copy as missing and reinstall the older version over it. The script refuses to do that, but it still uses a run.
 5. Assign it to users or user groups.
 
 To push a newer version, add it as a new app that **supersedes** the old one, with **Uninstall previous version** set to No. The script updates the copy that's there and keeps everything else.
@@ -100,11 +100,11 @@ Put the unzipped folder on a share the users can read, and run the script at log
 
 ```
 @echo off
-reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Afterword" /v DisplayVersion 2>nul | find "0.2.33" >nul
+reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Afterword" /v DisplayVersion 2>nul | findstr /r /c:"REG_SZ  *0\.2\.33$" >nul
 if errorlevel 1 start "" /min "\\server\share\Afterword-0.2.33\scripts\silent_install.cmd"
 ```
 
-`start` lets the logon carry on while setup runs in the background.
+The check matches the whole version, so 0.2.33 does not also match 0.2.330. Put a `\` before each dot of your version, as above. `start` lets the logon carry on while setup runs in the background.
 
 ## Things to know
 

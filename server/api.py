@@ -5,8 +5,10 @@ own jobs; another device's job is answered as not found. Errors come back as {"e
 words meant for the person using the laptop.
 """
 
+import asyncio
 import hashlib
 import json
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request
@@ -18,10 +20,11 @@ from app.job_context import voiceprint_model
 
 from .config import Config
 from .devices import Device, Devices
-from .jobs import DONE, JobError, JobStore
+from .jobs import DONE, FINISHED, JobError, JobStore
 
 API_VERSION = 1
 LONGEST_WAIT = 25.0  # seconds a request for progress may wait for the next line
+POLL_SECONDS = 0.2  # how often a waiting request for progress looks again
 
 
 async def _read_body(request: Request, limit: int) -> bytes:
@@ -139,8 +142,17 @@ def create_app(config: Config, start_workers: bool = True) -> FastAPI:
     @app.get("/v1/jobs/{job_id}/events")
     async def job_events(job_id: str, after: int = 0, wait: float = 0, caller: Device = Depends(device)) -> dict:
         job = store.get(caller.id, job_id)
-        found, state, error = await run_in_threadpool(store.events, job, max(0, after), min(max(0.0, wait), LONGEST_WAIT))
-        return {"events": found, "next": max(0, after) + len(found), "state": state, "error": error, "retry": job.retry, "position": store.position(job)}
+        after = max(0, after)
+        # Waited for here, on the event loop, rather than on a worker thread: every laptop processing a
+        # meeting holds one of these open, and the thread pool (40 threads) also serves uploads, health
+        # checks and the other calls, which would otherwise queue behind them.
+        deadline = time.monotonic() + min(max(0.0, wait), LONGEST_WAIT)
+        while True:
+            found, state, error = store.events(job, after, 0)  # only looks: never waits
+            if found or state in FINISHED or job.deleted or store.stopping or time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(min(POLL_SECONDS, max(0.0, deadline - time.monotonic())))
+        return {"events": found, "next": after + len(found), "state": state, "error": error, "retry": job.retry, "position": store.position(job)}
 
     @app.get("/v1/jobs/{job_id}/result")
     def job_result(job_id: str, caller: Device = Depends(device)) -> FileResponse:

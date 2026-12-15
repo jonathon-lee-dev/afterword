@@ -11,7 +11,10 @@ accepts a suggestion on its line. The code throws out any proposal that breaks t
 - a number, amount or date, in digits or in words ("fifteen", "March", "Tuesday"), is changed only
   where the speech engine was unsure of it;
 - a "not", "no", "never" or "-n't" is added or taken away only where the speech engine was unsure of
-  the words, so a correction cannot turn a statement around.
+  the words, so a correction cannot turn a statement around;
+- words the speech engine was sure of change only to a close spelling of themselves ("Kaleido" to
+  "Caledo") or to a name or term the app knows (an attendee, a speaker, a person saved in the app, the
+  vocabulary list), so "approved" cannot become "rejected", nor "increase" become "decrease".
 
 What was said in the meeting reaches the model, so a participant could try to steer it; these rules,
 applied here rather than asked of the model, are what keep a suggestion to a misheard word.
@@ -24,6 +27,7 @@ Nothing here touches the database or Qt; the request can run on a background thr
 """
 
 import re
+from difflib import SequenceMatcher
 
 from app import ai
 from app.pipeline.flags import LOW_CONFIDENCE, SUGGESTED_WORDS
@@ -53,6 +57,12 @@ _NUMBER_WORDS = frozenset(
 )
 # Words that turn a statement around; a correction may not add or take one away.
 _NEGATIONS = frozenset("not no never none nobody nothing nowhere neither nor cannot without".split())
+
+# Words the speech engine was sure of may change only to a close spelling of themselves: at least this alike
+# (difflib's ratio, 0 to 1), and starting with the same letter or one that can sound the same. "Kaleido" to
+# "Caledo" is 0.77; "increase" to "decrease" is 0.75 but starts differently; "approved" to "rejected" is 0.38.
+CLOSE_SPELLING = 0.6
+_SAME_FIRST_SOUND = ("ckq", "cs", "sz", "gj", "iy")
 
 INSTRUCTIONS = """\
 You are checking a transcript made by automatic speech recognition for words it misheard. Each line \
@@ -138,6 +148,55 @@ def _negations(text: str) -> int:
     return sum(part in _NEGATIONS or part.endswith("n't") for part in parts)
 
 
+def _changed(wrong: str, right: str) -> tuple[list[str], list[str]]:
+    """The words that differ, without the ones the two share at the start and the end."""
+    old, new = [key(part) for part in wrong.split()], [key(part) for part in right.split()]
+    while old and new and old[0] == new[0]:
+        old, new = old[1:], new[1:]
+    while old and new and old[-1] == new[-1]:
+        old, new = old[:-1], new[:-1]
+    return old, new
+
+
+def _close_spelling(wrong: str, right: str) -> bool:
+    """`right` is a close spelling of `wrong`: what a misheard word looks like, rather than another word."""
+    old, new = ("".join(part).casefold() for part in _changed(wrong, right))
+    if not old or not new:
+        return False  # words only added or taken away
+    same_start = old[0] == new[0] or any(old[0] in group and new[0] in group for group in _SAME_FIRST_SOUND)
+    return same_start and SequenceMatcher(None, old, new).ratio() >= CLOSE_SPELLING
+
+
+class Known:
+    """The names and terms the app knows for a meeting: a correction to one of these is a misheard name."""
+
+    def __init__(self, names=(), terms=()):
+        names = [name for name in names if isinstance(name, str) and name.strip()]
+        terms = [term for term in terms if isinstance(term, str) and term.strip()]
+        self._whole = {_joined(text) for text in [*names, *terms]}
+        self._name_words = {key(part) for name in names for part in name.split()} - {""}
+
+    def has(self, wrong: str, right: str) -> bool:
+        """`right` is a known name or term, or only puts in words of people's names ("Pria" to "Priya")."""
+        if _joined(right) in self._whole:
+            return True
+        _, new = _changed(wrong, right)
+        return bool(new) and all(part in self._name_words for part in new)
+
+
+def _joined(text: str) -> str:
+    return " ".join(key(part) for part in text.split())
+
+
+def known(transcript, vocabulary: list[tuple[str, str]], owner: str | None, people=()) -> Known:
+    """What the app knows about the meeting's names and terms: its attendees and the owner, the speakers named
+    so far, the people saved in the app, and the vocabulary list."""
+    meeting = transcript.meeting or {}
+    attendees = [name for name in meeting.get("attendee_names") or [] if isinstance(name, str) and name.strip()]
+    speakers = [name for name in transcript.names().values() if not name.startswith("Speaker ")]
+    return Known([*attendees, *([owner] if owner else []), *speakers, *people], [right for _, right in vocabulary])
+
+
 def unsure(word: dict, threshold: float) -> bool:
     return word.get("conf") is not None and word["conf"] < threshold
 
@@ -204,17 +263,20 @@ def request_text(transcript, vocabulary: list[tuple[str, str]], owner: str | Non
 
 
 def check(transcript, vocabulary: list[tuple[str, str]], owner: str | None, chosen: ai.Choice, client=None,
-          spent=None) -> dict[int, list[dict]]:
+          spent=None, people=()) -> dict[int, list[dict]]:
     """Ask the chosen service for corrections, and keep the ones that pass the rules: {line index: suggestions}.
-    `spent` is told the tokens used (ai.complete). Raises ai.AIError. Goes online: run it off the window's thread."""
+    `spent` is told the tokens used (ai.complete). `people`: the names of the people saved in the app.
+    Raises ai.AIError. Goes online: run it off the window's thread."""
     if not transcript.turns:
         raise ai.AIError("The transcript has no lines to check.", final=True)
     data = ai.complete_json(chosen, request_text(transcript, vocabulary, owner), SCHEMA, client, spent)
-    return valid(transcript, data.get("corrections"))
+    return valid(transcript, data.get("corrections"), known(transcript, vocabulary, owner, people))
 
 
-def valid(transcript, proposals) -> dict[int, list[dict]]:
-    """The proposals that keep to the rules in this module's description, by line index."""
+def valid(transcript, proposals, names: Known | None = None) -> dict[int, list[dict]]:
+    """The proposals that keep to the rules in this module's description, by line index. `names`: the names
+    and terms known for the meeting; without them, those the transcript itself holds."""
+    names = names or known(transcript, [], None)
     threshold = transcript.low_confidence_below()
     kept: dict[int, list[dict]] = {}
     seen = set()
@@ -226,7 +288,7 @@ def valid(transcript, proposals) -> dict[int, list[dict]]:
             continue
         line, wrong, right = item.get("line"), str(item.get("wrong") or "").strip(), str(item.get("right") or "").strip()
         reason = " ".join(str(item.get("reason") or "").split())[:200]
-        if not isinstance(line, int) or not 1 <= line <= len(transcript.turns):
+        if not isinstance(line, int) or isinstance(line, bool) or not 1 <= line <= len(transcript.turns):
             continue
         if not wrong or not right or wrong == right:
             continue
@@ -245,6 +307,8 @@ def valid(transcript, proposals) -> dict[int, list[dict]]:
             continue  # a number, amount or date the speech engine was sure of
         if _negations(wrong) != _negations(right) and not engine_unsure:
             continue  # "will not" to "will": the sense turned around, not a word misheard
+        if not engine_unsure and not _close_spelling(wrong, right) and not names.has(wrong, right):
+            continue  # "approved" to "rejected": another word, not the same one misheard
         if (index, key(wrong)) in seen:
             continue
         seen.add((index, key(wrong)))

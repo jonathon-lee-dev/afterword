@@ -85,6 +85,10 @@ class JobStore:
         cleaner.start()
         self._threads.append(cleaner)
 
+    @property
+    def stopping(self) -> bool:
+        return self._stopping
+
     def stop(self) -> None:
         with self._changed:
             self._stopping = True

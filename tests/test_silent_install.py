@@ -66,6 +66,52 @@ def test_a_newer_copy_is_never_replaced(tmp_path):
     assert "newer version is already installed" in (tmp_path / "install.log").read_text(encoding="utf-8")
 
 
+@pytest.fixture
+def uninstall_key():
+    """A key of the test's own in place of Afterword's entry in the list of installed apps, deleted after."""
+    import uuid
+    import winreg
+
+    path = rf"Software\AfterwordTests\{uuid.uuid4().hex}"
+    yield path
+    for key in (path, r"Software\AfterwordTests"):
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
+        except OSError:
+            pass
+
+
+def _entry(path: str, **values: str) -> dict:
+    import winreg
+
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as key:
+        for name, value in values.items():
+            winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
+        return {name: winreg.QueryValueEx(key, name)[0] for name in ("DisplayVersion", "InstallLocation")}
+
+
+def test_a_newer_copy_updated_by_itself_shows_its_version_in_the_list_of_installed_apps(tmp_path, uninstall_key):
+    destination = tmp_path / "dest"
+    shutil.copytree(fake_release(tmp_path / "newer", "9.9.10"), destination)  # Afterword updated itself to 9.9.10
+    _entry(uninstall_key, DisplayVersion="9.9.9", InstallLocation=str(destination))
+    release = fake_release(tmp_path / "src", "9.9.9")
+    assert run(release, destination, tmp_path / "install.log", "-UninstallKey", f"HKCU:\\{uninstall_key}") == 0
+    assert _entry(uninstall_key)["DisplayVersion"] == "9.9.10"
+
+    _entry(uninstall_key, DisplayVersion="9.9.9", InstallLocation=str(tmp_path / "another copy"))
+    assert run(release, destination, tmp_path / "install.log", "-UninstallKey", f"HKCU:\\{uninstall_key}") == 0
+    assert _entry(uninstall_key)["DisplayVersion"] == "9.9.9"  # not this copy's entry: left alone
+
+
+def test_the_uv_checksum_is_empty_or_a_sha256():
+    """Empty, uv comes from astral.sh's installer; filled in, from uv's own zip, checked against it."""
+    import re
+
+    script = (ROOT / "scripts" / "silent_install.ps1").read_text(encoding="utf-8")
+    found = re.search(r'^\$UvSha256 = "([^"]*)"', script, re.MULTILINE)
+    assert found and re.fullmatch(r"|[0-9a-fA-F]{64}", found.group(1))
+
+
 def test_nothing_changes_while_afterword_is_open(tmp_path):
     destination = tmp_path / "dest"
     shutil.copytree(fake_release(tmp_path / "old", "9.9.8"), destination)

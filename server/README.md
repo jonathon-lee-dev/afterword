@@ -8,7 +8,7 @@ Afterword records meetings on each person's laptop. With this server, a laptop s
 
 | What | How long |
 |---|---|
-| The recording, and the people's names and voiceprints sent with it | Until the transcript is made. They are deleted as soon as processing ends, whether it worked or not. |
+| The recording, and the people's names and voiceprints sent with it | Until processing ends, whether it worked or not. If a laptop sends a meeting but processing never starts (the laptop lost its connection part way, say), they are kept until the job is cleaned away: 24 hours after it was made (`AFTERWORD_SERVER_KEEP_HOURS`), checked every 5 minutes. |
 | The transcript | Until the laptop collects it, which is usually seconds after it is made, and never more than 24 hours. |
 | The list of laptops (`devices.json`) | Until removed. It holds each laptop's name and a hash of its key, not the key itself. |
 | Logs (standard output) | As long as your container platform keeps them. They hold job numbers, times, sizes and success or failure, but no names, words or audio. |
@@ -63,6 +63,21 @@ docker run -d --name afterword-server --restart unless-stopped \
   afterword-server:VERSION
 ```
 
+#### Behind a reverse proxy (optional)
+
+If a reverse proxy you already run does the HTTPS, the server can serve plain HTTP to it instead: `serve --behind-proxy`, with no certificate. It then listens only on 127.0.0.1, which suits a proxy on the same machine. Inside a container the proxy is outside, so also give `--host 0.0.0.0`, and publish the port to the proxy alone, never to the laptops: nothing on it is encrypted. Let the proxy pass recordings of up to 2 GB and keep each request open for at least 60 seconds.
+
+The image's health check asks `https://127.0.0.1:8443/healthz`, so with plain HTTP it always fails and Docker reports the container as unhealthy. Give it a health check over HTTP instead:
+
+```
+docker run -d --name afterword-server --restart unless-stopped \
+  -p 127.0.0.1:8443:8443 \
+  -v /srv/afterword/models:/app/models \
+  -v /srv/afterword/data:/data \
+  --health-cmd "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8443/healthz', timeout=5)\"" \
+  afterword-server:VERSION serve --behind-proxy --host 0.0.0.0
+```
+
 ### 4. Give each laptop a key
 
 ```
@@ -96,5 +111,5 @@ Laptops and server should run the same version of Afterword. A laptop compares t
 ## Checking on it
 
 - `docker logs afterword-server` shows each job as it is created, finished or failed, with how long it took.
-- `https://<server>:8443/healthz` answers `{"ok": true}` without a key. Docker's health check uses it.
+- `https://<server>:8443/healthz` answers `{"ok": true}` without a key. Docker's health check uses it, over HTTPS (behind a proxy, see above).
 - A meeting that fails on the server for the server's own reasons (a restart, an unexpected error) is processed by the laptop instead. A meeting that fails because of the recording itself fails on the laptop with the same message.
