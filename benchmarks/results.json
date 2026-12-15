@@ -204,6 +204,11 @@
    "what": "The voiceprint check embeds the segments the live worker did not print during the meeting (mostly those near the end) four at once on the one model, instead of one after another; the flags are the same.",
    "status": "Tested 15 Dec 2026; merged into main. 30-minute board room: wait after Stop 6.4 -> 5.7 s (medians of 4). Transcripts and voiceprints identical.",
    "to_run_again": "With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: when_quiet.ps1 / abprof.ps1 with CONVERT24, TRY_RECORDED and TRY_MADE_PRINTS, then sumprof.py."
+  },
+  "ai-check-and-summary-at-once": {
+   "what": "When a meeting is checked and summarised automatically, the word check and the summary are asked for at once (one of each kind at a time) instead of the summary waiting for the check. The summary is written from the transcript as it is then; names added afterwards make it stale and Summarise again includes them (the user's choice, 15 Dec 2026).",
+   "status": "Tested 15 Dec 2026; merged into main. On the 30-minute test meeting with the user's service (OpenAI): check 35-40 s, summary 24-28 s; one after the other 59-67 s, at once 35-44 s.",
+   "to_run_again": "With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: when_quiet.ps1 / abprof.ps1 with CONVERT24, TRY_RECORDED and TRY_MADE_PRINTS, then sumprof.py."
   }
  },
  "runs": [
@@ -20290,6 +20295,51 @@
    },
    "notes": [
     "Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed."
+   ]
+  },
+  {
+   "id": "2026-12-15-ai-word-check-and-summary-one-after-the-other-or-at-once",
+   "when": "2026-12-15T04:48:17+00:00",
+   "kind": "timing",
+   "name": "AI word check and summary: one after the other or at once",
+   "solution": "ai-check-and-summary-at-once",
+   "recording": "04-board-room-30min (synthetic test meeting)",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "d4addb1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "ai_timing.py with the user's own settings (a copy): app.corrections.check and app.summary.summarise as the app calls them, timed apart, one after the other and on two threads at once; 2 rounds.",
+   "results": {
+    "service": "openai",
+    "model": "gpt-6.1-terra",
+    "meeting": "04-board-room-30min (synthetic), 261 lines, 29468 characters",
+    "rounds": [
+     {
+      "check_s": 34.69,
+      "suggestions": 29,
+      "summary_s": 24.18,
+      "one_after_the_other_s": 58.87,
+      "both_at_once_s": 35.23
+     },
+     {
+      "check_s": 39.91,
+      "suggestions": 31,
+      "summary_s": 27.51,
+      "one_after_the_other_s": 67.42,
+      "both_at_once_s": 44.12
+     }
+    ]
+   },
+   "notes": [
+    "Sent the synthetic test transcript to the AI service the user chose; the time is mostly the service's."
    ]
   }
  ]

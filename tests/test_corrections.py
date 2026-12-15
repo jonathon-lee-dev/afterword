@@ -275,17 +275,27 @@ def test_a_line_changed_while_waiting_gets_no_suggestion(qapp, db, data, tmp_pat
     assert not MeetingTranscript(folder).has_word_suggestions()
 
 
-def test_automatic_work_checks_words_before_summarising(qapp, db, data, tmp_path):
+def test_automatic_work_checks_words_and_summarises_at_once(qapp, db, data, tmp_path):
+    """Both are asked for together (the summary can be made again once names are added); another meeting's
+    check and summary wait until one of the same kind has finished."""
+    from app.ui.ai_service import SUMMARY
+
     switch_on(db, data, automatic=True, words=True)
-    folder = make_meeting(tmp_path)
-    db.add_meeting(folder, None, "own-laptop", "done")
-    order = []
+    folder, other = make_meeting(tmp_path, "a"), make_meeting(tmp_path, "b")
     service = service_for(db, data, FakeClaude(answer=proposals()))
-    service.started.connect(lambda kind, _: order.append(kind))
+    order = []
+    service.started.connect(lambda kind, where: order.append((kind, where)))
     held = []
     service.start_thread = lambda work: held.append(work)
+    db.add_meeting(folder, None, "own-laptop", "done")
     service.transcript_ready(str(folder))
-    assert order == [WORDS] and (folder / corrections.PENDING_FILE).is_file()
+    assert sorted(order) == sorted([(WORDS, str(folder)), (SUMMARY, str(folder))])
+    assert sorted(service.running_jobs) == sorted(order) and (folder / corrections.PENDING_FILE).is_file()
+    db.add_meeting(other, None, "own-laptop", "done")
+    service.transcript_ready(str(other))
+    assert len(order) == 2 and service.waiting_behind(WORDS, str(other)) and service.waiting_behind(SUMMARY, str(other))
+    held.pop(0)()  # the first meeting's check answers: the second meeting's check starts, its summary still waits
+    assert order[2] == (WORDS, str(other)) and service.waiting_behind(SUMMARY, str(other))
 
 
 def test_the_screen_shows_the_suggestion_with_its_two_answers(qapp, db, data, tmp_path, monkeypatch):

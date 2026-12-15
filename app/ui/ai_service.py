@@ -13,9 +13,11 @@ page or an office firewall can stand in the way. Windows reports a sign-in page,
 while there is one. Work that still fails for want of a connection stays waiting and is tried again
 when the connection next changes, when the app starts, and every RETRY_MINUTES meanwhile.
 
-One request at a time, on a background thread, so the window never waits for the service. When a
-meeting is both checked and summarised automatically, the check goes first, so the summary is
-written from the transcript with the names the user may have accepted since.
+Requests go on background threads, so the window never waits for the service: one word check and
+one summary at a time, side by side. A meeting checked and summarised automatically has both asked
+for at once, which takes about as long as the slower of the two instead of both added up (on a
+30-minute meeting about 40 s instead of 60). The summary is written from the transcript as it is
+when asked for; names added afterwards make it stale, and Summarise again includes them.
 """
 
 import threading
@@ -45,8 +47,8 @@ class AIService(QObject):
         self._db = db
         self._data_dir = Path(data_dir)
         self._queue: list[tuple[str, str]] = []  # (kind, folder)
-        self._running: tuple[str, str] | None = None
-        self._chosen: ai.Choice | None = None  # the service the running job asked
+        self._running: dict[str, tuple[str, str]] = {}  # the job running of each kind, by kind
+        self._chosen: dict[str, ai.Choice] = {}  # the service each running job asked, by kind
         self._own_prompt = False  # whether the running summary uses the user's own prompt
         self._shut = False
         self.errors: dict[tuple[str, str], str] = {}  # the last failure, by (kind, folder), shown when it is next looked at
@@ -112,10 +114,15 @@ class AIService(QObject):
 
     @property
     def running(self) -> tuple[str, str] | None:
-        return self._running
+        """The job started first of those running, if any (`running_jobs` has them all)."""
+        return next(iter(self._running.values()), None)
+
+    @property
+    def running_jobs(self) -> list[tuple[str, str]]:
+        return list(self._running.values())
 
     def busy(self, kind: str, folder: str) -> bool:
-        return (kind, folder) == self._running or (kind, folder) in self._queue
+        return (kind, folder) in self._running.values() or (kind, folder) in self._queue
 
     def waiting_behind(self, kind: str, folder: str) -> bool:
         """Queued while another job runs."""
@@ -182,17 +189,22 @@ class AIService(QObject):
     # Doing it
 
     def _next(self) -> None:
-        if self._shut or self._running or not self._queue:
-            return
-        kind, folder = self._queue.pop(0)
+        """Start the first job waiting of each kind that has none running."""
+        while not self._shut:
+            waiting = next((job for job in self._queue if job[0] not in self._running), None)
+            if waiting is None:
+                return
+            self._queue.remove(waiting)
+            self._start(*waiting)
+
+    def _start(self, kind: str, folder: str) -> None:
         try:
             transcript = MeetingTranscript(Path(folder))
         except (OSError, ValueError, KeyError):
             self._fail(kind, folder, ai.AIError("The transcript could not be read."))
-            self._next()
             return
         chosen = ai.choice(self._db, self._data_dir)
-        self._chosen = chosen
+        self._chosen[kind] = chosen
         data_dir = self._data_dir
 
         def spent(usage: ai.Usage) -> None:  # on the worker thread, as soon as the service answers
@@ -211,7 +223,7 @@ class AIService(QObject):
             self._own_prompt = summary.has_own_prompt(self._db)
             sent = text
             work = lambda: summary.summarise(text, prompt, chosen, self.client, spent)
-        self._running = (kind, folder)
+        self._running[kind] = (kind, folder)
         self.started.emit(kind, folder)
         self.start_thread(lambda: self._work(kind, folder, sent, work))
 
@@ -229,7 +241,8 @@ class AIService(QObject):
             pass  # the app closed while the service was answering
 
     def _finish(self, kind: str, folder: str, sent, answer) -> None:
-        self._running = None
+        self._running.pop(kind, None)
+        chosen = self._chosen.pop(kind, None)
         if self._shut:
             return
         if isinstance(answer, ai.AIError):
@@ -243,12 +256,12 @@ class AIService(QObject):
                 index: items for index, items in answer.items()
                 if index < len(transcript.turns) and index < len(sent) and transcript.turns[index]["text"] == sent[index]
             }
-            count = transcript.set_word_suggestions(found, self._chosen.model)
+            count = transcript.set_word_suggestions(found, chosen.model)
             _pending_file(WORDS, folder).unlink(missing_ok=True)
             self.errors.pop((kind, folder), None)
             self.finished.emit(kind, folder, True, f"{count} suggested correction{'' if count == 1 else 's'}.")
         else:
-            summary.save(Path(folder), summary.new_summary(sent, answer, self._own_prompt, self._chosen.model))
+            summary.save(Path(folder), summary.new_summary(sent, answer, self._own_prompt, chosen.model))
             self.errors.pop((kind, folder), None)
             self.finished.emit(kind, folder, True, "")
         self._next()
