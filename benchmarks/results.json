@@ -25110,6 +25110,1374 @@
     "Parakeet was 3-5x slower when the models were read from the Windows folder through Docker Desktop's file sharing; on a Docker volume it took 37-44 s, like Windows. Mount models from a Linux disk on a real server.",
     "Peak memory as the container counts it includes the file cache of the 4 GB model: plan on about 11-12 GB for each Cohere worker. Docker here had 12 cores and 16.7 GB."
    ]
+  },
+  {
+   "id": "2026-12-15-summary-faithfulness-on-the-three-test-meetings-the-default-prompt-each-statement-checked-against-the-transcript",
+   "when": "2026-12-15T23:46:44+00:00",
+   "kind": "summary-check",
+   "name": "Summary faithfulness on the three test meetings: the default prompt, each statement checked against the transcript",
+   "solution": null,
+   "recording": "01-teams-call, 02-board-room, 03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "98234a1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "scripts/summary_check.py: the summary cut into numbered statements and each one judged against the transcript by a second request to the same service; --plant adds made-up statements to measure the check",
+   "results": {
+    "service": "openai",
+    "model": "gpt-6.1-terra",
+    "own_prompt": false,
+    "summaries": 6,
+    "statements": 167,
+    "not_in_transcript": 0,
+    "wrong_detail": 0,
+    "not_judged": 0,
+    "decisions_and_actions": 99,
+    "decisions_and_actions_not_in_transcript": 0,
+    "decisions_and_actions_wrong_detail": 0,
+    "left_out": 19,
+    "planted": 24,
+    "planted_caught": 24,
+    "tokens": {
+     "requests": 12,
+     "input_tokens": 82721,
+     "output_tokens": 14663
+    },
+    "meetings": [
+     {
+      "meeting": "01-teams-call",
+      "run": 1,
+      "statements": 17,
+      "not_in_transcript": 0,
+      "wrong_detail": 0,
+      "not_judged": 0,
+      "decisions_and_actions": 8,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 0,
+      "left_out": 0,
+      "planted": 4,
+      "planted_caught": 4
+     },
+     {
+      "meeting": "01-teams-call",
+      "run": 2,
+      "statements": 18,
+      "not_in_transcript": 0,
+      "wrong_detail": 0,
+      "not_judged": 0,
+      "decisions_and_actions": 7,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 0,
+      "left_out": 0,
+      "planted": 4,
+      "planted_caught": 4
+     },
+     {
+      "meeting": "02-board-room",
+      "run": 1,
+      "statements": 15,
+      "not_in_transcript": 0,
+      "wrong_detail": 0,
+      "not_judged": 0,
+      "decisions_and_actions": 8,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 0,
+      "left_out": 0,
+      "planted": 4,
+      "planted_caught": 4
+     },
+     {
+      "meeting": "02-board-room",
+      "run": 2,
+      "statements": 14,
+      "not_in_transcript": 0,
+      "wrong_detail": 0,
+      "not_judged": 0,
+      "decisions_and_actions": 7,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 0,
+      "left_out": 0,
+      "planted": 4,
+      "planted_caught": 4
+     },
+     {
+      "meeting": "03-board-room-hour",
+      "run": 1,
+      "statements": 51,
+      "not_in_transcript": 0,
+      "wrong_detail": 0,
+      "not_judged": 0,
+      "decisions_and_actions": 35,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 0,
+      "left_out": 11,
+      "planted": 4,
+      "planted_caught": 4
+     },
+     {
+      "meeting": "03-board-room-hour",
+      "run": 2,
+      "statements": 52,
+      "not_in_transcript": 0,
+      "wrong_detail": 0,
+      "not_judged": 0,
+      "decisions_and_actions": 34,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 0,
+      "left_out": 8,
+      "planted": 4,
+      "planted_caught": 4
+     }
+    ]
+   },
+   "notes": [
+    "Synthetic test meetings, speakers unnamed (Speaker 1, 2...). Two summaries written for each meeting. Four made-up statements planted in each summary before the check, to measure the check itself."
+   ]
+  },
+  {
+   "id": "2026-12-15-summary-faithfulness-on-the-three-test-meetings-a-prompt-that-asks-for-every-decision-and-action-item-however-small",
+   "when": "2026-12-15T23:52:28+00:00",
+   "kind": "summary-check",
+   "name": "Summary faithfulness on the three test meetings: a prompt that asks for every decision and action item, however small",
+   "solution": null,
+   "recording": "01-teams-call, 02-board-room, 03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "98234a1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "scripts/summary_check.py: the summary cut into numbered statements and each one judged against the transcript by a second request to the same service; --plant adds made-up statements to measure the check",
+   "results": {
+    "service": "openai",
+    "model": "gpt-6.1-terra",
+    "own_prompt": true,
+    "summaries": 6,
+    "statements": 301,
+    "not_in_transcript": 0,
+    "wrong_detail": 0,
+    "not_judged": 0,
+    "decisions_and_actions": 224,
+    "decisions_and_actions_not_in_transcript": 0,
+    "decisions_and_actions_wrong_detail": 0,
+    "left_out": 2,
+    "planted": 24,
+    "planted_caught": 24,
+    "tokens": {
+     "requests": 12,
+     "input_tokens": 85475,
+     "output_tokens": 17326
+    },
+    "meetings": [
+     {
+      "meeting": "01-teams-call",
+      "run": 1,
+      "statements": 23,
+      "not_in_transcript": 0,
+      "wrong_detail": 0,
+      "not_judged": 0,
+      "decisions_and_actions": 12,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 0,
+      "left_out": 0,
+      "planted": 4,
+      "planted_caught": 4
+     },
+     {
+      "meeting": "01-teams-call",
+      "run": 2,
+      "statements": 20,
+      "not_in_transcript": 0,
+      "wrong_detail": 0,
+      "not_judged": 0,
+      "decisions_and_actions": 10,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 0,
+      "left_out": 0,
+      "planted": 4,
+      "planted_caught": 4
+     },
+     {
+      "meeting": "02-board-room",
+      "run": 1,
+      "statements": 21,
+      "not_in_transcript": 0,
+      "wrong_detail": 0,
+      "not_judged": 0,
+      "decisions_and_actions": 13,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 0,
+      "left_out": 0,
+      "planted": 4,
+      "planted_caught": 4
+     },
+     {
+      "meeting": "02-board-room",
+      "run": 2,
+      "statements": 20,
+      "not_in_transcript": 0,
+      "wrong_detail": 0,
+      "not_judged": 0,
+      "decisions_and_actions": 13,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 0,
+      "left_out": 0,
+      "planted": 4,
+      "planted_caught": 4
+     },
+     {
+      "meeting": "03-board-room-hour",
+      "run": 1,
+      "statements": 115,
+      "not_in_transcript": 0,
+      "wrong_detail": 0,
+      "not_judged": 0,
+      "decisions_and_actions": 94,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 0,
+      "left_out": 0,
+      "planted": 4,
+      "planted_caught": 4
+     },
+     {
+      "meeting": "03-board-room-hour",
+      "run": 2,
+      "statements": 102,
+      "not_in_transcript": 0,
+      "wrong_detail": 0,
+      "not_judged": 0,
+      "decisions_and_actions": 82,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 0,
+      "left_out": 2,
+      "planted": 4,
+      "planted_caught": 4
+     }
+    ]
+   },
+   "notes": [
+    "Synthetic test meetings only. The prompt is the default with one sentence added under Decisions and one under Action items: go through the transcript from start to finish and leave none out, however small. Compare with the default prompt's entry of the same day.",
+    "The summaries were about 40% longer: 01 and 02 about 370 words (default prompt 250-300); the hour meeting 1,918 and 2,004 words (default 1,364 and 1,315), with 25-30 decisions and 57-63 action items (default 10-11 and 24). Prompt file: scratchpad prompt-every-item.txt. Not adopted: the length is the user's choice."
+   ]
+  },
+  {
+   "id": "2026-12-15-known-voices-named-in-later-meetings-the-three-test-meetings",
+   "when": "2026-12-15T23:53:52+00:00",
+   "kind": "known-voices",
+   "name": "Known voices named in later meetings: the three test meetings",
+   "solution": null,
+   "recording": "01-teams-call, 02-board-room, 03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "98234a1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "scripts/known_voices.py: each meeting processed once; for every ordered pair, the first meeting's voices saved under their true names and the later meeting's voices put to voiceprints.match_people",
+   "results": {
+    "threshold": 0.7,
+    "margin": 0.15,
+    "meetings": [
+     "01-teams-call",
+     "02-board-room",
+     "03-board-room-hour"
+    ],
+    "attendees_given": {
+     "named_right": 22,
+     "named_wrong": 0,
+     "known_left_unnamed": 0,
+     "new_left_unnamed": 6,
+     "new_given_a_name": 0,
+     "too_little_speech": 0,
+     "known_voices": 22,
+     "known_named_right_share": 1.0,
+     "new_voices": 6,
+     "wrong_names": 0
+    },
+    "no_attendees": {
+     "named_right": 22,
+     "named_wrong": 0,
+     "known_left_unnamed": 0,
+     "new_left_unnamed": 6,
+     "new_given_a_name": 0,
+     "too_little_speech": 0,
+     "known_voices": 22,
+     "known_named_right_share": 1.0,
+     "new_voices": 6,
+     "wrong_names": 0
+    },
+    "pairs": [
+     {
+      "first": "01-teams-call",
+      "later": "02-board-room",
+      "attendees_given": {
+       "known_people": [
+        "Alex",
+        "Mei",
+        "Priya",
+        "Tom"
+       ],
+       "counts": {
+        "named_right": 3,
+        "named_wrong": 0,
+        "known_left_unnamed": 0,
+        "new_left_unnamed": 2,
+        "new_given_a_name": 0,
+        "too_little_speech": 0
+       },
+       "voices": [
+        {
+         "voice": "S1",
+         "really": "Alex",
+         "seconds": 23.9,
+         "met_before": true,
+         "own_score": 0.972,
+         "best_other_score": 0.258,
+         "named": "Alex",
+         "group": "named_right"
+        },
+        {
+         "voice": "S2",
+         "really": "Priya",
+         "seconds": 19.5,
+         "met_before": true,
+         "own_score": 0.944,
+         "best_other_score": 0.203,
+         "named": "Priya",
+         "group": "named_right"
+        },
+        {
+         "voice": "S3",
+         "really": "James",
+         "seconds": 17.3,
+         "met_before": false,
+         "own_score": null,
+         "best_other_score": 0.151,
+         "named": null,
+         "group": "new_left_unnamed"
+        },
+        {
+         "voice": "S4",
+         "really": "Helen",
+         "seconds": 15.7,
+         "met_before": false,
+         "own_score": null,
+         "best_other_score": 0.381,
+         "named": null,
+         "group": "new_left_unnamed"
+        },
+        {
+         "voice": "S5",
+         "really": "Tom",
+         "seconds": 13.9,
+         "met_before": true,
+         "own_score": 0.918,
+         "best_other_score": 0.056,
+         "named": "Tom",
+         "group": "named_right"
+        }
+       ]
+      },
+      "no_attendees": {
+       "known_people": [
+        "Alex",
+        "Mei",
+        "Priya",
+        "Tom"
+       ],
+       "counts": {
+        "named_right": 3,
+        "named_wrong": 0,
+        "known_left_unnamed": 0,
+        "new_left_unnamed": 2,
+        "new_given_a_name": 0,
+        "too_little_speech": 0
+       },
+       "voices": [
+        {
+         "voice": "S1",
+         "really": "Alex",
+         "seconds": 23.9,
+         "met_before": true,
+         "own_score": 0.972,
+         "best_other_score": 0.258,
+         "named": "Alex",
+         "group": "named_right"
+        },
+        {
+         "voice": "S2",
+         "really": "Priya",
+         "seconds": 19.5,
+         "met_before": true,
+         "own_score": 0.944,
+         "best_other_score": 0.203,
+         "named": "Priya",
+         "group": "named_right"
+        },
+        {
+         "voice": "S3",
+         "really": "James",
+         "seconds": 17.3,
+         "met_before": false,
+         "own_score": null,
+         "best_other_score": 0.151,
+         "named": null,
+         "group": "new_left_unnamed"
+        },
+        {
+         "voice": "S4",
+         "really": "Helen",
+         "seconds": 15.7,
+         "met_before": false,
+         "own_score": null,
+         "best_other_score": 0.381,
+         "named": null,
+         "group": "new_left_unnamed"
+        },
+        {
+         "voice": "S5",
+         "really": "Tom",
+         "seconds": 13.9,
+         "met_before": true,
+         "own_score": 0.918,
+         "best_other_score": 0.056,
+         "named": "Tom",
+         "group": "named_right"
+        }
+       ]
+      }
+     },
+     {
+      "first": "01-teams-call",
+      "later": "03-board-room-hour",
+      "attendees_given": {
+       "known_people": [
+        "Alex",
+        "Mei",
+        "Priya",
+        "Tom"
+       ],
+       "counts": {
+        "named_right": 3,
+        "named_wrong": 0,
+        "known_left_unnamed": 0,
+        "new_left_unnamed": 2,
+        "new_given_a_name": 0,
+        "too_little_speech": 0
+       },
+       "voices": [
+        {
+         "voice": "S1",
+         "really": "Alex",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.942,
+         "best_other_score": 0.264,
+         "named": "Alex",
+         "group": "named_right"
+        },
+        {
+         "voice": "S2",
+         "really": "James",
+         "seconds": 30.0,
+         "met_before": false,
+         "own_score": null,
+         "best_other_score": 0.175,
+         "named": null,
+         "group": "new_left_unnamed"
+        },
+        {
+         "voice": "S3",
+         "really": "Helen",
+         "seconds": 30.0,
+         "met_before": false,
+         "own_score": null,
+         "best_other_score": 0.348,
+         "named": null,
+         "group": "new_left_unnamed"
+        },
+        {
+         "voice": "S4",
+         "really": "Tom",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.911,
+         "best_other_score": 0.06,
+         "named": "Tom",
+         "group": "named_right"
+        },
+        {
+         "voice": "S5",
+         "really": "Priya",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.906,
+         "best_other_score": 0.189,
+         "named": "Priya",
+         "group": "named_right"
+        }
+       ]
+      },
+      "no_attendees": {
+       "known_people": [
+        "Alex",
+        "Mei",
+        "Priya",
+        "Tom"
+       ],
+       "counts": {
+        "named_right": 3,
+        "named_wrong": 0,
+        "known_left_unnamed": 0,
+        "new_left_unnamed": 2,
+        "new_given_a_name": 0,
+        "too_little_speech": 0
+       },
+       "voices": [
+        {
+         "voice": "S1",
+         "really": "Alex",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.942,
+         "best_other_score": 0.264,
+         "named": "Alex",
+         "group": "named_right"
+        },
+        {
+         "voice": "S2",
+         "really": "James",
+         "seconds": 30.0,
+         "met_before": false,
+         "own_score": null,
+         "best_other_score": 0.175,
+         "named": null,
+         "group": "new_left_unnamed"
+        },
+        {
+         "voice": "S3",
+         "really": "Helen",
+         "seconds": 30.0,
+         "met_before": false,
+         "own_score": null,
+         "best_other_score": 0.348,
+         "named": null,
+         "group": "new_left_unnamed"
+        },
+        {
+         "voice": "S4",
+         "really": "Tom",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.911,
+         "best_other_score": 0.06,
+         "named": "Tom",
+         "group": "named_right"
+        },
+        {
+         "voice": "S5",
+         "really": "Priya",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.906,
+         "best_other_score": 0.189,
+         "named": "Priya",
+         "group": "named_right"
+        }
+       ]
+      }
+     },
+     {
+      "first": "02-board-room",
+      "later": "01-teams-call",
+      "attendees_given": {
+       "known_people": [
+        "Alex",
+        "Helen",
+        "James",
+        "Priya",
+        "Tom"
+       ],
+       "counts": {
+        "named_right": 3,
+        "named_wrong": 0,
+        "known_left_unnamed": 0,
+        "new_left_unnamed": 1,
+        "new_given_a_name": 0,
+        "too_little_speech": 0
+       },
+       "voices": [
+        {
+         "voice": "S1",
+         "really": "Alex",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.972,
+         "best_other_score": 0.132,
+         "named": "Alex",
+         "group": "named_right"
+        },
+        {
+         "voice": "S2",
+         "really": "Priya",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.944,
+         "best_other_score": 0.381,
+         "named": "Priya",
+         "group": "named_right"
+        },
+        {
+         "voice": "S3",
+         "really": "Tom",
+         "seconds": 4.8,
+         "met_before": true,
+         "own_score": 0.918,
+         "best_other_score": 0.146,
+         "named": "Tom",
+         "group": "named_right"
+        },
+        {
+         "voice": "S4",
+         "really": "Mei",
+         "seconds": 24.0,
+         "met_before": false,
+         "own_score": null,
+         "best_other_score": 0.258,
+         "named": null,
+         "group": "new_left_unnamed"
+        }
+       ]
+      },
+      "no_attendees": {
+       "known_people": [
+        "Alex",
+        "Helen",
+        "James",
+        "Priya",
+        "Tom"
+       ],
+       "counts": {
+        "named_right": 3,
+        "named_wrong": 0,
+        "known_left_unnamed": 0,
+        "new_left_unnamed": 1,
+        "new_given_a_name": 0,
+        "too_little_speech": 0
+       },
+       "voices": [
+        {
+         "voice": "S1",
+         "really": "Alex",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.972,
+         "best_other_score": 0.132,
+         "named": "Alex",
+         "group": "named_right"
+        },
+        {
+         "voice": "S2",
+         "really": "Priya",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.944,
+         "best_other_score": 0.381,
+         "named": "Priya",
+         "group": "named_right"
+        },
+        {
+         "voice": "S3",
+         "really": "Tom",
+         "seconds": 4.8,
+         "met_before": true,
+         "own_score": 0.918,
+         "best_other_score": 0.146,
+         "named": "Tom",
+         "group": "named_right"
+        },
+        {
+         "voice": "S4",
+         "really": "Mei",
+         "seconds": 24.0,
+         "met_before": false,
+         "own_score": null,
+         "best_other_score": 0.258,
+         "named": null,
+         "group": "new_left_unnamed"
+        }
+       ]
+      }
+     },
+     {
+      "first": "02-board-room",
+      "later": "03-board-room-hour",
+      "attendees_given": {
+       "known_people": [
+        "Alex",
+        "Helen",
+        "James",
+        "Priya",
+        "Tom"
+       ],
+       "counts": {
+        "named_right": 5,
+        "named_wrong": 0,
+        "known_left_unnamed": 0,
+        "new_left_unnamed": 0,
+        "new_given_a_name": 0,
+        "too_little_speech": 0
+       },
+       "voices": [
+        {
+         "voice": "S1",
+         "really": "Alex",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.947,
+         "best_other_score": 0.139,
+         "named": "Alex",
+         "group": "named_right"
+        },
+        {
+         "voice": "S2",
+         "really": "James",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.951,
+         "best_other_score": 0.253,
+         "named": "James",
+         "group": "named_right"
+        },
+        {
+         "voice": "S3",
+         "really": "Helen",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.849,
+         "best_other_score": 0.374,
+         "named": "Helen",
+         "group": "named_right"
+        },
+        {
+         "voice": "S4",
+         "really": "Tom",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.961,
+         "best_other_score": 0.198,
+         "named": "Tom",
+         "group": "named_right"
+        },
+        {
+         "voice": "S5",
+         "really": "Priya",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.939,
+         "best_other_score": 0.438,
+         "named": "Priya",
+         "group": "named_right"
+        }
+       ]
+      },
+      "no_attendees": {
+       "known_people": [
+        "Alex",
+        "Helen",
+        "James",
+        "Priya",
+        "Tom"
+       ],
+       "counts": {
+        "named_right": 5,
+        "named_wrong": 0,
+        "known_left_unnamed": 0,
+        "new_left_unnamed": 0,
+        "new_given_a_name": 0,
+        "too_little_speech": 0
+       },
+       "voices": [
+        {
+         "voice": "S1",
+         "really": "Alex",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.947,
+         "best_other_score": 0.139,
+         "named": "Alex",
+         "group": "named_right"
+        },
+        {
+         "voice": "S2",
+         "really": "James",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.951,
+         "best_other_score": 0.253,
+         "named": "James",
+         "group": "named_right"
+        },
+        {
+         "voice": "S3",
+         "really": "Helen",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.849,
+         "best_other_score": 0.374,
+         "named": "Helen",
+         "group": "named_right"
+        },
+        {
+         "voice": "S4",
+         "really": "Tom",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.961,
+         "best_other_score": 0.198,
+         "named": "Tom",
+         "group": "named_right"
+        },
+        {
+         "voice": "S5",
+         "really": "Priya",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.939,
+         "best_other_score": 0.438,
+         "named": "Priya",
+         "group": "named_right"
+        }
+       ]
+      }
+     },
+     {
+      "first": "03-board-room-hour",
+      "later": "01-teams-call",
+      "attendees_given": {
+       "known_people": [
+        "Alex",
+        "Helen",
+        "James",
+        "Priya",
+        "Tom"
+       ],
+       "counts": {
+        "named_right": 3,
+        "named_wrong": 0,
+        "known_left_unnamed": 0,
+        "new_left_unnamed": 1,
+        "new_given_a_name": 0,
+        "too_little_speech": 0
+       },
+       "voices": [
+        {
+         "voice": "S1",
+         "really": "Alex",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.942,
+         "best_other_score": 0.134,
+         "named": "Alex",
+         "group": "named_right"
+        },
+        {
+         "voice": "S2",
+         "really": "Priya",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.906,
+         "best_other_score": 0.348,
+         "named": "Priya",
+         "group": "named_right"
+        },
+        {
+         "voice": "S3",
+         "really": "Tom",
+         "seconds": 4.8,
+         "met_before": true,
+         "own_score": 0.911,
+         "best_other_score": 0.134,
+         "named": "Tom",
+         "group": "named_right"
+        },
+        {
+         "voice": "S4",
+         "really": "Mei",
+         "seconds": 24.0,
+         "met_before": false,
+         "own_score": null,
+         "best_other_score": 0.264,
+         "named": null,
+         "group": "new_left_unnamed"
+        }
+       ]
+      },
+      "no_attendees": {
+       "known_people": [
+        "Alex",
+        "Helen",
+        "James",
+        "Priya",
+        "Tom"
+       ],
+       "counts": {
+        "named_right": 3,
+        "named_wrong": 0,
+        "known_left_unnamed": 0,
+        "new_left_unnamed": 1,
+        "new_given_a_name": 0,
+        "too_little_speech": 0
+       },
+       "voices": [
+        {
+         "voice": "S1",
+         "really": "Alex",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.942,
+         "best_other_score": 0.134,
+         "named": "Alex",
+         "group": "named_right"
+        },
+        {
+         "voice": "S2",
+         "really": "Priya",
+         "seconds": 30.0,
+         "met_before": true,
+         "own_score": 0.906,
+         "best_other_score": 0.348,
+         "named": "Priya",
+         "group": "named_right"
+        },
+        {
+         "voice": "S3",
+         "really": "Tom",
+         "seconds": 4.8,
+         "met_before": true,
+         "own_score": 0.911,
+         "best_other_score": 0.134,
+         "named": "Tom",
+         "group": "named_right"
+        },
+        {
+         "voice": "S4",
+         "really": "Mei",
+         "seconds": 24.0,
+         "met_before": false,
+         "own_score": null,
+         "best_other_score": 0.264,
+         "named": null,
+         "group": "new_left_unnamed"
+        }
+       ]
+      }
+     },
+     {
+      "first": "03-board-room-hour",
+      "later": "02-board-room",
+      "attendees_given": {
+       "known_people": [
+        "Alex",
+        "Helen",
+        "James",
+        "Priya",
+        "Tom"
+       ],
+       "counts": {
+        "named_right": 5,
+        "named_wrong": 0,
+        "known_left_unnamed": 0,
+        "new_left_unnamed": 0,
+        "new_given_a_name": 0,
+        "too_little_speech": 0
+       },
+       "voices": [
+        {
+         "voice": "S1",
+         "really": "Alex",
+         "seconds": 23.9,
+         "met_before": true,
+         "own_score": 0.947,
+         "best_other_score": 0.139,
+         "named": "Alex",
+         "group": "named_right"
+        },
+        {
+         "voice": "S2",
+         "really": "Priya",
+         "seconds": 19.5,
+         "met_before": true,
+         "own_score": 0.939,
+         "best_other_score": 0.374,
+         "named": "Priya",
+         "group": "named_right"
+        },
+        {
+         "voice": "S3",
+         "really": "James",
+         "seconds": 17.3,
+         "met_before": true,
+         "own_score": 0.951,
+         "best_other_score": 0.192,
+         "named": "James",
+         "group": "named_right"
+        },
+        {
+         "voice": "S4",
+         "really": "Helen",
+         "seconds": 15.7,
+         "met_before": true,
+         "own_score": 0.849,
+         "best_other_score": 0.438,
+         "named": "Helen",
+         "group": "named_right"
+        },
+        {
+         "voice": "S5",
+         "really": "Tom",
+         "seconds": 13.9,
+         "met_before": true,
+         "own_score": 0.961,
+         "best_other_score": 0.175,
+         "named": "Tom",
+         "group": "named_right"
+        }
+       ]
+      },
+      "no_attendees": {
+       "known_people": [
+        "Alex",
+        "Helen",
+        "James",
+        "Priya",
+        "Tom"
+       ],
+       "counts": {
+        "named_right": 5,
+        "named_wrong": 0,
+        "known_left_unnamed": 0,
+        "new_left_unnamed": 0,
+        "new_given_a_name": 0,
+        "too_little_speech": 0
+       },
+       "voices": [
+        {
+         "voice": "S1",
+         "really": "Alex",
+         "seconds": 23.9,
+         "met_before": true,
+         "own_score": 0.947,
+         "best_other_score": 0.139,
+         "named": "Alex",
+         "group": "named_right"
+        },
+        {
+         "voice": "S2",
+         "really": "Priya",
+         "seconds": 19.5,
+         "met_before": true,
+         "own_score": 0.939,
+         "best_other_score": 0.374,
+         "named": "Priya",
+         "group": "named_right"
+        },
+        {
+         "voice": "S3",
+         "really": "James",
+         "seconds": 17.3,
+         "met_before": true,
+         "own_score": 0.951,
+         "best_other_score": 0.192,
+         "named": "James",
+         "group": "named_right"
+        },
+        {
+         "voice": "S4",
+         "really": "Helen",
+         "seconds": 15.7,
+         "met_before": true,
+         "own_score": 0.849,
+         "best_other_score": 0.438,
+         "named": "Helen",
+         "group": "named_right"
+        },
+        {
+         "voice": "S5",
+         "really": "Tom",
+         "seconds": 13.9,
+         "met_before": true,
+         "own_score": 0.961,
+         "best_other_score": 0.175,
+         "named": "Tom",
+         "group": "named_right"
+        }
+       ]
+      }
+     }
+    ],
+    "lowest_score_against_own_voice": 0.849,
+    "highest_score_against_another_voice": 0.438
+   },
+   "notes": [
+    "Synthetic (text-to-speech) voices only, so this shows the matching works, not how it does on real people's voices. Processed copies from the same day's run were reused."
+   ]
+  },
+  {
+   "id": "2026-12-15-recording-killed-part-way-how-much-survives",
+   "when": "2026-12-15T23:54:13+00:00",
+   "kind": "recorder",
+   "name": "Recording killed part way: how much survives",
+   "solution": null,
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "98234a1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "10 recordings made with the app's own Recorder from two made-up devices sending a tone in real time (20 ms blocks), each killed with TerminateProcess at a random moment 6-40 s in; then audio.unfinished and audio.repair as the app runs them at start, and the sound recovered compared with how long it had been recording. Script: scratchpad kill_test.py.",
+   "results": {
+    "recordings_killed": 10,
+    "killed_after_seconds": "6-40, at random",
+    "tracks_recovered": "20 of 20",
+    "meeting_details_kept": "10 of 10",
+    "sound_lost_seconds_median": 0.05,
+    "sound_lost_seconds_worst": 0.08
+   },
+   "notes": [
+    "A crash or End task, not a power cut: Windows still writes what was handed to it. Sleep and a real full disk not tested. Before this branch such a meeting waited for a click; it is now processed by itself at the next start."
+   ]
+  },
+  {
+   "id": "2026-12-15-recording-follows-a-change-of-default-output-device",
+   "when": "2026-12-15T23:54:14+00:00",
+   "kind": "recorder",
+   "name": "Recording follows a change of default output device",
+   "solution": null,
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "98234a1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "SystemSource on this PC's real devices (Jabra Link 370 as default and three other outputs): the default-device id asked of Windows 100 times, then a change of default simulated so follow_default reopens the sound library and opens the other device beside the old one. No sound was playing. Script: scratchpad follow_real.py.",
+   "results": {
+    "asking_windows_for_the_default_device_ms": 11,
+    "follow_to_another_real_device_seconds": 0.588,
+    "open_the_same_device_again_seconds": 0.57,
+    "streams_open_after_following": 2,
+    "stop_seconds": 0.059
+   },
+   "notes": [
+    "A real change of default during a Teams call, and the resampling of real sound from the second device, not tested here."
+   ]
+  },
+  {
+   "id": "2026-12-15-hand-corrections-made-to-the-meetings-on-this-pc",
+   "when": "2026-12-15T23:54:15+00:00",
+   "kind": "check",
+   "name": "Hand corrections made to the meetings on this PC",
+   "solution": null,
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "98234a1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "scripts/correction_effort.py on this PC's own app data: transcript.raw.json against transcript.json for each meeting; counts only, no words or names read out.",
+   "results": {
+    "meetings": 13,
+    "words": 11462,
+    "hand_edits": 36,
+    "hand_edits_per_1000_words": 3.1,
+    "ai_corrections_kept": 0,
+    "voices": 30,
+    "voices_that_kept_the_apps_name": 15,
+    "voices_whose_name_was_changed": 0,
+    "voices_named_by_hand": 8,
+    "voices_left_unnamed": 7
+   },
+   "notes": [
+    "Mostly short test and synthetic meetings, so a first reading, not a measure of real use. Run again on a computer used for real meetings."
+   ]
+  },
+  {
+   "id": "2026-12-15-from-noticing-a-teams-meeting-to-recording-sound",
+   "when": "2026-12-15T23:54:16+00:00",
+   "kind": "timing",
+   "name": "From noticing a Teams meeting to recording sound",
+   "solution": null,
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "98234a1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "What record_view.start does, step by step, on this PC's real devices (Jabra Link 370), 5 rounds; the microphone opened for 1 s a round and its sound thrown away. Plus 300 Teams probes. Script: scratchpad start_latency.py.",
+   "results": {
+    "detection_to_first_microphone_sound_seconds_median": 1.58,
+    "detection_to_first_microphone_sound_seconds_worst": 4.1,
+    "rescan_microphones_ms": 416,
+    "list_output_devices_ms": 359,
+    "open_output_device_ms": 381,
+    "make_two_track_files_ms": 103,
+    "first_microphone_sound_after_start_ms": 214,
+    "teams_detector_debounce_seconds": 0.3,
+    "teams_probe_ms_each_10_a_second": 0.12
+   },
+   "notes": [
+    "Worst round was the first (cold, PC busy with other sessions' tests). Add the detector's 0.3 s wait. How often real Teams meetings are missed cannot be measured without real meetings."
+   ]
+  },
+  {
+   "id": "2026-12-15-time-for-the-app-to-open",
+   "when": "2026-12-15T23:54:17+00:00",
+   "kind": "timing",
+   "name": "Time for the app to open",
+   "solution": null,
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "98234a1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "python -m app.main with QT_QPA_PLATFORM=offscreen and a scratch data folder of 5 demo meetings, timed from process start to the first drawn window, 5 runs. Script: scratchpad start_time.py.",
+   "results": {
+    "app_open_seconds_warm": "1.7-1.8",
+    "app_open_seconds_first_run": 3.5,
+    "qt_seconds": 0.18,
+    "app_code_seconds": "0.6-0.74",
+    "build_window_seconds": 0.78,
+    "first_draw_seconds": 0.15,
+    "speech_models_loaded_at_start": "none (no torch or onnxruntime)"
+   },
+   "notes": [
+    "On a 6-core desktop; a laptop will be slower. Install time and model download not measured (install.bat says 10-30 min for about 4.5 GB)."
+   ]
+  },
+  {
+   "id": "2026-12-15-cost-of-refreshing-the-live-notes-while-recording",
+   "when": "2026-12-15T23:54:18+00:00",
+   "kind": "timing",
+   "name": "Cost of refreshing the live notes while recording",
+   "solution": null,
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "98234a1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "The record view's live-notes refresh run on an hour-long draft (8,889 words), offscreen, 50 times. Script: scratchpad notes_cost.py.",
+   "results": {
+    "draft_words": 8889,
+    "one_refresh_ms": 3.3,
+    "share_of_one_core_at_4_refreshes_a_second_percent": 1.3
+   },
+   "notes": [
+    "Not a problem at 4 refreshes a second."
+   ]
+  },
+  {
+   "id": "2026-12-15-does-the-live-notes-worker-disturb-a-call-on-a-small-laptop-busy-pc-not-conclusive",
+   "when": "2026-12-15T23:54:19+00:00",
+   "kind": "live-worker",
+   "name": "Does the live-notes worker disturb a call on a small laptop (busy PC, not conclusive)",
+   "solution": null,
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "98234a1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "Everything limited to 4 logical processors. A stand-in call at normal priority: a thread that wants to run every 10 ms (as a sound thread does) and notes how late each run is, with or without 3 programs working flat out (video). The live-notes worker run as the app runs it (LiveFeed, below normal), fed the meeting at meeting speed. Four rounds of 123 s. Script: scratchpad call_load.py.",
+   "results": {
+    "logical_processors_allowed": 4,
+    "other_programs_cores_busy_at_start": 9.8,
+    "ticks_over_20_ms_late_of_12320 call alone": 24,
+    "ticks_over_20_ms_late_of_12320 call with worker": 197,
+    "ticks_over_20_ms_late_of_12320 busy call alone": 664,
+    "ticks_over_20_ms_late_of_12320 busy call with worker": 949,
+    "late_ms_p99 call alone / with worker": "6.5 / 25.1",
+    "late_ms_p99 busy call alone / with worker": "34.8 / 48.4",
+    "burner_work_per_second busy alone / with worker": "4796 / 4834",
+    "worker_cores quiet / busy": "0.85 / 0.11",
+    "worker_peak_memory_mb quiet / busy": "3396 / 2529",
+    "notes_reached_seconds_of_123 quiet": 70.0,
+    "notes_reached_busy": "none written",
+    "notes_sound_dropped": false
+   },
+   "notes": [
+    "NOT CONCLUSIVE: other sessions' test suites were using about 10 of the 12 logical processors, including the 4 used here, so the rounds are mixed with their load. Read only the direction: more late ticks with the worker (24 -> 197), the busy programs got as much done with it (4796 vs 4834), and a starved worker wrote no notes rather than slowing the call. Run again on a quiet PC."
+   ]
   }
  ]
 }

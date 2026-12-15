@@ -326,6 +326,15 @@ class Recorder:
                 return
             for name, source in self._sources.items():
                 writer = self._writers.get(name)
+                follow = getattr(source, "follow_default", None)
+                if follow is not None and writer is not None and not writer.error:
+                    # The computer sound moves with Windows' default output device when that changes part
+                    # way through (a headset put on mid-call): system_win.SystemSource.follow_default.
+                    try:
+                        if follow():
+                            self._report_stalled(name, None)
+                    except Exception as error:  # noqa: BLE001 - reported, and the other track records on
+                        self._report_stalled(name, f"the sound moved to another output device, which could not be recorded ({error})")
                 if writer is None or writer.error or not getattr(source, "steady", False):
                     continue
                 if writer.quiet_seconds() < STALLED_SECONDS:
