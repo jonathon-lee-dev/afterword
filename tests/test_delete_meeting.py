@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -107,9 +108,72 @@ def _more_centre(window, row):
 def test_each_meetings_menu_offers_delete(window, tmp_path, trash):
     meeting_id, folder = _add(window, tmp_path, "2026-12-01_100000")
     menu = window.meeting_menu(meeting_id)
-    assert [action.text() for action in menu.actions()] == ["Delete meeting…"]
-    menu.actions()[0].trigger()
+    assert [action.text() for action in menu.actions()] == ["Show in folder", "", "Delete meeting…"]
+    menu.actions()[-1].trigger()
     assert trash == [folder] and window.db.meetings() == []
+
+
+def test_the_menu_offers_what_can_be_done_with_the_meeting_now(window, tmp_path, monkeypatch):
+    meeting_id, folder = _add(window, tmp_path, "2026-12-01_100000")
+    (tmp_path / "data" / "meetings" / "2026-12-01_100000" / "transcript.json").write_text('{"turns": [], "speakers": []}', encoding="utf-8")
+    done = []
+    monkeypatch.setattr(main_module, "open_folder", lambda path: done.append(("folder", path)))
+    monkeypatch.setattr(window, "reprocess", lambda path: done.append(("again", path)))
+    monkeypatch.setattr(window, "open_transcript", lambda path: done.append(("open", path)))
+
+    def texts():
+        return [action.text() for action in window.meeting_menu(meeting_id).actions()]
+
+    def choose(words):
+        next(action for action in window.meeting_menu(meeting_id).actions() if action.text() == words).trigger()
+
+    assert texts() == ["Open transcript", "Process again…", "Show in folder", "", "Delete meeting…"]
+    for words in ("Open transcript", "Process again…", "Show in folder"):
+        choose(words)
+    assert done == [("open", folder), ("again", folder), ("folder", folder)]
+
+    # Waiting to be processed again: it can leave the queue, and is not offered for processing twice.
+    window._queue.append(folder)
+    assert texts() == ["Open transcript", "Remove from the queue", "Show in folder", "", "Delete meeting…"]
+    choose("Remove from the queue")
+    assert window._queue == []
+
+    # Being processed: it can be stopped.
+    window._processing_folder = folder
+    monkeypatch.setattr(type(window.processing_view), "is_running", property(lambda view: True))
+    monkeypatch.setattr(window, "stop_processing", lambda path: done.append(("stop", path)))
+    assert texts()[:2] == ["Open transcript", "Stop processing…"]
+    choose("Stop processing…")
+    assert done[-1] == ("stop", folder)
+    window._processing_folder = None
+
+
+def test_the_menu_opens_from_the_keyboard_and_the_right_mouse_button(window, tmp_path, monkeypatch, qapp):
+    from PySide6.QtGui import QContextMenuEvent
+    from shiboken6 import isValid
+
+    meeting_id, _ = _add(window, tmp_path, "2026-12-01_100000")
+    row = _row(window, meeting_id)
+    opened = []
+    monkeypatch.setattr(main_module, "show_menu", lambda menu, position: opened.append((menu, position)))
+    window.resize(1000, 700)
+    window.show()
+    qapp.processEvents()
+    assert window._list.accessibleName() == "Meetings"
+
+    window._list.setCurrentRow(row)  # the Menu key, or Shift+F10
+    menu_key = QContextMenuEvent(QContextMenuEvent.Reason.Keyboard, main_module.QPoint(0, 0), window._list.mapToGlobal(main_module.QPoint(0, 0)))
+    QApplication.sendEvent(window._list, menu_key)
+    assert len(opened) == 1 and opened[0][0].actions()[-1].text() == "Delete meeting…"
+
+    centre = window._list.visualItemRect(window._list.item(row)).center()
+    right_click = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, centre, window._list.viewport().mapToGlobal(centre))
+    QApplication.sendEvent(window._list.viewport(), right_click)
+    assert len(opened) == 2 and opened[1][1] == window._list.viewport().mapToGlobal(centre)
+
+    QApplication.sendPostedEvents(None, main_module.QEvent.Type.DeferredDelete)
+    assert not any(isValid(menu) for menu, _ in opened)  # each menu goes once it has closed
+    window.hide()
 
 
 def test_clicking_the_dots_opens_the_menu_and_not_the_meeting(window, tmp_path, monkeypatch, qapp):
@@ -128,7 +192,7 @@ def test_clicking_the_dots_opens_the_menu_and_not_the_meeting(window, tmp_path, 
     qapp.processEvents()
 
     QTest.mouseClick(window._list.viewport(), main_module.Qt.MouseButton.LeftButton, pos=_more_centre(window, row))
-    assert opened == [["Delete meeting…"]]
+    assert opened == [["Show in folder", "", "Delete meeting…"]]
     assert clicked == [] and window._list.currentRow() == -1  # the meeting was not selected or opened
     assert window._delegate.menu_row == -1  # the button is not left lit once the menu closes
 
@@ -234,6 +298,34 @@ def test_the_voices_from_a_meeting_are_offered_and_kept_unless_ticked(window, tm
     assert window.delete_meeting(meeting_id)
     assert answers["asked"][-1][1] == ["Alex", "Priya"]
     assert len(window.db.voiceprints()) == 2  # kept
+
+
+def test_a_meeting_restored_from_the_recycle_bin_comes_back_to_the_list(tmp_path):
+    from app.ui.main_window import restore_returned_meetings
+
+    meetings = tmp_path / "meetings"
+    processed = meetings / "2026-12-01_093000"
+    recorded = meetings / "2026-12-02_141500"
+    known = meetings / "2026-12-03_100000"
+    other = meetings / "not-a-meeting"
+    for folder in (processed, recorded, known, other):
+        folder.mkdir(parents=True)
+    (processed / "meeting.json").write_text('{"mode": "board-room", "started_at": "2026-12-01T09:30:00+11:00"}', encoding="utf-8")
+    (processed / "transcript.json").write_text("{}", encoding="utf-8")
+    (recorded / "meeting.json").write_text("{}", encoding="utf-8")  # nothing in it: the folder's name says when
+    (known / "meeting.json").write_text("{}", encoding="utf-8")
+    db = Database(tmp_path / "app.db")
+    db.add_meeting(known, "2026-12-03T10:00:00+11:00", "own-laptop", "done")
+
+    assert sorted(restore_returned_meetings(db, meetings)) == [str(processed), str(recorded)]
+    found = {Path(m.folder).name: m for m in db.meetings()}
+    assert set(found) == {processed.name, recorded.name, known.name}
+    assert (found[processed.name].status, found[processed.name].mode) == ("done", "board-room")
+    assert found[processed.name].started_at == "2026-12-01T09:30:00+11:00"
+    assert found[recorded.name].status == "recorded" and found[recorded.name].started_at.startswith("2026-12-02T14:15:00")
+    assert restore_returned_meetings(db, meetings) == []  # once back, it is in the list like any other
+    assert restore_returned_meetings(db, tmp_path / "nowhere") == []
+    db.close()
 
 
 def test_ticking_the_box_forgets_only_that_meetings_voices(tmp_path):

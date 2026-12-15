@@ -35,7 +35,7 @@ The first time, it asks for your name. That name is used for everything you say 
 When you close the window, Afterword keeps running in the notification area, by the clock. It still notices Teams meetings, and a recording or processing carries on.
 
 - Click its icon to open the window again. Starting Afterword from its shortcut does the same: it never opens twice.
-- Right-click the icon for **Start recording…** (or **Stop recording**) and **Quit Afterword**. Quitting asks first if a meeting is still being recorded or processed.
+- Right-click the icon for **Start recording** (or **Stop recording**) and **Quit Afterword**. Quitting asks first if a meeting is still being recorded or processed.
 - While it records, the icon has a red light in its corner.
 - When a transcript is ready and the window is closed, a note appears by the clock. Click it to open the transcript.
 
@@ -103,7 +103,11 @@ Then, in Afterword, open **Settings**. Under **Microsoft 365 (optional)**, paste
 
 The app works through the recording by itself. This takes up to half as long as the meeting did, so an hour-long meeting needs up to half an hour. You can keep using the laptop, and you can record another meeting or check an earlier transcript in the meantime.
 
-A **Processing** panel under the list of meetings shows which step it is on and which meetings are waiting. Click the meeting in the list to see every step: each is ticked when done, with the time it took, and the step under way has a bar. Where the app can count the work, such as turning speech into text, the bar fills and shows how many parts are done. The transcript opens when it is ready.
+A **Processing** panel under the list of meetings shows which step it is on and which meetings are waiting. Click the meeting in the list to see every step: each is ticked when done, with the time it took, and the step under way has a bar. Where the app can count the work, such as turning speech into text, the bar fills and shows how many parts are done. The transcript opens when it is ready if you are still on that meeting's page or on the Record page; otherwise the list shows it as ready, and you open it when you like.
+
+To stop, click **Stop** on the panel, or **Stop processing** on the meeting's page, and confirm. The recording is kept, and the meeting shows as not processed yet, so you can process it later. A meeting only waiting its turn has **Remove from the queue** instead.
+
+If processing fails, the meeting's page says why and has a **Try again** button. If the window is closed at the time, a note by the clock says so; click it to see why.
 
 ![The transcript screen](images/transcript.png)
 
@@ -221,15 +225,15 @@ The list shows your meetings newest first, in groups: this week, last week, earl
 - **The calendar** marks each day that has a meeting with a dot. Click a day, **This week** or the month's name to show only those meetings. In a wide window the calendar sits left of the list; in a narrower one, the calendar button beside the search opens it.
 - **Today** and the two arrows over the list step through the dates. The arrows go a day, a week or a month earlier or later, whichever is showing, and **Today** comes back to now. With no dates picked, they start at this week.
 - The dates showing, and how many meetings match, are named over the list: "7 – 13 Dec · 4". Click that, or **Show all**, to see every meeting again.
-- Under the calendar, untick a kind of meeting to hide it, or tick **Only those needing attention** to see only the meetings that are not processed.
+- Under the calendar, untick a kind of meeting to hide it, or tick **Only those needing attention** to see only the meetings that are not processed. While some are hidden this way, **Filtered · Show all** over the list shows them all again.
 
 Click a processed meeting to see who spoke and its summary. Double-click it, or click **Open transcript**, for the transcript.
 
 ## Delete a meeting
 
-Click the **⋯** at the right of the meeting in the list and choose **Delete meeting…**, or select the meeting and press the Delete key. After you confirm, its recording, transcript and exported files go to the Recycle Bin, so you can still restore them until the Recycle Bin is emptied.
+Click the **⋯** at the right of the meeting in the list (or right-click the meeting, or select it and press the Menu key or Shift+F10) and choose **Delete meeting…**, or select the meeting and press the Delete key. The same menu has **Open transcript**, **Process again…** and **Show in folder** where they apply. After you confirm, its recording, transcript and exported files go to the Recycle Bin, so you can still restore them until the Recycle Bin is emptied. A meeting restored from the Recycle Bin is back in the list the next time Afterword starts.
 
-If voices were learned from that meeting, the confirmation names those people and offers to forget their voices too. Left unticked, they are still named automatically in later meetings. A meeting that is being recorded or processed cannot be deleted until that has finished.
+If voices were learned from that meeting, the confirmation names those people and offers to forget their voices too. Left unticked, they are still named automatically in later meetings. A meeting that is being recorded or processed cannot be deleted until that has finished, or until you stop processing it.
 
 ## Settings
 
@@ -282,7 +286,7 @@ Updating on a Mac is the same, with `install.command` in step 4.
 
 ## Light or dark, and small windows
 
-- **Dark** (or **Light**) near the bottom of the bar down the left edge switches the look. The app starts with whatever your computer is set to, and remembers your choice.
+- **Look** near the bottom of the bar down the left edge offers **Match Windows**, **Light** and **Dark**. The app starts by matching Windows, and follows it when Windows changes, until you pick Light or Dark; it remembers your choice.
 - The window can be made as small as you like. When it is narrow, the list of meetings and the screen you picked take turns: click **Meetings** in the bar down the left edge to go back to the list. Buttons wrap onto a second line, and the panel of voices moves under the transcript.
 
 ## Where your files are
@@ -304,7 +308,7 @@ Each meeting has its own folder under `meetings`. To delete a meeting, use **Del
 | Your microphone is not in the list | Plug it in, then open **New recording** again: the list is read afresh each time, and when recording starts. If it is still missing, quit the app (right-click its icon by the clock, **Quit Afterword**) and start it again. |
 | Remote people's words also appear under your name | The microphone is picking up the laptop speakers. The app removes most of this, but a headset avoids it. |
 | One person shows up as two or three voices | Click **Accept all suggestions** if the extra voices are flagged "Sounds like …?". Otherwise click **Same person as…** on one of them, or click **Process again** and enter the number of speakers. |
-| "Processing failed" | The recording is kept. Click the meeting in the list to try again. |
+| "Processing failed" | The recording is kept. Pick the meeting in the list: its page says why, and **Try again** processes it again. |
 | **Install update from file…** says the file is not an Afterword update, or does not match its checksum file | Ask for the zip again: it may have been cut short or changed on the way. Choose the `Afterword-<version>.zip` file itself, not a folder unzipped from it. |
 | An update did not work | Afterword put the version you had back, so it works as before. The message names a log file; send it to whoever supports the app. To update anyway, follow [Updating by hand](#updating-by-hand). |
 | A summary or word check says it could not reach the service | Check the internet connection. On an office network, ask IT to allow the service's address: `api.anthropic.com`, `api.openai.com` or `api.x.ai`. A meeting waiting for automatic work is tried again by itself. |

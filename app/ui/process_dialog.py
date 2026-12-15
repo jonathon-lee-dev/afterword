@@ -44,8 +44,10 @@ class ProcessDialog(QDialog):
         busy: bool = False,
         count_prompt: tuple[str, str] | None = None,
         count: int | None = None,
+        server: bool = False,
         parent: QWidget | None = None,
     ):
+        """`server`: Settings send meetings to the processing server (remote.use_server), so it is done there."""
         super().__init__(parent)
         self.setObjectName("process")
         self.setWindowTitle("Process again" if again else "Process this meeting")
@@ -57,6 +59,11 @@ class ProcessDialog(QDialog):
             what = (
                 "Processing again replaces this transcript, including your corrections and the names you gave. "
                 "The recording is kept."
+            )
+        elif server:
+            what = (
+                "This recording has no transcript yet. Processing turns it into one, on your organisation's "
+                "processing server. The recording stays on this laptop too."
             )
         else:
             what = "This recording has no transcript yet. Processing turns it into one, on this laptop."
@@ -126,4 +133,7 @@ class ProcessDialog(QDialog):
 def ask_to_process(parent: QWidget | None, folder: str | Path, **options) -> tuple[bool, str]:
     """Show the dialog. Returns (process it, what was typed for the number of people, if that was asked)."""
     dialog = ProcessDialog(folder, parent=parent, **options)
-    return dialog.exec() == QDialog.DialogCode.Accepted, dialog.count_text()
+    try:
+        return dialog.exec() == QDialog.DialogCode.Accepted, dialog.count_text()
+    finally:
+        dialog.deleteLater()  # one is made for each question: none is kept with the window

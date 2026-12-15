@@ -15,8 +15,19 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import QDate, QPoint, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QFont, QGuiApplication, QPainter, QTextCharFormat
-from PySide6.QtWidgets import QCalendarWidget, QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtGui import QContextMenuEvent, QFont, QGuiApplication, QPainter, QTextCharFormat
+from PySide6.QtWidgets import (
+    QCalendarWidget,
+    QCheckBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QPushButton,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from app.store.db import Meeting
 from app.store.paths import MEETING_JSON
@@ -460,3 +471,42 @@ class CalendarPane(QFrame):
 
     def filtering(self) -> bool:
         return bool(self.hidden_kinds()) or self.attention_only()
+
+    def clear_filters(self) -> None:
+        """Show every kind of meeting again, not only those needing attention: one filters_changed for it all."""
+        for box in (*self.kinds.values(), self.attention):
+            box.blockSignals(True)
+        try:
+            for box in self.kinds.values():
+                box.setChecked(True)
+            self.attention.setChecked(False)
+        finally:
+            for box in (*self.kinds.values(), self.attention):
+                box.blockSignals(False)
+        self.filters_changed.emit()
+
+
+class MeetingList(QListWidget):
+    """The list itself. As QListWidget, and it says when the keyboard moved to another row
+    (`moved_by_keys`), so the window can show that meeting as a click would, and asks for a meeting's
+    menu with the right mouse button, the Menu key or Shift+F10 (`menu_asked`: the row, and where to open
+    it on the screen; no position when asked from the keyboard, so it opens by the row's "⋯" button)."""
+
+    moved_by_keys = Signal()
+    menu_asked = Signal(int, object)
+
+    def keyPressEvent(self, event) -> None:
+        before = self.currentRow()
+        super().keyPressEvent(event)
+        if self.currentRow() not in (before, -1):
+            self.moved_by_keys.emit()
+
+    def contextMenuEvent(self, event) -> None:
+        if event.reason() == QContextMenuEvent.Reason.Mouse:
+            item = self.itemAt(event.pos())
+            where = event.globalPos()
+        else:
+            item, where = self.currentItem(), None
+        if item is not None:
+            self.menu_asked.emit(self.row(item), where)
+        event.accept()

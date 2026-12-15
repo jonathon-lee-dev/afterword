@@ -52,6 +52,7 @@ from app import corrections, summary
 from app.export.txt import hhmmss
 from app.pipeline.flags import CROSSTALK, LOW_CONFIDENCE, SPEAKER_DOUBT, SUGGESTED_WORDS
 from app.store.db import Database
+from app.store.paths import meeting_folder_time
 from app.store.transcript import MeetingTranscript
 
 from . import plain_tip, teams_naming, theme
@@ -182,7 +183,7 @@ def meeting_title(meeting: dict, folder: Path) -> tuple[str, str]:
         started = datetime.fromisoformat(meeting.get("started_at"))
     except (TypeError, ValueError):
         try:
-            started = datetime.strptime(folder.name, "%Y-%m-%d_%H%M%S")  # a meeting's folder is named for its start
+            started = meeting_folder_time(folder.name)  # a meeting's folder is named for its start
         except ValueError:
             pass
     when = started.strftime("%a %d %b %Y, %H:%M") if started else folder.name

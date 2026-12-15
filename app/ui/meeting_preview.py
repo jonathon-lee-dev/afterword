@@ -130,9 +130,11 @@ class _Chip(QFrame):
 
 
 class MeetingPreview(QWidget):
-    """The reading pane. `open_transcript` asks the window to open the meeting's transcript."""
+    """The reading pane. `open_transcript` asks the window to open the meeting's transcript; `try_again`
+    to process it again, after processing it again failed."""
 
     open_transcript = Signal(str)
+    try_again = Signal(str)
 
     def __init__(self, db, service: AIService, parent: QWidget | None = None):
         super().__init__(parent)
@@ -170,6 +172,21 @@ class MeetingPreview(QWidget):
         top.addWidget(self.summarise_button, 0, Qt.AlignmentFlag.AlignTop)
         top.addWidget(self.open_button, 0, Qt.AlignmentFlag.AlignTop)
 
+        # Processing it again failed: why, in the words kept with the meeting, and a way to try again.
+        # The transcript from before is still there, so the rest of the page is as it was.
+        self.failure = note("")
+        theme.restyle(self.failure, role="warn")
+        self.failure.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.try_again_button = QPushButton("Try again")
+        self.try_again_button.setProperty("small", "true")
+        self.try_again_button.clicked.connect(self._try_again)
+        self._failure_box = QWidget()
+        failure_row = QHBoxLayout(self._failure_box)
+        failure_row.setContentsMargins(0, 0, 0, 0)
+        failure_row.setSpacing(10)
+        failure_row.addWidget(self.failure, 1)
+        failure_row.addWidget(self.try_again_button, 0, Qt.AlignmentFlag.AlignTop)
+        self._failure_box.hide()
         self._people_box = QWidget()
         self._people = FlowLayout(self._people_box, spacing=6)
         self.status = note("")
@@ -180,6 +197,7 @@ class MeetingPreview(QWidget):
         column = QVBoxLayout(body)
         column.setContentsMargins(24, 18, 24, 24)
         column.setSpacing(14)
+        column.addWidget(self._failure_box)
         column.addWidget(self._people_box)
         column.addLayout(self._grid)
         column.addWidget(self.status)
@@ -202,11 +220,14 @@ class MeetingPreview(QWidget):
 
     # Showing a meeting
 
-    def show_meeting(self, folder: str, title: str, details: str) -> None:
-        """Show this meeting: `title` is its subject or date, `details` the line under it."""
+    def show_meeting(self, folder: str, title: str, details: str, failure: str | None = None) -> None:
+        """Show this meeting: `title` is its subject or date, `details` the line under it, and `failure`
+        why processing it again failed, if it did."""
         self.folder = str(folder)
         self.title.setText(title)
         self.details.setText(details)
+        self.failure.setText(failure or "")
+        self._failure_box.setVisible(bool(failure))
         self._transcript = MeetingTranscript(Path(folder)) if (Path(folder) / TRANSCRIPT_JSON).is_file() else None
         self._show_people()
         self.refresh()
@@ -320,6 +341,10 @@ class MeetingPreview(QWidget):
     def _open(self) -> None:
         if self.folder:
             self.open_transcript.emit(self.folder)
+
+    def _try_again(self) -> None:
+        if self.folder:
+            self.try_again.emit(self.folder)
 
     def summarise(self) -> None:
         if self.folder and self._transcript is not None:

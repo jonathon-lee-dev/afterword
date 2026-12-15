@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.store.db import Database
+from app.store.paths import meeting_folder_time
 from app.store.transcript import MeetingTranscript
 
 from .widgets import FlowLayout, fit_to_screen
@@ -39,7 +40,7 @@ def file_stem(transcript: MeetingTranscript) -> str:
         started = datetime.fromisoformat(transcript.meeting.get("started_at"))
     except (TypeError, ValueError):
         try:
-            started = datetime.strptime(transcript.folder.name, "%Y-%m-%d_%H%M%S")
+            started = meeting_folder_time(transcript.folder.name)
         except ValueError:
             pass
     return f"Transcript {started:%Y-%m-%d %H%M}" if started else f"Transcript {transcript.folder.name}"
