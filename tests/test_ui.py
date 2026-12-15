@@ -1605,11 +1605,42 @@ def test_a_narrow_window_shows_the_sidebar_and_the_view_in_turn(window, qapp, tm
     assert window._side.isVisible() and not window._content.isVisible()
     window.open_transcript(str(_meeting_folder(tmp_path, window.db.owner().id)))
     assert window._content.isVisible() and not window._side.isVisible()
+    window._rail.people.click()  # the list of people first, in the sidebar's place
+    assert window._stack.currentWidget() is window.people_view
+    assert window._side.isVisible() and not window._content.isVisible()
+    assert window.people_view.side_panel.isVisible() and window._rail.people.isChecked()
+    page = window.people_view
+    page._list.itemClicked.emit(page._list.item(0))  # picking someone brings their profile in front
+    assert window._content.isVisible() and not window._side.isVisible()
     window._rail.people.click()
-    assert window._stack.currentWidget() is window.people_view and window._content.isVisible()
+    assert window._side.isVisible() and window.people_view.side_panel.isVisible()
+    window._rail.meetings.click()
+    assert window._side.isVisible() and window._list.isVisible() and not window.people_view.side_panel.isVisible()
     window.resize(1000, 700)
     qapp.processEvents()
     assert not window._rail.compact
+    window.hide()
+
+
+def test_on_people_the_sidebar_lists_the_people_and_a_meeting_they_were_in_opens(window, qapp, tmp_path):
+    folder = _meeting_folder(tmp_path, window.db.owner().id)
+    window.db.add_meeting(folder, "2026-12-01T10:00:00", "own-laptop", "done")
+    window.refresh_meetings()
+    window.show()
+    window.resize(1280, 800)
+    qapp.processEvents()
+    window._people.click()
+    page = window.people_view
+    # The same column, where the meetings were, with processing still at its foot.
+    assert window._side.isVisible() and page.side_panel.isVisible() and not window._list.isVisible()
+    assert page.side_panel.parent() is window._side_pages and window.processing_view.parent() is window._side
+    assert page._add.parent() is page.side_panel  # Add person is in the column, by the heading
+    page.select_person(window.db.owner().id)
+    rows = page._meeting_rows
+    assert len(rows) == 1 and rows[0].detail() == "Own device · spoke under 1 min"
+    rows[0].click()
+    assert window._stack.currentWidget() is window.meeting_preview and window._meeting(window._selected_id).folder == str(folder)
+    assert window._list.isVisible() and not page.side_panel.isVisible() and window._rail.meetings.isChecked()
     window.hide()
 
 
@@ -1672,17 +1703,16 @@ def test_people_never_cuts_off_a_card_with_large_text(large_text, window, qapp, 
     window._people.click()
     page = window.people_view
     page.select_person(window.db.person_named("Priya").id)
-    sides = set()
+    columns = set()
     for width in range(600, 2000, 40):
         window.resize(width, 800)
         _settle(qapp, 3)
-        sides.add((page._stacked, page._two_columns))
+        columns.add(page._two_columns)
         room, needed = page._scroll.viewport().width(), page._scroll.widget().minimumSizeHint().width()
-        if page._stacked:  # nothing narrower to change to: what does not fit scrolls into view
+        if needed > room:  # one column, with nothing narrower to change to: what does not fit scrolls into view
+            assert not page._two_columns, f"at {width} px two columns need {needed} px of {room}"
             assert page._scroll.horizontalScrollBar().maximum() >= needed - room
-        else:
-            assert needed <= room, f"at {width} px the cards need {needed} px of {room}"
-    assert sides == {(True, False), (False, False), (False, True)}  # it still uses every arrangement
+    assert columns == {False, True}  # it still uses both arrangements
     window.hide()
 
 
