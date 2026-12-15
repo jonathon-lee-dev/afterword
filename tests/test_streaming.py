@@ -15,6 +15,9 @@ class _Stream:
         self.samples = 0
         self.decoded = 0
 
+    def input_finished(self):
+        pass
+
 
 class _Recognizer:
     """Says one word per second of sound it is given, stamped at the half second; an endpoint every 3 s."""
@@ -153,3 +156,32 @@ def test_early_drafts_show_the_stream_s_words_until_stopped(tmp_path):
     early.stop()
     turns = pieces.load_draft(tmp_path)
     assert [(t["track"], t["speaker"], t["text"]) for t in turns] == [("mic", live._OWNER, "Hello there.")]
+
+
+def test_a_quiet_track_is_not_read_until_it_is_louder_and_then_begins_again_warm(monkeypatch):
+    monkeypatch.setattr(streaming, "GATE", True)
+    monkeypatch.setattr(streaming, "GATE_WARM_SECONDS", 1.0)
+    track, recognizer = _track()
+    track.feed(np.full(RATE, 0.1, dtype=np.float32))  # one second of sound: a word at 0.5 s
+    track.work()
+    for _ in range(4):  # four seconds of near silence, a tenth of a second at a time
+        track.feed(np.full(RATE // 10, 0.0001, dtype=np.float32))
+        track.work()
+    track.feed(np.full(3 * RATE, 0.0001, dtype=np.float32))
+    track.work()
+    assert track._paused
+    decoded = recognizer.created
+    track.feed(np.full(RATE, 0.1, dtype=np.float32))  # louder again at 4.4 s
+    track.work()
+    assert not track._paused and recognizer.created == decoded + 1  # begun again, warm
+    # The fake gives a word a second: the first stream's two (1.4 s of sound and 0.8 s of padding), each once;
+    # the warm second's word is from before the restart, so it is left out.
+    assert [round(w.start, 1) for w in track.words_from(0.0)] == [0.5, 1.5]
+
+
+def test_a_space_on_its_own_starts_a_word_whose_letters_follow():
+    track, _ = _track()
+    result = SimpleNamespace(tokens=[" Hello", "\u2581", "th", "ere", "."], timestamps=[0.1, 0.5, 0.6, 0.7, 0.8])
+    words = track._words(result)
+    assert [w.text for w in words] == ["Hello", "there."]
+    assert round(words[1].start, 1) == 0.5

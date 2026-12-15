@@ -10,7 +10,9 @@ The model is NVIDIA's Nemotron Speech Streaming (English, 0.6B, 8-bit), as sherp
 in models/STREAMING_DIR. Without it, or without sherpa-onnx, the live notes use the quick draft.
 """
 
+import os
 import threading
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -23,12 +25,30 @@ STREAMING_DIR = "nemotron-speech-streaming-en-0.6b-560ms-int8"
 # A stream is begun again in the first pause of this long once it has heard this much, so its words stay
 # few, given the last few seconds of sound again first. One stream for a whole meeting gave the fewest
 # wrong words, but its punctuation fades; one begun again cold at every pause lost its first word or two.
-RESTART_SECONDS = 60.0
-RESTART_PAUSE_SECONDS = 1.0
-WARM_SECONDS = 4.0
+RESTART_SECONDS = 30.0
+RESTART_PAUSE_SECONDS = 2.0  # since the last word given, which comes about a second after it is said
+WARM_SECONDS = 3.0
+# Silence given to a stream before it ends, without which it keeps its last words.
+TAIL_SECONDS = 0.8
+
+# Processor threads for the model. It runs beside the speaker pass and the transcript's own engine, which
+# have the worker's threads (live.default_threads). With 3 the worker took 2.5-3.9 cores and the speaker
+# pass fell behind; with 1 a call's two tracks fell 6-20 s behind; 2 kept up with both (benchmarks).
+THREADS = 2
 
 # Sound this far behind (a slow or busy computer) is skipped: those words show later, from the transcript.
 MAX_BEHIND_SECONDS = 20.0
+
+# A track quiet for this long is not read until it is louder again; a stream is then begun again, warm,
+# from the last GATE_WARM_SECONDS. Quiet: every tenth of a second below GATE_RATIO times the track's
+# usual floor (the 20th percentile of the last GATE_FLOOR_SECONDS), or below GATE_MIN_RMS.
+GATE = os.environ.get("AFTERWORD_STREAMING_GATE", "0") == "1"
+GATE_AFTER_SECONDS = 2.0
+GATE_WARM_SECONDS = 1.5
+GATE_RATIO = 2.0
+GATE_MIN_RMS = 1e-4
+GATE_FLOOR_SECONDS = 30.0
+_FRAME = MODEL_SAMPLE_RATE // 10
 
 _FILES = ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")
 
@@ -115,6 +135,11 @@ class StreamingTrack:
         self._current: list[Word] = []  # words of the stream in progress
         self._keep_from = 0.0  # its words before this were given by the stream before it
         self._recent = np.zeros(0, dtype=np.float32)  # the last WARM_SECONDS of sound
+        self._levels: deque = deque(maxlen=int(GATE_FLOOR_SECONDS * 10))  # each tenth of a second's level
+        self._quiet_for = 0.0
+        self._unmeasured = np.zeros(0, dtype=np.float32)  # the samples since the last whole tenth of a second
+        self._paused = False  # quiet: not being read (GATE)
+        self._finished = False  # the stream has been told its sound is over (_finish_stream)
         self._heard_sound = False
         # The same interface as live.QuickNotes, for the tracks.
         self.own_thread = True
@@ -146,12 +171,40 @@ class StreamingTrack:
             self._new_stream(np.zeros(0, dtype=np.float32))  # skipped: the transcript proper has these words
             return True
         self._recent = np.concatenate([self._recent, samples])[-int(WARM_SECONDS * MODEL_SAMPLE_RATE) :]
+        if GATE and self._quiet(samples):
+            if not self._paused:
+                self._finish_stream()
+                self._done += self._current
+                self._current = []
+                self._paused = True
+            return True
+        if self._paused:
+            self._paused = False
+            self._new_stream(self._recent[-int(GATE_WARM_SECONDS * MODEL_SAMPLE_RATE) :])
+            return True  # the warm sound ends with these samples
         self._decode(samples)
         heard_to = self._fed / MODEL_SAMPLE_RATE
         last = self._current[-1].end if self._current else self._offset
         if heard_to - self._offset >= RESTART_SECONDS and heard_to - last >= RESTART_PAUSE_SECONDS:
             self._new_stream(self._recent)
         return True
+
+    def _quiet(self, samples: np.ndarray) -> bool:
+        """Whether the track has been quiet for GATE_AFTER_SECONDS, these samples included."""
+        samples = np.concatenate([self._unmeasured, samples])  # blocks come in all sizes
+        frames = len(samples) // _FRAME
+        self._unmeasured = samples[frames * _FRAME :]
+        if frames == 0:
+            return self._quiet_for >= GATE_AFTER_SECONDS
+        levels = np.sqrt(np.mean(samples[: frames * _FRAME].reshape(frames, _FRAME) ** 2, axis=1))
+        self._levels.extend(levels.tolist())
+        floor = float(np.percentile(self._levels, 20))
+        loud = np.flatnonzero(levels >= max(GATE_RATIO * floor, GATE_MIN_RMS))
+        if len(loud):
+            self._quiet_for = (frames - 1 - loud[-1]) / 10
+            return False
+        self._quiet_for += frames / 10
+        return self._quiet_for >= GATE_AFTER_SECONDS
 
     def _decode(self, samples: np.ndarray) -> None:
         recognizer, stream = self._recognizer, self._stream
@@ -160,12 +213,26 @@ class StreamingTrack:
             recognizer.decode_stream(stream)
         self._current = [w for w in self._words(recognizer.get_result_all(stream)) if w.start >= self._keep_from]
 
+    def _finish_stream(self) -> None:
+        """Have the stream read the sound it still holds, less than a chunk, for the words in it. Once."""
+        if self._finished:
+            return
+        self._finished = True
+        recognizer, stream = self._recognizer, self._stream
+        stream.accept_waveform(MODEL_SAMPLE_RATE, np.zeros(int(TAIL_SECONDS * MODEL_SAMPLE_RATE), dtype=np.float32))
+        stream.input_finished()
+        while recognizer.is_ready(stream):
+            recognizer.decode_stream(stream)
+        self._current = [w for w in self._words(recognizer.get_result_all(stream)) if w.start >= self._keep_from]
+
     def _new_stream(self, warm: np.ndarray) -> None:
         """Begin a stream again from here, first given `warm`, the sound just before, whose words the stream
         before has already given. Begun cold, with no sound before, a stream loses its first word or two."""
+        self._finish_stream()
         self._done += self._current
         self._current = []
         self._stream = self._recognizer.create_stream()
+        self._finished = False
         self._offset = (self._fed - len(warm)) / MODEL_SAMPLE_RATE
         self._keep_from = self._fed / MODEL_SAMPLE_RATE - 0.1
         if len(warm):
@@ -176,13 +243,12 @@ class StreamingTrack:
         for token, stamp in zip(result.tokens, result.timestamps):
             at = self._offset + float(stamp)
             if token.startswith((" ", "▁")) or not words:
-                text = token.replace("▁", " ").strip()
-                if text:
-                    words.append(Word(text, at, at + 0.08))
+                # A new word; the token may be the space alone, the word's letters coming in the next ones.
+                words.append(Word(token.replace("▁", " ").strip(), at, at + 0.08))
                 continue
             words[-1].text += token
             words[-1].end = at + 0.08
-        return words
+        return [word for word in words if word.text]
 
     def close(self, wait: float = 0.0) -> None:  # the model's thread is closed with the model
         pass

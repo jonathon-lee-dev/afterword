@@ -662,7 +662,7 @@ def follow(
     names = list(rates)
     # The live notes' streaming model is loaded first and hears the sound straight from the pipe, so the
     # first words show within seconds, while the other models load (about ten seconds more).
-    streaming = _streaming_model(models_dir, threads) if live_words == "streaming" else None
+    streaming = _streaming_model(models_dir) if live_words == "streaming" else None
     streams: dict = {}
     early = None
     if streaming is not None:
@@ -863,12 +863,12 @@ def finish(folder: Path, command: dict, models_dir: Path, loaded: Loaded, report
     return 0
 
 
-def _streaming_model(models_dir: Path, threads: int):
+def _streaming_model(models_dir: Path):
     """The live notes' streaming model (streaming.StreamingModel), or None: the quick draft then fills the notes."""
-    from .streaming import StreamingModel
+    from .streaming import THREADS, StreamingModel
 
     try:
-        return StreamingModel(models_dir, threads)
+        return StreamingModel(models_dir, int(os.environ.get("AFTERWORD_STREAMING_THREADS") or THREADS))
     except Exception:  # noqa: BLE001 - the quick draft does the job instead
         return None
 
