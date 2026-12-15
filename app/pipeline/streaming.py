@@ -126,6 +126,8 @@ class StreamingModel:
     def close(self, wait: float = 5.0) -> None:
         with self._lock:
             self._closed = True
+            for track in self._threads:
+                track.stopping = True  # the meeting's processing should not wait for sound nobody will read
             self._lock.notify_all()
             threads = list(self._threads.values())
         for thread in threads:
@@ -155,6 +157,7 @@ class StreamingTrack:
         self._unmeasured = np.zeros(0, dtype=np.float32)  # the samples since the last whole tenth of a second
         self._paused = False  # quiet: not being read (GATE)
         self._finished = False  # the stream has been told its sound is over (_finish_stream)
+        self.stopping = False  # the live notes are over: what is still waiting is left (StreamingModel.close)
         self._heard_sound = False
         # The same interface as live.QuickNotes, for the tracks.
         self.own_thread = True
@@ -229,13 +232,13 @@ class StreamingTrack:
     def _decode(self, samples: np.ndarray) -> None:
         recognizer, stream = self._recognizer, self._stream
         stream.accept_waveform(MODEL_SAMPLE_RATE, samples)
-        while recognizer.is_ready(stream):
+        while not self.stopping and recognizer.is_ready(stream):  # a chunk at a time: stopping waits for one
             recognizer.decode_stream(stream)
         self._current = [w for w in self._words(recognizer.get_result_all(stream)) if w.start >= self._keep_from]
 
     def _finish_stream(self) -> None:
         """Have the stream read the sound it still holds, less than a chunk, for the words in it. Once."""
-        if self._finished:
+        if self._finished or self.stopping:
             return
         self._finished = True
         recognizer, stream = self._recognizer, self._stream
