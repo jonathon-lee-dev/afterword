@@ -1,6 +1,7 @@
 """Process one meeting folder into transcript files (plan.md sections 7 and 11)."""
 
 import json
+import sys
 import threading
 import time
 from collections import Counter
@@ -531,10 +532,20 @@ def run(
         folder / EMBEDDINGS_NPZ,
         **{ids[track, label]: found.embedding for track in prints for label, found in prints[track].items() if (track, label) in ids},
     )
-    header = header_lines(meeting, transcript, folder)
-    write_txt(transcript, folder / EXPORT_DIR / EXPORT_TXT, header)
-    write_docx(transcript, folder / EXPORT_DIR / EXPORT_DOCX, header)
+    write_exports(transcript, meeting, folder)
     return transcript
+
+
+def write_exports(transcript: dict, meeting: dict, folder: Path) -> None:
+    """The text and Word copies in the meeting's export folder. They are copies for convenience, written once
+    the transcript itself is saved: one that cannot be written (the old copy open in Word, which locks it)
+    must not turn a finished meeting into a failed one."""
+    header = header_lines(meeting, transcript, folder)
+    for write, name in ((write_txt, EXPORT_TXT), (write_docx, EXPORT_DOCX)):
+        try:
+            write(transcript, folder / EXPORT_DIR / name, header)
+        except (OSError, ValueError) as error:
+            print(f"Could not write {name} ({error}); the transcript itself is saved.", file=sys.stderr, flush=True)
 
 
 def _counter(progress: Progress, stage: str, track: str) -> Callable[[int, int], None]:

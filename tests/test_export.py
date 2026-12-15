@@ -2,6 +2,8 @@ from docx import Document
 
 from app.export.docx import write_docx
 from app.export.txt import header_lines, render_txt
+from app.pipeline import run as run_module
+from app.store.paths import EXPORT_DIR, EXPORT_TXT
 
 TRANSCRIPT = {
     "speakers": [{"id": "S1", "name": "Alex"}, {"id": "S2", "name": None}],
@@ -46,3 +48,23 @@ def test_the_heading_says_when_the_meeting_was_and_how_long_it_lasted(tmp_path):
     assert header_lines({}, said, folder) == [
         "Meeting transcript", "Date: Monday 30 November 2026, 14:15", "Length: 25 minutes", "Speakers: Helen"]
     assert header_lines({}, {"speakers": [], "turns": []}) == ["Meeting transcript"]
+
+
+def test_characters_word_cannot_hold_do_not_stop_the_export(tmp_path):
+    """A name pasted from elsewhere can carry a vertical tab or a form feed; python-docx refuses those."""
+    odd = {"speakers": [{"id": "S1", "name": "Priya\x0bNair"}], "turns": [{"start": 0.0, "speaker": "S1", "text": "Hello\x0cthere"}]}
+    path = tmp_path / "transcript.docx"
+    write_docx(odd, path, ["Meeting transcript", "Speakers: Priya\x0bNair"])
+    assert [p.text for p in Document(str(path)).paragraphs][-1] == "[00:00:00] Priya Nair: Hello there"
+
+
+def test_a_copy_that_cannot_be_written_does_not_fail_the_meeting(tmp_path, monkeypatch, capsys):
+    """The old Word copy is open in Word, which locks it: the text copy is still written, and nothing is raised."""
+
+    def locked(transcript, path, header):
+        raise PermissionError(13, "The file is open in another program", str(path))
+
+    monkeypatch.setattr(run_module, "write_docx", locked)
+    run_module.write_exports(TRANSCRIPT, {"duration": 3730.0}, tmp_path)
+    assert (tmp_path / EXPORT_DIR / EXPORT_TXT).read_text(encoding="utf-8").endswith("Yes, loud and clear.\n")
+    assert "transcript itself is saved" in capsys.readouterr().err
