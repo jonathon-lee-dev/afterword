@@ -246,3 +246,96 @@ def test_a_teams_voice_that_sounds_like_the_person_is_kept(folder, db):
 def test_a_guests_teams_name_is_given_but_their_voice_is_not_kept(folder, db):
     MeetingTranscript(folder).name_from_teams([_teams("S2", "Priya Shah (Guest)")], db, meeting_id=7)
     assert _reload(folder).speaker("S2")["name"] == "Priya Shah (Guest)" and db.meeting_voices(7) == []
+
+
+# Splitting a line and merging two voices
+
+
+def test_a_line_splits_in_two_at_a_word(folder):
+    transcript = MeetingTranscript(folder)
+    transcript.split(1, 2)  # "Yes loud | in clear."
+    first, second = _reload(folder).turns[1:3]
+    assert (first["text"], first["start"], first["end"]) == ("Yes loud", 5, 7)
+    assert (second["text"], second["start"], second["end"]) == ("in clear.", 7, 9)
+    assert first["speaker"] == second["speaker"] == "S2" and first["track"] == second["track"] == "system"
+    assert [w["w"] for w in second["words"]] == ["in", "clear."]
+    assert len(_reload(folder).turns) == 5
+
+
+def test_each_half_keeps_only_its_own_doubts_and_corrections(folder):
+    data = json.loads((folder / "transcript.json").read_text(encoding="utf-8"))
+    turn = data["turns"][1]
+    turn["words"][3]["conf"] = 0.3  # "clear." was unsure
+    turn["suggested_words"] = [{"wrong": "loud in", "right": "loud and"}, {"wrong": "clear", "right": "clean"}]
+    turn["flags"] = ["low-confidence", "suggested-words", "crosstalk"]
+    (folder / "transcript.json").write_text(json.dumps(data), encoding="utf-8")
+
+    MeetingTranscript(folder).split(1, 2)
+    first, second = _reload(folder).turns[1:3]
+    assert first["flags"] == ["crosstalk"] and "suggested_words" not in first  # "loud in" is cut in two
+    assert set(second["flags"]) == {"crosstalk", "suggested-words", "low-confidence"}
+    assert second["suggested_words"] == [{"wrong": "clear", "right": "clean"}]
+
+
+def test_a_line_whose_text_was_edited_splits_on_its_words_spread_over_its_time(folder):
+    data = json.loads((folder / "transcript.json").read_text(encoding="utf-8"))
+    data["turns"][2]["text"] = "All good here, thanks."  # words left as they were: three of them
+    (folder / "transcript.json").write_text(json.dumps(data), encoding="utf-8")
+    MeetingTranscript(folder).split(2, 2)
+    first, second = _reload(folder).turns[2:4]
+    assert (first["text"], second["text"]) == ("All good", "here, thanks.")
+    assert first["end"] == second["start"] == 11.5
+
+
+def test_a_line_cannot_split_before_its_first_word_or_after_its_last(folder):
+    transcript = MeetingTranscript(folder)
+    for at in (0, 4, -1):
+        with pytest.raises(ValueError):
+            transcript.split(1, at)
+    assert len(_reload(folder).turns) == 4
+
+
+def test_merging_two_unnamed_voices_keeps_the_one_with_more_speech(folder, db):
+    transcript = MeetingTranscript(folder)
+    transcript.merge_speakers("S2", "S3", db)
+    reloaded = _reload(folder)
+    assert [s["id"] for s in reloaded.speakers] == ["S1", "S2"]  # S2 spoke for 20 s, S3 for 1 s
+    assert [t["speaker"] for t in reloaded.turns] == ["S1", "S2", "S2", "S2"]
+    assert reloaded.speaker("S2")["voice_seconds"] == 21.0
+    assert reloaded.turns[2]["flags"] == [] and "suggested_speaker" not in reloaded.turns[2]  # the doubt was S2 or S3
+
+
+def test_the_merged_voice_takes_the_chosen_ones_name(folder, db):
+    transcript = MeetingTranscript(folder)
+    transcript.name_speaker("S3", "Priya", db)
+    transcript.merge_speakers("S2", "S3", db)  # S2's lines are Priya's; S2 had more speech, so it stays
+    reloaded = _reload(folder)
+    kept = reloaded.speaker("S2")
+    assert [s["id"] for s in reloaded.speakers] == ["S1", "S2"]
+    assert (kept["name"], kept["person_id"], kept["auto_named"]) == ("Priya", db.person_named("Priya").id, False)
+
+
+def test_merging_a_named_voice_into_an_unnamed_one_keeps_the_name(folder, db):
+    transcript = MeetingTranscript(folder)
+    transcript.name_speaker("S3", "Tom", db)
+    transcript.merge_speakers("S3", "S2", db)
+    kept = _reload(folder).speaker("S2")
+    assert kept["name"] == "Tom" and kept["voice_seconds"] == 21.0
+
+
+def test_a_voice_merged_into_another_person_takes_its_voiceprint_with_it(folder, db):
+    transcript = MeetingTranscript(folder)
+    transcript.name_speaker("S2", "Priya", db)  # 20 s: Priya's voiceprint is kept
+    transcript.name_speaker("S3", "Tom", db)
+    assert [v.name for v in db.voiceprints()] == ["Priya"]
+    transcript.merge_speakers("S2", "S3", db, None)  # it was Tom all along
+    assert [v.name for v in db.voiceprints()] == ["Tom"]
+    assert _reload(folder).speaker("S2")["name"] == "Tom"
+
+
+def test_only_two_voices_on_one_track_can_be_merged(folder, db):
+    transcript = MeetingTranscript(folder)
+    for pair in (("S1", "S2"), ("S2", "S2")):
+        with pytest.raises(ValueError):
+            transcript.merge_speakers(*pair, db)
+    assert len(_reload(folder).speakers) == 3

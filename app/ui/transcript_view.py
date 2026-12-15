@@ -52,6 +52,7 @@ from app.store.transcript import MeetingTranscript
 from . import plain_tip, teams_naming, theme
 from .badges import badge_width, draw_badge
 from .export_dialog import ExportDialog
+from .split_dialog import SplitDialog
 from .record_view import MODE_LABELS
 from .ai_service import WORDS, AIService
 from .summary_dialog import SummaryDialog
@@ -643,6 +644,7 @@ class TranscriptView(QWidget):
             ("stop", "Stop", self._player.stop, None),
             None,
             ("speaker", "Change speaker", self.change_speaker, None),
+            ("split", "Split line", self.split_line, None),
             ("delete", "Delete line", self.delete_line, "danger"),
         )
         flag_tools = (
@@ -681,6 +683,7 @@ class TranscriptView(QWidget):
             self._buttons[key].hide()  # until a transcript opens with the AI service switched on (_update_buttons)
         self._buttons["words"].setToolTip("Ask the AI service for corrections to misheard names and words, to accept or keep one by one")
         self._buttons["accept_words"].hide()  # only while there are suggested corrections
+        self._buttons["split"].setToolTip("Cut the selected line in two, where another voice starts in it")
 
         self._summary = QLabel()
         self._summary.setObjectName("summary")
@@ -1042,9 +1045,14 @@ class TranscriptView(QWidget):
                 save.setProperty("kind", "primary")
             save.clicked.connect(lambda _=False, s=speaker, box=name_box: self.name_speaker(s["id"], box.currentText()))
             layout.addWidget(name_box)
+            same = QPushButton("Same person as…")
+            same.setToolTip("This voice and another one here are the same person: put all their lines under one speaker")
+            same.setEnabled(bool(self._same_track_voices(speaker)))
+            same.clicked.connect(lambda _=False, s=speaker: self.merge_speaker(s["id"]))
             controls = FlowLayout()
             controls.addWidget(play)
             controls.addWidget(save)
+            controls.addWidget(same)
             layout.addLayout(controls)
             # The clip's sound as it plays, under the buttons so they stay put when it appears.
             trace = LevelTrace(_TRACE_COLOURS.get(speaker["track"], "wave_sys"), _TRACE_RANGE_DB, bars=TRACE_BARS)
@@ -1059,6 +1067,7 @@ class TranscriptView(QWidget):
         has_row = transcript is not None and 0 <= row < len(transcript.turns)
         for key in ("play", "speaker", "delete"):
             self._buttons[key].setEnabled(has_row)
+        self._buttons["split"].setEnabled(has_row and len(transcript.turns[row]["text"].split()) > 1)
         for key in ("again", "summary", "export"):
             self._buttons[key].setEnabled(transcript is not None)
         self._buttons["summary"].setVisible(self._ai is not None and summary.is_on(self._db))
@@ -1126,6 +1135,44 @@ class TranscriptView(QWidget):
         else:
             self._transcript.set_speaker(row, ids[labels.index(choice)])
         self.refresh()
+
+    def split_line(self) -> None:
+        """Cut the selected line in two at the word picked, then select the second part."""
+        row = self.current_row()
+        dialog = SplitDialog(self._transcript.turns[row]["text"], self)
+        if not dialog.exec():
+            return
+        self._player.stop()
+        self._transcript.split(row, dialog.at)
+        self.refresh()
+        self.select_row(row + 1)
+
+    def merge_speaker(self, speaker_id: str) -> None:
+        """This voice and another are the same person: put every line of it under the one picked."""
+        transcript = self._transcript
+        names = transcript.names()
+        speaker = transcript.speaker(speaker_id)
+        ids = self._same_track_voices(speaker)
+        if not ids:
+            return
+        labels = [names[i] for i in ids]
+        # The label stays fixed words: a name can come from Teams, and a dialog's label may read it as rich text.
+        choice, ok = QInputDialog.getItem(
+            self, f"Same person as {names[speaker_id]}",
+            "Pick the voice that is the same person as this one. All their lines go under one speaker.",
+            labels, 0, False,
+        )
+        if not ok or choice not in labels:
+            return
+        self._player.stop()
+        transcript.merge_speakers(speaker_id, ids[labels.index(choice)], self._db, self._meeting_id)
+        self.refresh()
+
+    def _same_track_voices(self, speaker: dict) -> list[str]:
+        """The other voices with lines on the same track: those this one can be merged with."""
+        spoken = {turn["speaker"] for turn in self._transcript.turns}
+        return [s["id"] for s in self._transcript.speakers
+                if s["id"] != speaker["id"] and s["track"] == speaker["track"] and s["id"] in spoken]
 
     def delete_line(self) -> None:
         row = self.current_row()

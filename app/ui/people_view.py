@@ -1346,6 +1346,7 @@ class PeopleView(QWidget):
             item = self._faces_flow.takeAt(0)
             if item.widget() is not None:
                 item.widget().deleteLater()
+        self._faces_flow.invalidate()
         # A voiceprint saved before clips were kept gets its clip from its meeting here, not only once its
         # person's profile has been opened, so everyone with a meeting still in the list can be heard.
         playable = {person.id: any(self._clip(voice) is not None for voice in self._db.person_voices(person.id)) for person in people}

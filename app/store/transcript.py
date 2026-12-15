@@ -25,6 +25,9 @@ from .paths import EMBEDDINGS_NPZ, EXPORT_DIR, EXPORT_DOCX, EXPORT_TXT, MEETING_
 # A Teams name the participant set themselves, or one from outside the organisation, carries one of these.
 _GUEST_MARKS = ("(guest)", "(external)", "(unverified)")
 
+# What a speaker's name is made of: who, whether the app or a person named them, and from what.
+_NAMING = ("person_id", "name", "auto_named", "named_from", "teams", "match")
+
 
 def teams_name_from_outside(name: str) -> bool:
     """A guest's or an outside participant's Teams name: they chose it, so it may be anyone's."""
@@ -160,6 +163,68 @@ class MeetingTranscript:
         turn.pop("suggested_speaker", None)
         self.save()
 
+    def split(self, index: int, at: int) -> None:
+        """Cut a line in two before its word number `at`, where a second voice starts in it, say. The two
+        halves keep the speaker and the flags; the second starts at its first word's time. Each keeps
+        the suggested corrections whose words it holds, and is unsure only if its own words are."""
+        turn = self.turns[index]
+        words = self._timed_words(turn)
+        if not 0 < at < len(words):
+            raise ValueError(f"a line of {len(words)} words cannot be split before word {at}")
+        halves = []
+        for part, start, end in ((words[:at], turn["start"], words[at - 1]["end"]), (words[at:], words[at]["start"], turn["end"])):
+            half = json.loads(json.dumps(turn))  # a copy all the way down: the halves share nothing
+            half.update(start=start, end=max(end, start), words=part, text=" ".join(word["w"] for word in part))
+            flags = [flag for flag in half.get("flags", []) if flag != LOW_CONFIDENCE]
+            if any(corrections.unsure(word, self.low_confidence_below()) for word in part) and LOW_CONFIDENCE in turn.get("flags", []):
+                flags.append(LOW_CONFIDENCE)
+            half["flags"] = flags
+            self._set_suggestions(half, [item for item in half.get("suggested_words") or [] if corrections.find(part, item["wrong"])])
+            halves.append(half)
+        self.turns[index:index + 1] = halves
+        self.save()
+
+    @staticmethod
+    def _timed_words(turn: dict) -> list[dict]:
+        """A line's words with their times. Each holds one word of the text; a line whose stored words
+        no longer match its text has the text's words spread evenly over its time."""
+        tokens = turn["text"].split()
+        words = turn.get("words") or []
+        if [word["w"] for word in words] == tokens:
+            return [dict(word) for word in words]
+        step = (turn["end"] - turn["start"]) / max(len(tokens), 1)
+        return [
+            {"w": w, "start": round(turn["start"] + i * step, 2), "end": round(turn["start"] + (i + 1) * step, 2), "conf": None}
+            for i, w in enumerate(tokens)
+        ]
+
+    def merge_speakers(self, speaker_id: str, into_id: str, db: Database, meeting_id: int | None = None) -> None:
+        """Two voices that are one person: every line of `speaker_id` goes to `into_id`, on the same track,
+        and `speaker_id` is gone. `into_id` keeps its name, or takes the other's when it has none. A voice
+        saved under another person's name moves to the person it was merged into.
+
+        Of the two, the voice with more speech is the one kept: its voiceprint and clip are the surer.
+        It then carries the name, as `into_id` would have."""
+        speaker, into = self.speaker(speaker_id), self.speaker(into_id)
+        if speaker is into or speaker["track"] != into["track"]:
+            raise ValueError("only two different voices on the same track can be merged")
+        if into.get("person_id") is not None and speaker.get("person_id") not in (None, into["person_id"]) and not speaker.get("auto_named"):
+            # Its voiceprint was kept under the wrong person when it was named: give it to the right one.
+            self._keep_voiceprint(dict(speaker, person_id=into["person_id"]), db, meeting_id)
+        named = into if into.get("name") else speaker  # whose name the one voice goes by
+        keep, drop = (speaker, into) if speaker.get("voice_seconds", 0.0) > into.get("voice_seconds", 0.0) else (into, speaker)
+        if named is not keep:
+            for key in _NAMING:
+                if key in named:
+                    keep[key] = named[key]
+                else:
+                    keep.pop(key, None)
+        if not keep.get("clip") and drop.get("clip"):
+            keep["clip"] = drop["clip"]
+        self._move_lines(drop, keep)
+        self._mark_same_person()
+        self.save()
+
     def delete(self, index: int) -> None:
         """Remove a line that is not speech at all (a ring tone heard as "Mm.", say).
 
@@ -236,6 +301,10 @@ class MeetingTranscript:
         into.update(name=speaker["name"], auto_named=False)
         into["flags"] = [flag for flag in into.get("flags", []) if flag != "same-person"]
         into.pop("match", None)
+        self._move_lines(speaker, into)
+
+    def _move_lines(self, speaker: dict, into: dict) -> None:
+        """Every line of `speaker`, and every suggestion of it, goes to `into`; `speaker` is dropped."""
         into["voice_seconds"] = into.get("voice_seconds", 0.0) + speaker.get("voice_seconds", 0.0)
         for turn in self.turns:
             if turn["speaker"] == speaker["id"]:
@@ -289,16 +358,20 @@ class MeetingTranscript:
                 self._keep_voiceprint(speaker, db, meeting_id)
             given.append(person.name)
         if given:
-            counts: dict[int, int] = {}
-            for speaker in self.speakers:
-                if speaker.get("person_id") is not None:
-                    counts[speaker["person_id"]] = counts.get(speaker["person_id"], 0) + 1
-            for speaker in self.speakers:
-                again = counts.get(speaker.get("person_id"), 0) > 1
-                flags = [flag for flag in speaker.get("flags", []) if flag != "same-person"]
-                speaker["flags"] = flags + ["same-person"] if again else flags
+            self._mark_same_person()
             self.save()
         return given
+
+    def _mark_same_person(self) -> None:
+        """Flag every voice that shares its person with another voice in this meeting, and no other."""
+        counts: dict[int, int] = {}
+        for speaker in self.speakers:
+            if speaker.get("person_id") is not None:
+                counts[speaker["person_id"]] = counts.get(speaker["person_id"], 0) + 1
+        for speaker in self.speakers:
+            again = counts.get(speaker.get("person_id"), 0) > 1
+            flags = [flag for flag in speaker.get("flags", []) if flag != "same-person"]
+            speaker["flags"] = flags + ["same-person"] if again else flags
 
     def _teams_voice_safe(self, speaker: dict, teams_name: str, person_id: int, db: Database) -> bool:
         """Whether a voice named only by Teams may be saved under the person: not a guest's or outsider's

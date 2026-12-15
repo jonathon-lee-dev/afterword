@@ -112,13 +112,13 @@ The panel on the right lists each voice in the meeting.
 
 - Click **Play clip** to hear a voice, type or pick the name, and click **Save name**. Every line by that voice updates.
 - A voice the app already knows is named for you and marked "named automatically". Click **Confirm** if it is right, or type the correct name if it is not.
-- If two entries are the same person, give both the same name.
+- If two entries are the same person, click **Same person as…** on one of them and pick the other: all their lines go under one voice. Giving both the same name does the same.
 
 The app remembers each voice you name, so that person is named for you in later meetings.
 
 ## People and their voices
 
-Click **People** at the bottom left. The page lists everyone the app knows and how many voiceprints it holds for each. A voiceprint is what lets the app name a voice by itself.
+Click **People** in the bar down the left edge. The page lists everyone the app knows and how many voiceprints it holds for each. A voiceprint is what lets the app name a voice by itself.
 
 There are two ways to give someone a voiceprint:
 
@@ -143,7 +143,7 @@ The **Check** column shows the lines worth a second look.
 
 - **Next flagged** jumps to the next line to check.
 - Double-click a line's **time** to hear it, its **speaker** to change who said it, or its **text** to edit it.
-- **Delete line** removes a line that is not speech, such as a sound the app wrote down as "Mm."
+- **Split line** cuts the selected line in two, for when a second person starts talking part way through it. Click where the second part starts, then change the speaker of either part., such as a sound the app wrote down as "Mm."
 - **Process again** redoes the whole transcript, for example after you add vocabulary or realise the number of speakers was wrong. It replaces your corrections and names for that meeting; the recording is kept. Before it starts, it asks you to confirm, lets you change the number of speakers, and says roughly how long it will take.
 - **Copy or export…** shows the transcript as text. Click the text to copy all of it, for pasting into an email or the minutes, or save it as a text file or a Word file wherever you choose. It starts with a heading: the date, how long the meeting lasted, and who spoke, in the order they first spoke. A voice you have not named yet is listed as "Speaker 1", "Speaker 2" and so on, so name the voices first.
 
@@ -217,7 +217,7 @@ If voices were learned from that meeting, the confirmation names those people an
 
 ## Settings
 
-Click **Settings** at the bottom left.
+Click **Settings** at the bottom of the bar down the left edge.
 
 - **Teams meetings.** Untick the box if you do not want the app to offer to record when a Teams meeting starts.
 - **Microsoft 365 (optional).** Sign in to have the attendees filled in from your calendar, and voices matched against the invited people first. A second box names the people on a Teams call from Teams' own transcript (see above).
@@ -264,7 +264,7 @@ Updating on a Mac is the same, with `install.command` in step 4.
 
 ## Light or dark, and small windows
 
-- **Light** and **Dark** at the top left switch the look. The app starts with whatever your computer is set to, and remembers your choice.
+- **Dark** (or **Light**) near the bottom of the bar down the left edge switches the look. The app starts with whatever your computer is set to, and remembers your choice.
 - The window can be made as small as you like. When it is narrow, the list of meetings and the screen you picked take turns: click **Meetings** at the top to go back to the list. Buttons wrap onto a second line, and the panel of voices moves under the transcript.
 
 ## Where your files are
@@ -285,7 +285,7 @@ Each meeting has its own folder under `meetings`. To delete a meeting, use **Del
 | The computer sound bar never moves in a Teams call | **Computer sound from** is the wrong device. Stop, pick the device you hear Teams through, and record again. |
 | Your microphone is not in the list | Plug it in, quit the app (right-click its icon by the clock, **Quit Afterword**) and start it again. |
 | Remote people's words also appear under your name | The microphone is picking up the laptop speakers. The app removes most of this, but a headset avoids it. |
-| One person shows up as two or three voices | Click **Accept all suggestions** if the extra voices are flagged "Sounds like …?". Otherwise give them the same name, or click **Process again** and enter the number of speakers. |
+| One person shows up as two or three voices | Click **Accept all suggestions** if the extra voices are flagged "Sounds like …?". Otherwise click **Same person as…** on one of them, or click **Process again** and enter the number of speakers. |
 | "Processing failed" | The recording is kept. Click the meeting in the list to try again. |
 | **Check for updates** says it could not reach GitHub, or the download stopped | Check the internet connection. On an office network, ask IT to allow `api.github.com`, `github.com` and `release-assets.githubusercontent.com`. You can also update by hand from the [Releases page](https://github.com/jonathon-lee-dev/afterword/releases/latest) (see [Updating by hand](#updating-by-hand)). |
 | An update did not work | Afterword put the version you had back, so it works as before. The message names a log file; send it to whoever supports the app. To update anyway, follow [Updating by hand](#updating-by-hand). |

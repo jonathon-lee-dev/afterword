@@ -64,8 +64,8 @@ The transcript view doubles as a correction tool:
 
 - Click any line to hear it.
 - Edit a line's text.
-- Change one line's speaker. (Splitting a line in two was built and then dropped: not needed.)
-- Merge two speakers that are really one person. As built: give both the same name in the naming panel.
+- Change one line's speaker, or split a line in two where a second voice starts in it. (Splitting was built on 1 Dec 2026, dropped the next day, and brought back on 15 Dec 2026 at the user's request: each half keeps the speaker and only its own flags and suggested corrections.)
+- Merge two speakers that are really one person: **Same person as…** in the naming panel, or give both the same name. The voice with more speech is kept, under the name of the one picked; a voiceprint saved under the wrong person moves to the right one.
 - "Next flagged" button to jump through the doubtful passages from 3.2. As built: a line whose speaker is in doubt carries its own "Accept suggestion" and "Speaker is right" buttons, under its words.
 
 Corrections to a speaker's lines feed the voiceprints, so the next meeting starts better.
@@ -340,7 +340,7 @@ Build the riskiest parts first and keep something demonstrable at the end of eve
 Cut order if time runs out, first to go at the top:
 
 1. Second-opinion pass with both engines (planned after the MVP anyway).
-2. Split-a-line and merge-speakers review tools (edit text and change-speaker stay).
+2. Split-a-line and merge-speakers review tools (edit text and change-speaker stay). Both built since.
 3. Mac computer-sound capture. The Mac build still handles board-room meetings through the microphone; own-device mode on Mac is reported as a known gap against N2.
 4. Automatic naming in later meetings (F8). Naming within a meeting still works.
 
