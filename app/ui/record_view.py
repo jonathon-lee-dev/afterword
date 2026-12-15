@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QTextCursor
 from PySide6.QtWidgets import (
     QBoxLayout,
     QButtonGroup,
@@ -113,8 +113,9 @@ _STACK_BELOW = 760
 _WRAP_BELOW = 520
 _STAGE_MIN_WIDTH = 340
 _CLOCK_AT_REST = "0:00:00"
-# How often the live notes look for a newer draft, in milliseconds. The worker saves one every second.
-_NOTES_EVERY_MS = 500
+# How often the live notes look for a newer draft, in milliseconds. The worker saves one up to four times
+# a second (live.DRAFT_EVERY_SECONDS); a look that finds none newer costs one file stat.
+_NOTES_EVERY_MS = 200
 _NOTES_WAITING = "Words appear here a few seconds after they are said."
 _NOTES_STOPPED = (
     "Live notes stopped: this computer could not keep up while recording. "
@@ -319,6 +320,7 @@ class RecordView(QWidget):
         notes_layout.addWidget(self.notes, 1)
         self._notes_box.hide()
         self._notes_stamp: tuple | None = None
+        self._notes_text = ""  # the text the notes show
         self._notes_until: float | None = None  # where in the recording the draft's last words end
         self._notes_timer = QTimer(self)
         self._notes_timer.setInterval(_NOTES_EVERY_MS)
@@ -706,6 +708,7 @@ class RecordView(QWidget):
         """Show the live notes for the recording just started, if a live worker is making them."""
         self.notes.clear()
         self._notes_stamp = self._notes_until = None
+        self._notes_text = ""
         self._notes_state.setText(_NOTES_WAITING)
         self._notes_box.setVisible(live)
         self._form_rest.setVisible(not live)
@@ -717,6 +720,7 @@ class RecordView(QWidget):
         self._notes_box.hide()
         self._form_rest.show()
         self.notes.clear()
+        self._notes_text = ""
 
     def _refresh_notes(self) -> None:
         """Show the worker's newest draft, and how far behind the recording it is."""
@@ -738,7 +742,17 @@ class RecordView(QWidget):
                 bar = self.notes.verticalScrollBar()
                 following = bar.value() >= bar.maximum() - 4  # at the foot: keep up with the new words
                 place = bar.value()
-                self.notes.setPlainText("\n\n".join(draft_lines(turns, owner.name if owner else "You")))
+                text = "\n\n".join(draft_lines(turns, owner.name if owner else "You"))
+                shown = self._notes_text
+                if shown and text.startswith(shown):
+                    # Only new words at the end, the usual case several times a second: add them, rather
+                    # than lay out an hour's notes again.
+                    cursor = QTextCursor(self.notes.document())  # not the reader's own: a selection stays
+                    cursor.movePosition(QTextCursor.MoveOperation.End)
+                    cursor.insertText(text[len(shown) :])
+                elif text != shown:
+                    self.notes.setPlainText(text)
+                self._notes_text = text
                 bar.setValue(bar.maximum() if following else place)
         live = recorder.live
         if live is None or not live.running:

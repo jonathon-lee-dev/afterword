@@ -426,7 +426,7 @@ class _FakeTrack:
     saves = 0
     behind_seconds = 0.0
 
-    def __init__(self, name, *models, quick_thread=False):
+    def __init__(self, name, *models, quick_thread=False, streaming=None):
         self.name, self.received = name, 0
         self.quick_thread, self.closed = quick_thread, False
 
