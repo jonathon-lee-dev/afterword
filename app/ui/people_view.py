@@ -113,6 +113,9 @@ _HEARD_ON = {"mic": "heard on the microphone", "system": "heard in the computer 
 _TRACK_WORDS = {"mic": "Microphone", "system": "Computer sound"}
 _FAILED = "The voiceprint could not be worked out."
 _NO_CLIP = "No recording was kept with this voiceprint: it was saved before Afterword kept one."
+# A question before deleting: No is the default, so pressing Enter by habit deletes nothing.
+_YES_NO = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+_NO = QMessageBox.StandardButton.No
 
 # The list of people's rows: what the delegate paints them from.
 _NAME_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -1473,6 +1476,10 @@ class PeopleView(QWidget):
 
     # Playing a voice
 
+    def stop_playback(self) -> None:
+        """Stop a clip that is playing: the page is being left."""
+        self._player.stop()
+
     def play_voice(self, voice_id: int) -> None:
         """Play the clip kept with a voiceprint, or stop it if it is playing."""
         if self._player.playing == voice_id:
@@ -1560,7 +1567,9 @@ class PeopleView(QWidget):
         tile = self._row(voice_id)
         if tile is None:
             return
-        answer = QMessageBox.question(self, "Delete voiceprint", f"Delete this voiceprint?\n\n{voice_label(tile.voice)}")
+        answer = QMessageBox.question(
+            self, "Delete voiceprint", f"Delete this voiceprint?\n\n{voice_label(tile.voice)}", _YES_NO, _NO
+        )
         if answer == QMessageBox.StandardButton.Yes:
             self._player.stop()
             self._db.delete_voiceprint(voice_id)
@@ -1575,6 +1584,8 @@ class PeopleView(QWidget):
             "Delete voiceprints",
             f"Delete every saved voiceprint for {person.name}? The app will no longer recognise this voice. "
             "The voice is also removed from the files of past meetings; their transcripts keep the name and lines.",
+            _YES_NO,
+            _NO,
         )
         if answer == QMessageBox.StandardButton.Yes:
             self._player.stop()
@@ -1590,6 +1601,8 @@ class PeopleView(QWidget):
             "Delete person",
             f"Delete {person.name} and their saved voiceprints? The app will no longer recognise this voice. "
             "The voice is also removed from the files of past meetings; their transcripts keep the name and lines.",
+            _YES_NO,
+            _NO,
         )
         if answer == QMessageBox.StandardButton.Yes:
             self._player.stop()

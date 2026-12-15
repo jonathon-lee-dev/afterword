@@ -365,10 +365,24 @@ def test_settings_will_not_switch_on_without_a_key(qapp, db, data, monkeypatch):
     assert warnings == ["AI service"] and not summary.is_on(db)
 
 
-def test_settings_remove_the_key_of_the_service_shown(qapp, db, data):
+def test_settings_remove_the_key_of_the_service_shown_once_the_user_agrees(qapp, db, data, monkeypatch):
     switch_on(db, data)
     ai.save_key(data, "openai", "sk-o")
     dialog = SettingsDialog(db)
+    asked = []
+
+    def answer(parent, title, text, buttons, default):
+        asked.append((text, default))
+        return reply
+
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(answer))
+    reply = QMessageBox.StandardButton.No
+    dialog._remove_key.click()
+    assert ai.load_key(data, "anthropic") is not None and dialog._remove_key.isEnabled()  # No keeps it
+    assert asked[0] == (
+        "Remove the saved key? Summaries and word checks stop until a key is added again.", QMessageBox.StandardButton.No
+    )
+    reply = QMessageBox.StandardButton.Yes
     dialog._remove_key.click()
     assert ai.load_key(data, "anthropic") is None and ai.load_key(data, "openai") == "sk-o"
     assert not dialog._remove_key.isEnabled()

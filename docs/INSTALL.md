@@ -111,9 +111,10 @@ A **Processing** panel under the list of meetings shows which step it is on and 
 
 The panel on the right lists each voice in the meeting.
 
-- Click **Play clip** to hear a voice, type or pick the name, and click **Save name**. Every line by that voice updates.
-- A voice the app already knows is named for you and marked "named automatically". Click **Confirm** if it is right, or type the correct name if it is not.
-- If two entries are the same person, click **Same person as…** on one of them and pick the other: all their lines go under one voice. Giving both the same name does the same.
+- Click **Play clip** to hear a voice (click **Stop clip** to stop it), type or pick the name, and click **Save name** or press Enter. Every line by that voice updates.
+- A voice the app already knows is named for you and marked "named automatically". Click **Confirm name** if it is right, or type the correct name if it is not.
+- If two entries are the same person, click **Same person as…** on one of them and pick the other: all their lines go under one voice. Giving both the same name does the same. If the app gave the other voice that name by itself, it asks first whether they are the same person.
+- **Undo** at the top, or Ctrl+Z, takes back the last change to the transcript, such as a deleted line or two voices put together.
 
 The app remembers each voice you name, so that person is named for you in later meetings.
 
@@ -233,7 +234,7 @@ Click **Settings** at the bottom of the bar down the left edge.
 - **AI summaries and corrections (optional).** Choose the AI service from the drop-down, its model and key, whether to suggest word corrections, whether new meetings are done automatically, and edit or reset the summary prompt (see [Summaries and word corrections by AI](#summaries-and-word-corrections-by-ai-optional)).
 - **Starting up.** Tick the box to start Afterword in the notification area each time you log in.
 - **Vocabulary.** If the app keeps writing a name or project name wrongly, add the wrong and right spellings here. It applies to the next meeting you process.
-- **Automatic naming.** How close a voice must be to a saved voiceprint before the app names it by itself. To make the app forget someone's voice, use the **People** page.
+- **Automatic naming.** How sure the app must be before it names a voice by itself: Stricter, Normal or Looser. To make the app forget someone's voice, use the **People** page.
 - **Updates.** Shows which version you have. **Check for updates** asks GitHub whether there is a newer one, and downloads it if there is (see below).
 
 ## Update Afterword
