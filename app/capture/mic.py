@@ -45,6 +45,10 @@ def input_devices() -> list[Device]:
 class MicSource:
     """`device_name` None means the system default microphone."""
 
+    # It sends sound all the time, silence included, so a pause in it means the stream has stopped
+    # (recorder.Recorder.check_sources). It can be stopped and started again.
+    steady = True
+
     def __init__(self, device_name: str | None = None):
         candidates = _candidates()
         index = _default_index()

@@ -61,13 +61,6 @@ def read_messages(stream):
             yield COMMAND, command
 
 
-def read_blocks(stream):
-    """Yield (track, samples) for each block of sound on `stream` until it closes."""
-    for track, body in read_messages(stream):
-        if track != COMMAND:
-            yield track, body
-
-
 def _read_exactly(stream, size: int) -> bytes | None:
     parts = []
     while size > 0:

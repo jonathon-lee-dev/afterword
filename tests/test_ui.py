@@ -1,5 +1,6 @@
 import json
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -235,7 +236,7 @@ def _watch(window, monkeypatch):
     window._meeting_timer.stop()
     monkeypatch.setattr(window, "_bring_forward", lambda: None)
 
-    def poll(times=10):  # more readings than a change needs to count
+    def poll(times=60):  # more readings than a change needs to count (an end needs 50: five seconds)
         for _ in range(times):
             window._poll_meeting()
 
@@ -273,7 +274,7 @@ def test_a_meeting_stopped_from_the_note_is_not_recorded_again(window, monkeypat
     poll()
     recording_notice._notice.stop_button.click()  # the note's Stop stops the recording
     assert not window.record_view.is_recording and recording_notice._notice is None
-    poll(50)  # the same meeting carries on
+    poll(80)  # the same meeting carries on
     assert not window.record_view.is_recording and len(window.db.meetings()) == 1
 
 
@@ -598,6 +599,7 @@ def test_the_smaller_speech_model_is_chosen_in_settings_and_kept_with_each_meeti
         window.record_view.stop()
         assert made[-1] == expected
         assert json.loads((folder / "meeting.json").read_text(encoding="utf-8"))["speech_engine"] == expected
+        time.sleep(1.0)  # a folder is named for the second: the recorder never records over the last meeting
 
 
 def test_the_calendar_fills_in_the_attendees_and_tells_the_worker_about_a_one_to_one_call(window, monkeypatch):

@@ -157,9 +157,11 @@ def _overlap(spans: list[tuple[float, float]], cues: list[Cue]) -> dict[str, flo
     heard: dict[str, float] = {}
     ordered = sorted(cues, key=lambda cue: cue.start)
     starts = np.array([cue.start for cue in ordered])
+    # Only cues starting at most the longest cue's length before a span can reach it. Cues are mostly
+    # short, but one person talking without a break can make a long one, which must not be missed.
+    reach = max((cue.end - cue.start for cue in ordered), default=0.0)
     for start, end in spans:
-        # Cues are short, so only those starting within a minute before the span can reach it.
-        for cue in ordered[int(np.searchsorted(starts, start - 60.0)) : int(np.searchsorted(starts, end))]:
+        for cue in ordered[int(np.searchsorted(starts, start - reach)) : int(np.searchsorted(starts, end))]:
             both = min(end, cue.end) - max(start, cue.start)
             if both > 0:
                 heard[cue.speaker] = heard.get(cue.speaker, 0.0) + both

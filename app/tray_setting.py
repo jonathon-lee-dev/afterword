@@ -80,8 +80,9 @@ def _known_folder(folder_id: str) -> str | None:
             ("Data4", ctypes.c_ubyte * 8),
         ]
 
-    ole32 = ctypes.windll.ole32
-    shell32 = ctypes.windll.shell32
+    # Our own handles, so the types set here affect nobody else (main.py uses the shared shell32).
+    ole32 = ctypes.WinDLL("ole32")
+    shell32 = ctypes.WinDLL("shell32")
     guid = GUID()
     if ole32.CLSIDFromString(ctypes.c_wchar_p(folder_id), ctypes.byref(guid)) != 0:
         return None

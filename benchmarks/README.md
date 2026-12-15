@@ -1786,6 +1786,19 @@ play_rec.py: the 30-minute meeting recorded through the app's TrackWriter at mee
 - note: profile_kept stand-in with the worker prints made as the worker makes them, from its view at Stop; full test suites were running at the same time in rounds 2-3
 - Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
 
+### Tail.append cost
+
+`2026-12-15-tail.append-cost` · 2026-12-15
+
+A script timed the live worker's Tail (live.py) with half an hour (28.8 million samples at 16 kHz) already kept: 200 appends of 800-sample blocks (50 ms, as computer sound arrives), reading samples after each as the worker does, for the old append that joined every kept sample into a new array and the new buffer that doubles when full. Also from empty: 300 s of blocks with each, and 1800 s with the new one.
+
+- old ms per block: 32.96
+- new ms per block: 0.0023
+- old fill 300s seconds: 17.7
+- new fill 300s seconds: 0.026
+- new fill 1800s seconds: 0.125
+- Note: The old append copied everything kept for every block: 33 ms a block at 30 minutes, growing with the meeting, so filling 5 minutes took 17.7 s. The new one costs the block alone (2 microseconds); half an hour of blocks takes 0.13 s. Same samples either way (test_live.py).
+
 ## Notes on runs
 
 - `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).

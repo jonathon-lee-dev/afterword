@@ -17,7 +17,7 @@ in order:
 
    The second pass stops early. Once the first pass has met every voice it
    labels as the second does, so the second reads on only until the two agree
-   (`second_pass`), and the rest of the labels are the first pass's. On the
+   (SecondPass), and the rest of the labels are the first pass's. On the
    hour-long test meeting the fifth voice was told apart at 17 minutes and the
    second pass stops at 18, a third of the work.
 
@@ -47,7 +47,7 @@ FRAME_SECONDS = 0.01
 # A speaker counts as talking in a frame when their score is above this probability.
 THRESHOLD = 0.5
 
-# How far the second pass reads (`second_pass`).
+# How far the second pass reads (SecondPass).
 # The first pass has met a speaker once it has heard them talk for this long in all.
 HEARD_SECONDS = 2.0
 # The second pass stops after this many pieces in a row that match the first pass,
@@ -365,23 +365,14 @@ def met_everyone_at(logits: np.ndarray) -> int:
     return max(met, default=0)
 
 
-def second_pass(second: SpeakerPass, first_logits: np.ndarray) -> tuple[np.ndarray, float]:
-    """Run the second pass as far as it is needed. Returns the scores for the whole track, and the seconds it read.
-
-    `second` has been fed the whole track; `first_logits` are the first pass's
-    scores for it. The second pass only changes labels from before the first
-    pass had met everyone: after that the first pass's memory already held every
-    voice, and the two label alike. So the second pass stops once MATCHING_PIECES
-    pieces in a row, all starting after that moment, match the first pass, and
-    the first pass's scores are used from there on. If they never match, it
-    reads to the end, as it always did before.
-    """
-    reading = SecondPass(second, met_everyone_at(first_logits))
-    return reading.run(first_logits)
-
-
 class SecondPass:
-    """The second reading of a track (`second_pass`), which can also be made while the meeting is recorded.
+    """The second reading of a track, run as far as it is needed. It can also be made while the meeting is recorded.
+
+    The second pass only changes labels from before the first pass had met
+    everyone: after that the first pass's memory already held every voice, and
+    the two label alike. So it stops once MATCHING_PIECES pieces in a row, all
+    starting after that moment, match the first pass, and the first pass's
+    scores are used from there on. If they never match, it reads to the end.
 
     `reading` is a SpeakerPass started from a memory that has met everyone the
     first pass had met by frame `met_everyone`. `step` scores one piece and
@@ -415,7 +406,8 @@ class SecondPass:
         return True
 
     def run(self, first_logits: np.ndarray) -> tuple[np.ndarray, float]:
-        """Read on, from what it has been fed, until done or to the end of the track. Returns as `second_pass`."""
+        """Read on, from what it has been fed, until done or to the end of the track. Returns the scores for the
+        whole track (`first_logits` are the first pass's for it), and the seconds the second pass read."""
         while self.step(first_logits):
             pass
         if self.done:

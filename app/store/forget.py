@@ -10,7 +10,8 @@ more than the rows in app.db (db.py calls these):
   go (they are worked out again if the meeting is processed again).
 
 Transcripts keep their names and lines, as the People page says; recordings are not touched (deleting
-the meeting removes those).
+the meeting removes those). A meeting deleted with its voices forgotten loses all of these files first
+(forget_meeting), since its folder goes to the Recycle Bin, which would otherwise keep them.
 """
 
 import json
@@ -67,13 +68,36 @@ def drop_live_voices(folder: Path) -> None:
             path.unlink(missing_ok=True)
 
 
-def forget_person(folders, person_id: int) -> None:
-    """Remove a person's voice from the files of every meeting they spoke in."""
+def forget_person(folders, person_id: int, prints=()) -> None:
+    """Remove a person's voice from the files of every meeting they spoke in.
+
+    `prints` are the person's saved voiceprints, read before they were deleted. A speaker named as the
+    person and then merged into another of theirs (transcript.py) is no longer in the transcript, but
+    their voice is still in embeddings.npz, as the voiceprint saved when they were named: it goes too."""
+    prints = [np.asarray(vector, dtype=np.float32) for vector in prints]
+
+    def theirs(speakers: set[str]):
+        def unwanted(name: str, value: np.ndarray) -> bool:
+            if name in speakers:
+                return True
+            value = np.asarray(value, dtype=np.float32)
+            return any(np.array_equal(value, vector) for vector in prints)
+
+        return unwanted
+
     for folder in folders:
         speakers = speakers_of(folder, person_id)
-        if speakers:
-            drop_embeddings(folder, lambda name, _: name in speakers)
+        if not speakers and not prints:
+            continue
+        if drop_embeddings(folder, theirs(speakers)) or speakers:
             drop_live_voices(folder)
+
+
+def forget_meeting(folder: Path) -> None:
+    """Remove every voice from a meeting's files, before the folder goes to the Recycle Bin with its
+    voiceprints forgotten: the bin would otherwise still hold them."""
+    drop_embeddings(folder, lambda _, __: True)
+    drop_live_voices(folder)
 
 
 def forget_print(folder: Path, embedding: np.ndarray) -> None:

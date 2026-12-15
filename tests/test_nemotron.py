@@ -11,7 +11,6 @@ from app.pipeline.nemotron import (
     SpeakerPass,
     available,
     met_everyone_at,
-    second_pass,
     segments_from_logits,
 )
 from app.store.paths import MODELS_DIR
@@ -152,6 +151,11 @@ def test_a_pass_has_met_everyone_once_the_last_speaker_has_talked_for_two_second
     assert met_everyone_at(np.zeros((0, MAX_SPEAKERS), dtype=np.float32)) == 0
 
 
+def _second_pass(second, first_logits):
+    """The second pass over a whole track, read as far as it is needed."""
+    return SecondPass(second, met_everyone_at(first_logits)).run(first_logits)
+
+
 def _two_passes(model, samples=40_000):
     audio = _ramp(samples)
     first = SpeakerPass(model)
@@ -169,7 +173,7 @@ def test_the_second_pass_stops_once_it_matches_the_first_after_everyone_has_been
     assert len(first_logits) == 400 and scored == 40
     assert met_everyone_at(first_logits) == 200  # the fake's one speaker talks from the second frame on
 
-    logits, read = second_pass(second, first_logits)
+    logits, read = _second_pass(second, first_logits)
     # Pieces of 10 frames: the two that start at frames 200 and 210 match, and the pass stops there.
     assert read == pytest.approx(2.2)
     assert len(model.pieces) - scored == 22
@@ -190,7 +194,7 @@ def test_the_second_pass_reads_to_the_end_when_it_never_matches_the_first(monkey
     first_logits, second, scored = _two_passes(model)
     second._memory.second = True
 
-    logits, read = second_pass(second, first_logits)
+    logits, read = _second_pass(second, first_logits)
     assert read == pytest.approx(4.0) and len(model.pieces) - scored == 40
     assert logits.shape == first_logits.shape
     assert np.array_equal(logits[:, 1], first_logits[:, 0]) and not logits[:, 0].any()
@@ -258,7 +262,7 @@ def test_a_second_pass_made_during_the_meeting_stops_where_one_made_after_it_wou
     assert np.array_equal(second.logits(first_logits), first_logits)
 
     reference_first, reference_second, _ = _two_passes(_FakeNemotron())
-    expected, read = second_pass(reference_second, reference_first)
+    expected, read = _second_pass(reference_second, reference_first)
     assert np.array_equal(second.logits(first_logits), expected) and read == pytest.approx(2.2)
 
 
@@ -279,7 +283,7 @@ def test_the_pipeline_finishes_a_second_pass_saved_part_way_through_the_meeting(
     assert facts["second_pass_seconds"] == pytest.approx(2.2)
 
     reference_first, reference_second, _ = _two_passes(_FakeNemotron())
-    expected, _ = second_pass(reference_second, reference_first)
+    expected, _ = _second_pass(reference_second, reference_first)
     assert [(s.start, s.end, s.speaker) for s in result.full] == [
         (s.start, s.end, s.speaker) for s in segments_from_logits(expected).full
     ]

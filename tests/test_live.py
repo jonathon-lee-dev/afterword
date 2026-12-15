@@ -27,7 +27,7 @@ def test_blocks_survive_the_pipe_and_a_block_cut_short_is_dropped():
     second = np.full(7, 0.25, dtype=np.float64)  # any float type is sent as float32
     stream = io.BytesIO(live_wire.pack(0, first) + live_wire.pack(1, second) + live_wire.pack(0, first)[:100])
 
-    blocks = list(live_wire.read_blocks(stream))
+    blocks = list(live_wire.read_messages(stream))
 
     assert [track for track, _ in blocks] == [0, 1]
     assert np.array_equal(blocks[0][1], first)
@@ -50,8 +50,6 @@ def test_messages_travel_between_the_blocks_of_sound():
     assert [track for track, _ in messages] == [0, live_wire.COMMAND, 1, live_wire.COMMAND]
     assert messages[1][1] == {"do": "stop"}
     assert messages[3][1] == {"do": "finish", "db": "C:\\data\\afterword.db"}
-    stream.seek(0)
-    assert [track for track, _ in live_wire.read_blocks(stream)] == [0, 1]  # the sound alone
 
 
 def test_inbox_hands_over_what_arrived_and_says_when_the_pipe_closed():
@@ -77,6 +75,23 @@ def test_tail_keeps_only_what_is_still_needed():
     tail.drop_before(90)  # already gone: nothing happens
     tail.drop_before(500)  # past the end: everything goes
     assert (tail.start, tail.end, len(tail.samples)) == (150, 150, 0)
+
+
+def test_tail_gives_back_exactly_what_it_was_given_however_the_blocks_come():
+    rng = np.random.default_rng(0)
+    tail, given = Tail(), []
+    tail.skip(7)
+    for _ in range(400):
+        earlier, kept = tail.samples, tail.samples.copy()
+        block = rng.standard_normal(int(rng.integers(0, 6000))).astype(np.float32)
+        tail.append(block)
+        given.append(block)
+        assert np.array_equal(earlier, kept)  # what was handed out before is not changed by what came after
+        if rng.random() < 0.3:
+            tail.drop_before(tail.start + int(rng.integers(0, len(tail.samples) + 1)))
+        everything = np.concatenate(given)
+        assert tail.end == 7 + len(everything)
+        assert tail.samples.dtype == np.float32 and np.array_equal(tail.samples, everything[tail.start - 7 :])
 
 
 class _Transcriber:
@@ -194,6 +209,9 @@ class _Live:
     def close(self):
         self.events.append("close")
 
+    def kill(self):
+        self.events.append("kill")
+
     def wait(self):
         self.events.append("wait")
 
@@ -238,8 +256,9 @@ def test_a_recording_that_cannot_start_lets_the_live_worker_go(tmp_path):
     with pytest.raises(CaptureError):
         recorder.start()
 
-    assert live.events == ["stopped", "close"]
+    assert live.events == ["stopped", "kill", "wait"]  # nothing to finish; waited for, as it has a file in the folder
     assert recorder.hand_over_live() is None
+    assert not (tmp_path / "meeting").exists()  # no half-made meeting is left behind
 
 
 def test_recording_goes_ahead_when_the_live_worker_will_not_start(tmp_path):
@@ -260,8 +279,9 @@ import sys
 from pathlib import Path
 from app.pipeline import live_wire
 counts = {}
-for track, samples in live_wire.read_blocks(sys.stdin.buffer):
-    counts[track] = counts.get(track, 0) + len(samples)
+for track, samples in live_wire.read_messages(sys.stdin.buffer):
+    if track != live_wire.COMMAND:
+        counts[track] = counts.get(track, 0) + len(samples)
 Path(sys.argv[1]).write_text(repr(sorted(counts.items())))
 """
 
@@ -506,6 +526,30 @@ def test_the_worker_does_not_wait_for_ever(tmp_path, models):
 
     assert command is None
     assert stages == ["ready", "waiting", "waited too long", "stopped"]
+
+
+def test_a_busy_track_does_not_keep_the_other_waiting(tmp_path, models, monkeypatch):
+    made = []
+
+    class Track(_FakeTrack):
+        def __init__(self, name, *models):
+            super().__init__(name)
+            self.done = 0
+            made.append(self)
+
+        def work(self):
+            self.done += 1
+            return self.name == "mic" or self.done <= 3  # the microphone always has more to do
+
+    monkeypatch.setattr(live_module, "SpeakersTrack", Track)
+    monkeypatch.setattr(live_module, "SingleTrack", Track)
+    pipe = _Pipe()
+    threading.Timer(0.5, pipe.close).start()
+
+    live_module.follow(tmp_path, "board-room", {"mic": 16_000, "system": 16_000}, pipe.stream, tmp_path, 1)
+
+    system = next(track for track in made if track.name == "system")
+    assert system.done > 3  # it had its three pieces of work, and was asked again after
 
 
 def test_asked_to_finish_while_still_catching_up_the_worker_stops_and_saves_first(tmp_path, models):

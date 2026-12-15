@@ -61,8 +61,9 @@ def main(argv: list[str] | None = None) -> int:
     name = single_instance.server_name(app_data_dir())
     running = single_instance.claim(app_data_dir())  # noqa: F841 (held for the app's life)
     if running is None:
-        single_instance.hand_over(name, single_instance.TRAY if hidden else single_instance.SHOW)
-        return 0  # already running; it shows its window if asked to
+        # Already running; it shows its window if asked to. It may still be opening, so it is given a moment.
+        single_instance.hand_over_patiently(name, single_instance.TRAY if hidden else single_instance.SHOW)
+        return 0
     use_own_icon(application)
     window = MainWindow()
     listener = single_instance.Listener(name, window.handle_request)  # noqa: F841 (kept for the app's life)

@@ -260,3 +260,28 @@ def test_kept_voices_are_no_longer_tied_to_the_deleted_meeting(tmp_path):
     assert db.meeting_voices(again) == []
     assert len(db.voiceprints()) == 1
     db.close()
+
+
+def test_voices_forgotten_with_a_meeting_are_not_left_in_the_recycle_bin(window, tmp_path, trash, answers):
+    meeting_id, folder = _add(window, tmp_path, "2026-12-01_100000")
+    (tmp_path / "data" / "meetings" / "2026-12-01_100000" / "live").mkdir()
+    np.savez(f"{folder}/embeddings.npz", S1=np.ones(4, dtype="float32"))
+    np.savez(f"{folder}/live/system.prints.npz", P0=np.ones(4, dtype="float32"))
+    answers["forget"] = True
+
+    assert window.delete_meeting(meeting_id)
+
+    assert trash == [folder]  # the folder still goes to the Recycle Bin, but without the voices in it
+    with np.load(f"{folder}/embeddings.npz") as kept:
+        assert kept.files == []
+    assert not os.path.exists(f"{folder}/live/system.prints.npz")
+
+
+def test_voices_kept_with_a_meeting_go_to_the_recycle_bin_with_it(window, tmp_path, trash, answers):
+    meeting_id, folder = _add(window, tmp_path, "2026-12-01_100000")
+    np.savez(f"{folder}/embeddings.npz", S1=np.ones(4, dtype="float32"))
+
+    assert window.delete_meeting(meeting_id)
+
+    with np.load(f"{folder}/embeddings.npz") as kept:
+        assert kept.files == ["S1"]  # to be got back from the bin with the meeting

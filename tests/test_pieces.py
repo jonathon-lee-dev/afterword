@@ -88,13 +88,14 @@ def test_a_stretch_is_settled_once_the_pause_after_it_is_longer_than_a_turn_gap(
     ]
     clips, keep_from = settled_clips(segments, scored_seconds=20.0)
 
-    assert clips == [(0.0, 1.0, False), (0.9, 5.1, True), (5.0, 5.5, False), (5.4, 9.1, True)]
-    assert keep_from == 9.0  # the silence before the open stretch ends where that stretch starts, so it is open too
+    # The silences between the stretches leave out the padding the stretches are given, so no word is heard twice.
+    assert clips == [(0.0, 0.9, False), (0.9, 5.1, True), (5.1, 5.4, False), (5.4, 9.1, True)]
+    assert keep_from == 9.1  # the silence before the open stretch ends where that stretch starts, so it is open too
 
     # Ten seconds later nothing more was said: the last stretch has settled.
     clips, keep_from = settled_clips(segments, scored_seconds=30.0)
-    assert clips[-2:] == [(9.0, 18.5, False), (18.4, 19.6, True)]
-    assert keep_from == 19.5  # the silence since then is still open
+    assert clips[-2:] == [(9.1, 18.4, False), (18.4, 19.6, True)]
+    assert keep_from == 19.6  # the silence since then is still open
 
 
 def test_a_speaker_still_talking_keeps_their_stretch_open_while_others_settle():
@@ -189,8 +190,9 @@ def test_stretches_transcribed_during_the_meeting_are_not_transcribed_again():
     after = _Transcriber()
     turns = _transcribe_by_speaker(after, track, final, cache)
 
-    # Only the two halves of the stretch that changed, and the silence at the end, which was still open.
-    assert after.clips == [(3.2, True), (5.2, True), (2.04, False)]
+    # Only the two halves of the stretch that changed, and the silence at the end, which was still open
+    # (from the end of the padding of the stretch before it).
+    assert after.clips == [(3.2, True), (5.2, True), (1.94, False)]
     # Each stretch's word (heard at its middle) has the speaker the second pass gave the stretch.
     speaker_at = {word.start: turn.speaker for turn in turns for word in turn.words}
     assert [speaker_at[middle] for middle in (2.5, 6.5, 16.0, 25.0)] == ["A", "C", "A", "B"]

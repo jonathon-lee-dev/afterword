@@ -73,7 +73,10 @@ def remove_bleed(
         gone = [w for w in turn.words if id(w) in removed_ids]
         if gone:
             removed += build_turns(gone, [turn.speaker] * len(gone), turn.track, gap)
-            kept += build_turns(stay, [turn.speaker] * len(stay), turn.track, gap)
+            rebuilt = build_turns(stay, [turn.speaker] * len(stay), turn.track, gap)
+            for part in rebuilt:
+                part.suggested = turn.suggested  # a doubt about who spoke stays with what is left of the turn
+            kept += rebuilt
         else:
             kept.append(turn)
     return kept, removed
