@@ -55,6 +55,7 @@ from app.pipeline.run import (
 )
 from app.store.db import Database
 from app.store.files import write_json
+from app.store.ids import MEETING, new_uid
 from app.pipeline.transcribe import DEFAULT_ENGINE, ENGINE_SETTING, usable_engine
 from app.store.paths import LIVE_DIR, MEETING_JSON, MEETINGS_DIR, MODELS_DIR, app_data_dir, new_meeting_folder
 
@@ -581,6 +582,7 @@ class RecordView(QWidget):
         self._recorder, self._folder, self._detected, self._engine = recorder, folder, detected, engine
         self._reported: set[str] = set()  # tracks whose failure has been announced
         self._started_at = datetime.now().astimezone().isoformat(timespec="seconds")
+        self._uid = new_uid(MEETING)  # the meeting's permanent id: the list takes it from meeting.json
         self._last_press = time.monotonic()  # started from Teams or the tray counts too
         self._calendar_note, self._silence_reported = "", False
         self._calendar_meeting = None
@@ -646,6 +648,7 @@ class RecordView(QWidget):
     def _write_meeting(self, speaker_count: int | None, duration: float | None) -> None:
         owner = self._db.owner()
         meeting = {
+            "uid": self._uid,
             "mode": self.mode,
             "started_at": self._started_at,
             "duration": duration,

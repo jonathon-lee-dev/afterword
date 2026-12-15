@@ -11,6 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .ids import MEETING, PERSON, VOICEPRINT, valid_uid
+
 # A person keeps this many voiceprints. The same voice sounds different through
 # a laptop microphone, a table microphone and Teams, so several are kept and
 # the best one is matched; the oldest goes when the limit is passed.
@@ -69,6 +71,21 @@ _UPGRADES: list[str] = [
     "ALTER TABLE people ADD COLUMN email TEXT;",
     # 3: a few seconds of the speech a voiceprint was made from (voice_clips.py), so the People page can play it.
     "ALTER TABLE voiceprints ADD COLUMN clip BLOB;",
+    # 4: a permanent id for each person, voiceprint and meeting (ids.py), the same on every computer it is
+    # later copied to. The rows already there are given one, and a row saved without one gets one as it is
+    # saved, whoever saves it.
+    "".join(
+        f"""
+ALTER TABLE {table} ADD COLUMN uid TEXT;
+UPDATE {table} SET uid = '{kind}_' || lower(hex(randomblob(16)));
+CREATE UNIQUE INDEX {table}_uid ON {table} (uid);
+CREATE TRIGGER {table}_uid_new AFTER INSERT ON {table} WHEN NEW.uid IS NULL
+BEGIN
+    UPDATE {table} SET uid = '{kind}_' || lower(hex(randomblob(16))) WHERE id = NEW.id;
+END;
+"""
+        for table, kind in (("people", PERSON), ("voiceprints", VOICEPRINT), ("meetings", MEETING))
+    ),
 ]
 LAYOUT = 1 + len(_UPGRADES)
 
@@ -83,6 +100,7 @@ class Person:
     name: str
     is_owner: bool
     email: str | None = None  # lower case; None until a calendar invite or the user gives it
+    uid: str | None = None  # their permanent id (ids.py), the same on every computer
 
 
 @dataclass(frozen=True)
@@ -93,6 +111,7 @@ class Voiceprint:
     embedding: np.ndarray
     track_type: str | None
     email: str | None = None  # the person's
+    uid: str | None = None  # the voiceprint's permanent id (ids.py)
 
 
 @dataclass(frozen=True)
@@ -114,6 +133,8 @@ class Meeting:
     started_at: str | None
     mode: str | None
     status: str | None
+    # Its permanent id (ids.py). The folder's name is not one: two computers can start a meeting in the same second.
+    uid: str | None = None
 
 
 def _now() -> str:
@@ -126,11 +147,11 @@ def normal_email(email: str | None) -> str | None:
     return email or None
 
 
-_PERSON = "SELECT id, name, is_owner, email FROM people"
+_PERSON = "SELECT id, name, is_owner, email, uid FROM people"
 
 
 def _person(row) -> "Person | None":
-    return Person(row[0], row[1], bool(row[2]), row[3]) if row else None
+    return Person(row[0], row[1], bool(row[2]), row[3], row[4]) if row else None
 
 
 COPY_DAYS = 30  # how long the copy saved before an upgrade is kept (see _upgrade)
@@ -327,7 +348,7 @@ class Database:
             cursor = self._db.execute(
                 "INSERT INTO people (id, name, email) VALUES (?, ?, ?)", (self._next_person_id(), name.strip(), email)
             )
-        return Person(cursor.lastrowid, name.strip(), False, email)
+        return self.person(cursor.lastrowid)  # read back, so it carries the permanent id it was just given
 
     def rename_person(self, person_id: int, name: str) -> bool:
         """Change a person's name. False, and nothing changes, when the name is blank or someone else has it."""
@@ -360,12 +381,12 @@ class Database:
 
     def voiceprints(self) -> list[Voiceprint]:
         rows = self._db.execute(
-            "SELECT v.id, v.person_id, p.name, v.embedding, v.track_type, p.email "
+            "SELECT v.id, v.person_id, p.name, v.embedding, v.track_type, p.email, v.uid "
             "FROM voiceprints v JOIN people p ON p.id = v.person_id ORDER BY v.id"
         )
         return [
-            Voiceprint(id, person_id, name, np.frombuffer(blob, dtype=np.float32).copy(), track_type, email)
-            for id, person_id, name, blob, track_type, email in rows
+            Voiceprint(id, person_id, name, np.frombuffer(blob, dtype=np.float32).copy(), track_type, email, uid)
+            for id, person_id, name, blob, track_type, email, uid in rows
         ]
 
     def voiceprint_counts(self) -> dict[int, int]:
@@ -442,13 +463,23 @@ class Database:
 
     # Meetings
 
-    def add_meeting(self, folder: Path, started_at: str | None, mode: str | None, status: str) -> int:
+    def add_meeting(
+        self, folder: Path, started_at: str | None, mode: str | None, status: str, uid: str | None = None
+    ) -> int:
+        """Put a meeting folder in the list, or bring its row up to date. Returns the meeting's number here.
+
+        `uid` is the permanent id written in its meeting.json (ids.py), so a folder that comes back to the
+        list is the same meeting as before. It is used only for a folder not yet in the list, and only when
+        no other meeting has it (a copy of a folder carries the original's): otherwise the meeting keeps
+        the id it has, or is given a new one."""
         with self._db:
+            if not valid_uid(MEETING, uid) or self._db.execute("SELECT 1 FROM meetings WHERE uid = ?", (uid,)).fetchone():
+                uid = None
             self._db.execute(
-                "INSERT INTO meetings (folder, started_at, mode, status) VALUES (?, ?, ?, ?) "
+                "INSERT INTO meetings (folder, started_at, mode, status, uid) VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT(folder) DO UPDATE SET started_at = excluded.started_at, mode = excluded.mode, "
                 "status = excluded.status",
-                (str(folder), started_at, mode, status),
+                (str(folder), started_at, mode, status, uid),
             )
         return self._db.execute("SELECT id FROM meetings WHERE folder = ?", (str(folder),)).fetchone()[0]
 
@@ -457,7 +488,7 @@ class Database:
             self._db.execute("UPDATE meetings SET status = ? WHERE id = ?", (status, meeting_id))
 
     def meetings(self) -> list[Meeting]:
-        rows = self._db.execute("SELECT id, folder, started_at, mode, status FROM meetings ORDER BY started_at DESC, id DESC")
+        rows = self._db.execute("SELECT id, folder, started_at, mode, status, uid FROM meetings ORDER BY started_at DESC, id DESC")
         return [Meeting(*row) for row in rows]
 
     def meeting_voices(self, meeting_id: int) -> list[str]:

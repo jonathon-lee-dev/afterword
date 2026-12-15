@@ -282,7 +282,7 @@ Not built: reading who is in a meeting, or anyone's voice, from Microsoft. Micro
 <app data>/
   app.db                      SQLite: people, voiceprints, meetings index, settings, vocabulary
   meetings/<date>_<time>/
-    meeting.json              mode, start time, devices, speaker count, attendee names
+    meeting.json              permanent id, mode, start time, devices, speaker count, attendee names
     mic.flac                  track 1
     system.flac               track 2
     transcript.raw.json       engine output, never edited
@@ -307,6 +307,8 @@ Not built: reading who is in a meeting, or anyone's voice, from Microsoft. Micro
 Times are seconds from the start of the recording, so the same file drives the transcript view, the exports and, in Phase 2, the video links.
 
 Tables: `people(id, name, is_owner)`, `voiceprints(id, person_id, embedding, track_type, meeting_id, created_at)`, `meetings(id, folder, started_at, mode, status)`, `vocabulary(id, wrong, right)`.
+
+As built, layout 4 adds a permanent id (`uid`) to each person, voiceprint and meeting: a random code made once, such as `p_3f9a…`, that would be the same on any computer the row is copied to. The `id` numbers are each computer's own, so they cannot be compared between computers. Nothing reads the permanent ids yet; they are the first step of sharing meetings and voices through the server (docs/shared-library-design.md).
 
 ## 12. Repository layout
 

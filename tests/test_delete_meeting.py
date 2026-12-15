@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 
@@ -310,7 +311,10 @@ def test_a_meeting_restored_from_the_recycle_bin_comes_back_to_the_list(tmp_path
     other = meetings / "not-a-meeting"
     for folder in (processed, recorded, known, other):
         folder.mkdir(parents=True)
-    (processed / "meeting.json").write_text('{"mode": "board-room", "started_at": "2026-12-01T09:30:00+11:00"}', encoding="utf-8")
+    uid = "m_" + "5c" * 16  # its permanent id, written when it was recorded
+    (processed / "meeting.json").write_text(
+        json.dumps({"uid": uid, "mode": "board-room", "started_at": "2026-12-01T09:30:00+11:00"}), encoding="utf-8"
+    )
     (processed / "transcript.json").write_text("{}", encoding="utf-8")
     (recorded / "meeting.json").write_text("{}", encoding="utf-8")  # nothing in it: the folder's name says when
     (known / "meeting.json").write_text("{}", encoding="utf-8")
@@ -322,6 +326,8 @@ def test_a_meeting_restored_from_the_recycle_bin_comes_back_to_the_list(tmp_path
     assert set(found) == {processed.name, recorded.name, known.name}
     assert (found[processed.name].status, found[processed.name].mode) == ("done", "board-room")
     assert found[processed.name].started_at == "2026-12-01T09:30:00+11:00"
+    assert found[processed.name].uid == uid  # the same meeting as before it was deleted
+    assert found[recorded.name].uid not in (None, uid)  # recorded before permanent ids: given one now
     assert found[recorded.name].status == "recorded" and found[recorded.name].started_at.startswith("2026-12-02T14:15:00")
     assert restore_returned_meetings(db, meetings) == []  # once back, it is in the list like any other
     assert restore_returned_meetings(db, tmp_path / "nowhere") == []

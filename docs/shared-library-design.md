@@ -1,0 +1,193 @@
+# Shared library on the server: design
+
+15 December 2026. A proposal: only step 1 of section 11 is built, which changes nothing a person sees. It extends the processing server (docs/server-design.md) and reverses two of its rules, so the questions in section 12 need answers before it is switched on for a client.
+
+## 1. Summary
+
+Today each computer keeps its own meetings, people and voiceprints, and no other computer can see them. With a shared library, the organisation's server keeps them all, and every computer that is connected to it shows the same meetings and recognises the same voices.
+
+- A meeting recorded on one computer appears in the meetings list of the others, with its transcript, summary and recording.
+- A voice named on one computer is recognised in meetings recorded on any other.
+- A correction made on one computer shows on the others.
+- Deleting a meeting, or forgetting a person's voice, removes it from the server and from every computer.
+
+Recording still happens on the computer, and never waits for the server. A computer that cannot reach the server keeps working with what it has, and catches up when the server answers again.
+
+The shared library is optional and off to begin with, like the processing server itself. It needs the server; it does not need meetings to be processed there.
+
+## 2. What changes
+
+| | Today | With the shared library |
+|---|---|---|
+| Recording | On the computer | No change |
+| Where a meeting is kept | On the computer that recorded it | On the server, and on each computer that has opened it |
+| People and voiceprints | Each computer has its own | One set on the server; each computer keeps a copy |
+| Who can see a meeting | The computer that recorded it | Every computer in the same library (section 3) |
+| The server after a job | Deletes the recording and transcript | Keeps them, in the library |
+| Master copy | The laptop | **The server.** It must be backed up (section 9). |
+| Settings, AI keys, Microsoft 365 sign-ins, chosen microphone | On the computer | No change: never sent |
+
+Two rules in docs/server-design.md change: "the server keeps a copy only while it works on it" (section 5 there) and "voiceprints are not pooled". The README's promise for server mode, "nothing leaves your organisation's network", still holds.
+
+## 3. Who sees what
+
+The server holds one or more **libraries**. Each computer's key belongs to one library, chosen when the administrator adds the computer:
+
+    python -m server add-device "Reception laptop" --library Office
+
+Computers in the same library share everything in it: meetings, people and voiceprints. Computers in different libraries share nothing.
+
+- **One library for everyone** is the default, and the simplest: every computer sees every meeting.
+- **A library for each team, or for each person with two computers**, keeps meetings apart. The cost is that a voice named in one library is not known in another.
+
+**Decided 15 December 2026: one library for everyone to begin with.** This may change, so each key still carries a library's name, and more libraries can be added later without changing the app.
+
+There are no user accounts: a key stands for a computer, as it does today. Sharing one meeting with chosen people is not in this design.
+
+## 4. What is kept on the server
+
+For each meeting: `meeting.json`, the two sound tracks, `transcript.json`, `transcript.raw.json`, `embeddings.npz` and `summary.json`. Exports are not kept, because every computer makes them from the transcript. The `live/` folder is not kept: it is working data from the recording.
+
+For each person: name, email, and their voiceprints, each with its eight-second clip so the People page can play it on any computer.
+
+Not kept: settings, AI keys and AI usage, Microsoft 365 sign-ins, and which person is each computer's owner.
+
+The vocabulary (words to correct) is not shared in the first version; it can be added the same way later.
+
+## 5. How the computers and the server stay in step
+
+### 5.1 The same identity everywhere
+
+Each computer numbers its people 1, 2, 3 on its own, and transcripts store those numbers. Person 5 on one laptop is not person 5 on another. So every person, voiceprint and meeting gets a **permanent id**, a random code made once (such as `p_3f9a…`), that is the same on every computer and on the server.
+
+- The computer keeps its own numbers for its own use, and stores the permanent id beside each (database layout 4).
+- A transcript sent to the server carries the permanent ids. A computer that receives one fills in its own numbers.
+- A meeting's folder name (its start time) is not its identity: two computers can start a meeting in the same second.
+
+As built (`app/store/ids.py`, `app/store/db.py`): the ids are `p_`, `v_` or `m_` and 32 hex digits, in a `uid` column of each table. Upgrading gives every existing row one, and a row saved without one is given one by the database itself. A new meeting's id is also written in its `meeting.json`, so a folder that comes back to the list (restored from the Recycle Bin, or after `app.db` is lost) is the same meeting; a copy of a folder is given a new id. A meeting recorded before this has its id in the database only, until it is first shared. Nothing reads the ids yet.
+
+### 5.2 Sending and receiving
+
+The server numbers every change it accepts: 1, 2, 3 and so on. A computer remembers the last number it has seen and asks "what changed after that?". The answer is the items as they are now, not a history.
+
+- **Sending.** When something changes on a computer (a meeting is processed, a line corrected, a summary made, a voice named, something deleted), it is sent within a few seconds. If the server cannot be reached, the change waits and is sent later.
+- **Receiving.** A computer asks when the app starts, and then holds one request open that the server answers as soon as anything changes (the same long poll the progress panel uses). Other computers show a change within seconds.
+- **Sound tracks** are large (up to about 400 MB for an hour's meeting; to be measured). The recording computer uploads them once. Another computer downloads them only when someone opens that meeting there, and shows the transcript meanwhile. A meeting whose sound is not on this computer has a mark in the list.
+
+### 5.3 Two computers changing the same thing
+
+Every file and person on the server has a version. A change says which version it was made from.
+
+- **Transcript.** If two people correct the same transcript, the first save wins. The second computer is told the transcript has changed, loads the new one, and that one correction is lost. This is the app's existing "this transcript has changed since it was opened" message (`StaleTranscriptError`). Each correction is saved as it is made, so one correction is the most that can be lost.
+- **A person's name or email.** The later change wins.
+- **Voiceprints** are only added or deleted, never edited, so they cannot clash. A person keeps at most ten; the oldest go.
+- **Processing a meeting again** replaces its transcript for everyone, as it does on one computer today.
+
+### 5.4 Joining a library
+
+A computer that joins may already have its own meetings and people.
+
+- Its meetings are uploaded. The user is asked once, with the count and size, and can choose to keep some private by not joining. (No per-meeting choice in the first version.)
+- Its people are matched with the library's: by email first; by name only when their voiceprints also match, or one side has none. Two people with the same name and different voices stay two people, shown on the People page to be merged or renamed by hand. This keeps the rule that the app never guesses between two similar people.
+
+### 5.5 Deleting and forgetting
+
+- **A meeting deleted on one computer** is deleted on the server, and from every other computer the next time each one connects. On the computer that deleted it, it goes to the Recycle Bin as now; on the others it is removed.
+- **A person forgotten on one computer** (People page) is forgotten everywhere: the server deletes their voiceprints and clips, removes their voice from every stored meeting's `embeddings.npz`, and every computer does the same with `app/store/forget.py` when it next connects.
+- The server keeps a record that the id was deleted, with no name or voice in it, so a computer that was switched off for a month cannot bring the data back.
+- The confirmation text says the deletion is for everyone.
+
+## 6. Without the server
+
+Nothing a person does waits for the server.
+
+| Case | What happens |
+|---|---|
+| Server not reachable | The app works with its own copies. Changes wait and are sent later. The status line says the library is not connected. |
+| A meeting from another computer, sound not downloaded, server not reachable | The transcript opens; playing the sound says it needs the server. |
+| Two computers changed the same transcript while one was away | Section 5.3: the one that reaches the server first wins. The other computer keeps its version as a file beside the meeting, so nothing is lost silently. |
+| Computer removed on the server (`remove-device`) | Its key stops working. What is already on that computer stays there; disk encryption is what protects a lost laptop. |
+
+## 7. Processing with a shared library
+
+- **Processed on the server:** when the job ends, the server files the recording and transcript in the library instead of deleting them. The laptop does not need to upload the tracks twice.
+- **Processed on the laptop:** the laptop uploads the finished meeting.
+- **Voiceprints for a job** come from the library, so a voice named on any computer is matched. Until that is built, the laptop sends its own copy with each job, as now, and that copy is already the library's.
+
+## 8. The server
+
+### 8.1 New calls
+
+All under `/v1/library`, with the device key, HTTPS only. A key reaches only its own library.
+
+| Call | Does |
+|---|---|
+| `GET /changes?after=N&wait=S` | Everything changed after change N: people, voiceprints, meetings, files and deletions. Waits up to S seconds if there is nothing yet. |
+| `PUT /people/{id}` | Add or change a person. |
+| `DELETE /people/{id}` | Forget a person everywhere. |
+| `PUT /voiceprints/{id}`, `DELETE /voiceprints/{id}` | Add or delete one voiceprint, with its clip. |
+| `PUT /meetings/{id}` | Add a meeting, or change its details. |
+| `PUT /meetings/{id}/files/{name}` | Upload one file, with its SHA-256 and the version it replaces. Refused (409) if the server has a newer one. |
+| `GET /meetings/{id}/files/{name}` | Download one file. |
+| `DELETE /meetings/{id}` | Delete a meeting everywhere. |
+
+`GET /v1/health` gains whether the library is switched on, and how much disk is free.
+
+### 8.2 Inside
+
+- One SQLite database for the library's records, opened by the server process alone, and one folder per meeting for its files. Both on the data volume.
+- Uploads are checked as tracks are today: size limit, SHA-256, FLAC only for sound, and JSON files must parse and stay under a size limit.
+- Server logs hold ids, sizes and times, never names or words, as now.
+- New commands: `list-libraries`, `library-size`, and `remove-device` as now.
+
+### 8.3 Disk and backup
+
+- **Disk.** Sound is nearly all of it. As a first estimate, 30 computers recording five hours a week each is 150 hours a week, or up to about 60 GB a week. This must be measured on real meetings before a disk is chosen.
+- **Keeping sound for a set time.** A server setting can delete the sound tracks of meetings older than a number of days and keep their transcripts. Off by default. A meeting without its sound cannot be processed again or played.
+- **Backup.** The server is now the master copy, so the client's IT must back up the data volume. A laptop still holds the meetings it recorded or opened, but not the others.
+
+## 9. Privacy and security
+
+- **Voiceprints are pooled.** plan.md section 10 says sharing voiceprints across a team needs consent and sign-off. This design is that sharing, so the client must agree before it is switched on.
+- **More people can read each meeting.** In one library, anyone with a connected computer can open every meeting in it. Section 3 is how that is limited.
+- **A key opens a library, not just one laptop's jobs.** A lost laptop's key must be removed on the server promptly. The key is still stored encrypted for the Windows user and tied to the server address.
+- **At rest.** The server's data volume must be encrypted, as the design already asks for job folders. It now matters more, because data stays.
+- **N1.** For an organisation using the library, recordings, transcripts and voiceprints are kept on its server. README and plan.md wording changes with the build.
+
+## 10. On the computer
+
+- **Settings, Processing server page:** a switch, *Share meetings and voices with the other computers on this server*, shown when the server offers a library. Joining shows what will be uploaded (section 5.4).
+- **Meetings list:** meetings from other computers appear with the rest. A mark shows one whose sound is not on this computer. The preview says which computer recorded it.
+- **Status:** one line for the library's state: up to date, sending, or not connected.
+- **People page:** no new controls. Forgetting says it applies to every computer.
+- No question is added on Stop, and nothing is asked before recording.
+
+## 11. Build order
+
+Each step is its own pull request and leaves the app working.
+
+1. **Permanent ids on the computer.** Database layout 4 and `meeting.json`. No change in behaviour. **Built** (section 5.1).
+2. **The library on the server.** Storage, the change list, the calls in section 8.1, libraries on device keys, tests.
+3. **People and voiceprints in step,** with forgetting everywhere. Small, and the most useful part: every computer recognises everyone.
+4. **Meetings in step:** transcripts and summaries first, then sound on demand, with deleting everywhere. The list and status changes.
+5. **Jobs filed in the library** (section 7), and voiceprints for a job taken from it.
+6. **Keeping sound for a set time, disk report, README, plan.md and server/README.md.**
+
+## 12. Open questions
+
+1. **Who sees what** (section 3): answered, one library for everyone to begin with.
+2. Has the client agreed to pooled voiceprints and to recordings staying on the server (section 9)?
+3. How long should sound be kept on the server: for ever, or a set time (section 8.3)?
+4. Should a laptop keep the sound of its own meetings after uploading them? Proposed: yes, so it works away from the office.
+5. Who backs up the server, and how often?
+
+## 13. Checks before release
+
+- A meeting recorded on computer A opens on computer B with the same transcript, names, summary and sound.
+- A voice named on A is recognised in the next meeting recorded on B.
+- The same line corrected on A and B at once: one wins, the other is told, neither file is damaged.
+- A meeting deleted on A is gone from the server's disk and from B. A person forgotten on A has no voiceprint left on the server, in any stored `embeddings.npz`, or on B.
+- A computer switched off through a deletion does not bring the data back when it reconnects.
+- A key for one library cannot read, change or list another library.
+- Server stopped: recording, review and export all work; changes arrive when it is back.
+- Server logs hold no names or words.
