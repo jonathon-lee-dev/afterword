@@ -57,6 +57,8 @@ class _UpdateCheckWorker(QThread):
             self.done.emit(updates.check())
         except updates.UpdateCheckError as error:
             self.done.emit(error)
+        except Exception as error:  # noqa: BLE001 - anything else must still end the check, or Settings waits for ever
+            self.done.emit(updates.UpdateCheckError(f"The check did not finish ({type(error).__name__}). Try again later."))
 
 
 class _DownloadWorker(QThread):
@@ -83,6 +85,8 @@ class _DownloadWorker(QThread):
             pass  # Settings closed: the partial download is deleted
         except updates.UpdateError as error:
             self.done.emit(error)
+        except Exception as error:  # noqa: BLE001 - anything else must still end the download, or Settings waits for ever
+            self.done.emit(updates.UpdateError(f"The download did not finish ({type(error).__name__}). Try again later."))
 
 
 class _AIWorker(QThread):
