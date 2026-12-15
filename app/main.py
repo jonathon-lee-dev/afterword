@@ -99,7 +99,6 @@ def _report_crash(kind, error, trace) -> None:
 def main(argv: list[str] | None = None) -> int:
     """`--tray`: start with the window hidden, as at login (app/autostart.py)."""
     argv = sys.argv if argv is None else argv
-    hidden = autostart.TRAY_ARGUMENT in argv
     sys.excepthook = _report_crash
     application = QApplication(argv)
     application.setApplicationName("Afterword")
@@ -124,6 +123,7 @@ def main(argv: list[str] | None = None) -> int:
     from app.ui import tray
     from app.ui.main_window import MainWindow
 
+    hidden = autostart.TRAY_ARGUMENT in argv
     name = single_instance.server_name(app_data_dir())
     running = single_instance.claim(app_data_dir())  # noqa: F841 (held for the app's life)
     if running is None:
