@@ -612,11 +612,75 @@ def test_a_several_speaker_track_drafts_its_words_under_the_first_passes_speaker
     logits = np.full((700, 8), -5.0, dtype=np.float32)
     logits[0:300, 0] = 5.0
     logits[310:610, 1] = 5.0
-    track._pass = SimpleNamespace(logits=lambda: logits)
+    track._pass = SimpleNamespace(logits=lambda: logits, scored_seconds=7.0)
     track._segments_from_logits = nemotron.segments_from_logits
+    track._waiting, track._settled_to, track._labelled = [], 7.0, ((), [])
+    track._quick = SimpleNamespace(words_from=lambda seconds: [])
 
     turns = track.draft()
     assert [(t.speaker, t.text, t.start) for t in turns] == [("SPEAKER_00", "Hello all.", 0.2), ("SPEAKER_01", "Hi there.", 3.3)]
+
+
+def test_a_several_speaker_track_drafts_the_newest_words_before_the_speaker_pass_reaches_them():
+    track = live_module.SpeakersTrack.__new__(live_module.SpeakersTrack)
+    track.name = "system"
+    track._cache = pieces.ClipCache("fake")
+    track._cache.add(0.0, 3.1, True, [Word("Hello", 0.2, 0.6), Word("all.", 0.7, 1.0)])
+    logits = np.full((300, 8), -5.0, dtype=np.float32)
+    logits[0:300, 0] = 5.0
+    track._pass = SimpleNamespace(logits=lambda: logits, scored_seconds=3.0)
+    track._segments_from_logits = nemotron.segments_from_logits
+    track._settled_to, track._labelled = 3.0, ((), [])
+    track._waiting = [(2.0, 2.9, False)]  # settled, not yet transcribed: the quick draft's words stand in from here
+    quick = [Word("Hello", 0.2, 0.6), Word("all.", 0.7, 1.0), Word("So", 2.3, 2.7), Word("first", 3.4, 3.8)]
+    track._quick = SimpleNamespace(words_from=lambda seconds: [w for w in quick if (w.start + w.end) / 2 >= seconds])
+
+    turns = track.draft()
+    assert [(t.speaker, t.text) for t in turns] == [("SPEAKER_00", "Hello all."), (pieces.UNKNOWN_SPEAKER, "So first")]
+
+    track._waiting = []  # transcribed now, and the speaker pass has reached 3 s
+    track._cache.add(2.0, 2.9, False, [Word("So", 2.3, 2.7)])
+    assert [(t.speaker, t.text) for t in track.draft()] == [("SPEAKER_00", "Hello all. So"), (pieces.UNKNOWN_SPEAKER, "first")]
+
+
+def test_a_one_speaker_track_drafts_its_words_before_the_transcript_cuts_them(monkeypatch):
+    monkeypatch.setattr(pieces, "CHECK_SECONDS", 30.0)  # the transcript proper waits 30 s before its first cut
+    track = SingleTrack("mic", _Transcriber(), _Detector())
+    sound = np.zeros(10 * RATE, dtype=np.float32)
+    sound[1 * RATE : 3 * RATE] = 0.1  # talk, then a pause
+    sound[5 * RATE : 6 * RATE] = 0.1
+
+    for start in range(0, len(sound), RATE // 10):
+        track.receive(sound[start : start + RATE // 10])
+        while track.work():
+            pass
+
+    assert track.report() == {"transcribed": 0.0, "words": 0}  # the transcript has not cut yet
+    turns = track.draft("OWNER")
+    # The quick draft's two pieces, cut in the pauses at 3 to 4 s and 6 to 8 s
+    assert [(t.speaker, round(t.start, 1)) for t in turns] == [("OWNER", 0.1), ("OWNER", 3.6)]
+
+
+def test_the_quick_draft_skips_ahead_when_it_falls_far_behind():
+    quick = live_module.QuickNotes(_Transcriber(), _Detector())
+    quick.receive(np.full(int((live_module.QUICK_MAX_BEHIND_SECONDS + 5) * RATE), 0.1, dtype=np.float32))
+    assert not quick.work()  # skipped to the newest sound: the next look is 2 s on from there
+    assert len(quick._tail.samples) == 0
+    quick.receive(np.full(2 * RATE, 0.1, dtype=np.float32))
+    quick.receive(np.zeros(2 * RATE, dtype=np.float32))
+    while quick.work():
+        pass
+    assert [round(w.start, 1) for w in quick.words_from(0.0)] == [35.1]  # nothing from the sound skipped
+
+
+def test_the_draft_is_written_only_when_it_changes(tmp_path):
+    turns = [Turn(1.0, 2.0, "OWNER", "mic", [Word("Hi.", 1.0, 2.0)])]
+    text = pieces.save_draft(tmp_path, turns)
+    draft = tmp_path / "live" / pieces.DRAFT_FILE
+    draft.unlink()
+    assert pieces.save_draft(tmp_path, turns, unless=text) == text and not draft.exists()
+    pieces.save_draft(tmp_path, turns + [Turn(3.0, 4.0, "", "system", [Word("Yes.", 3.0, 4.0)])], unless=text)
+    assert [turn["speaker"] for turn in pieces.load_draft(tmp_path)] == ["OWNER", ""]
 
 
 def test_a_saved_draft_is_refused_when_it_is_not_one_this_version_wrote(tmp_path):

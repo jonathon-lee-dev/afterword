@@ -60,7 +60,7 @@ It also appears as **Afterword** in Task Manager's **Startup apps** list, where 
    Until you pick a device, the app uses whichever one Windows has as its default when recording starts, so a headset that Windows switches to when you plug it in is the one recorded. Picking the device marked *(default)* goes back to that.
 5. Optional: type the attendees' names, one per line. They become one-click choices later.
 6. Click **Record**. Recording starts at once.
-7. Leave the app running during the meeting. The clock counts up, and the two level traces above it should move when people talk. **Live notes** under the form show what has been said so far. The words appear a little after they are said, a few sentences at a time, and the note above them says how far behind they are. They are a draft: who said what can still change, and names are added after the meeting.
+7. Leave the app running during the meeting. The clock counts up, and the two level traces above it should move when people talk. **Live notes** under the form show what has been said so far. The words appear a few seconds after they are said, first under **Speaker ?**; when several people share a track, who is speaking is filled in about half a minute later. The note above them says how far behind they are. They are a draft: who said what can still change, and names are added after the meeting.
 8. Click **Stop** at the end. Processing starts at once; nothing is asked. If more than 8 people spoke in the room, or a Teams call had only one other person, you can click **Process again** on the transcript afterwards and enter the number of speakers (see [Check the transcript](#check-the-transcript)).
 
 ### Teams meetings are noticed for you

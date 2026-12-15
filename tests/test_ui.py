@@ -1450,6 +1450,7 @@ def test_the_page_of_a_meeting_being_processed_shows_the_draft_made_during_it(qa
         Turn(3.0, 4.0, "OWNER", "mic", [Word("Hello.", 3.0, 4.0)]),
         Turn(70.0, 71.0, "SPEAKER_01", "system", [Word("Hi.", 70.0, 71.0)]),
         Turn(3700.0, 3701.0, "SPEAKER_03", "system", [Word("Bye.", 3700.0, 3701.0)]),
+        Turn(3702.0, 3703.0, pieces.UNKNOWN_SPEAKER, "system", [Word("Cheers.", 3702.0, 3703.0)]),
     ])  # fmt: skip
     page._tick()
     assert not page.draft.isHidden()
@@ -1458,6 +1459,7 @@ def test_the_page_of_a_meeting_being_processed_shows_the_draft_made_during_it(qa
         "1:05  Speaker 1: Morning all.",
         "1:10  Speaker 2: Hi.",
         "1:01:40  Speaker 1: Bye.",
+        "1:01:42  Speaker ?: Cheers.",  # the speaker pass had not reached it
     ]
 
 

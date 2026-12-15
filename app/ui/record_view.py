@@ -5,10 +5,11 @@ looks up the calendar event happening now, and its invited people fill the
 Attendees box if it is empty (graph_calendar.py).
 
 While it records, the live notes under the form show what has been said so far: the draft the live
-worker saves every few seconds (pieces.save_draft), with speakers numbered as the first speaker pass
-hears them. The words come some seconds to a minute or so after they are said, a few sentences at a
-time, because the worker transcribes a stretch once its speaker pauses. Without a live worker (switched
-off in Settings, or the models are not installed) there are no live notes.
+worker saves every second when it changes (pieces.save_draft), with speakers numbered as the first
+speaker pass hears them. Words show a few seconds after they are said (live.QuickNotes), first under
+"Speaker ?"; on a track with several speakers the speaker pass reaches them some 30 seconds later and
+numbers them. Without a live worker (switched off in Settings, or the models are not installed) there
+are no live notes.
 """
 
 import sys
@@ -112,9 +113,9 @@ _STACK_BELOW = 760
 _WRAP_BELOW = 520
 _STAGE_MIN_WIDTH = 340
 _CLOCK_AT_REST = "0:00:00"
-# How often the live notes look for a newer draft, in milliseconds. The worker saves one every 5 s.
-_NOTES_EVERY_MS = 2000
-_NOTES_WAITING = "Words appear here a little after they are said, a few sentences at a time."
+# How often the live notes look for a newer draft, in milliseconds. The worker saves one every second.
+_NOTES_EVERY_MS = 500
+_NOTES_WAITING = "Words appear here a few seconds after they are said."
 _NOTES_STOPPED = (
     "Live notes stopped: this computer could not keep up while recording. "
     "The full transcript is still made after the meeting."
@@ -746,7 +747,8 @@ class RecordView(QWidget):
             behind = max(0.0, recorder.elapsed() - self._notes_until)
             self._notes_state.setText(
                 f"A draft, up to {clock_text(self._notes_until)}: {behind_text(behind)} behind. "
-                "Who said what can still change, and names are added after the meeting."
+                "Speaker ? is someone not yet told apart. Who said what can still change, "
+                "and names are added after the meeting."
             )
 
     def _set_controls_enabled(self, enabled: bool) -> None:
