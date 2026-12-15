@@ -14,10 +14,13 @@ while there is one. Work that still fails for want of a connection stays waiting
 when the connection next changes, when the app starts, and every RETRY_MINUTES meanwhile.
 
 Requests go on background threads, so the window never waits for the service: one word check and
-one summary at a time, side by side. A meeting checked and summarised automatically has both asked
-for at once, which takes about as long as the slower of the two instead of both added up (on a
-30-minute meeting about 40 s instead of 60). The summary is written from the transcript as it is
-when asked for; names added afterwards make it stale, and Summarise again includes them.
+one summary at a time, side by side. A meeting checked and summarised automatically is checked
+first and summarised once the check is done, because the check now changes the words itself: a
+summary made alongside it would be written from the misheard words and be out of date at once (on
+a 30-minute meeting about 60 s in all, against 40 s side by side). If the check fails, the summary
+goes ahead from the words as they are. Another meeting's check can run beside this one's summary.
+The summary is written from the transcript as it is when asked for; names added afterwards make it
+stale, and Summarise again includes them.
 """
 
 import threading
@@ -149,30 +152,38 @@ class AIService(QObject):
         summary.mark_pending(Path(folder), destination)
         self.run_pending()
 
+    def _automatic_work_can_run(self) -> bool:
+        return not self._shut and summary.is_automatic(self._db) and self.ready() and self.online() is not False
+
     def run_pending(self) -> None:
         """Do the work waiting for the connection, if automatic work is on and the computer is online."""
-        if self._shut or not summary.is_automatic(self._db) or not self.ready():
-            return
-        if self.online() is False:
-            return  # told again when the connection comes back
+        if not self._automatic_work_can_run():
+            return  # if offline, told again when the connection comes back
         check_words = corrections.is_automatic(self._db)
         destination = ai.destination(self._db)
         for meeting in self._db.meetings():
             folder = meeting.folder
             if not (Path(folder) / TRANSCRIPT_JSON).is_file():
                 continue
-            for kind in (WORDS, SUMMARY):
-                pending = _pending_file(kind, folder)
-                if not pending.is_file() or (kind == WORDS and not check_words) or self.busy(kind, folder):
-                    continue
-                meant_for = summary.marked_for(pending)
-                if meant_for is not None and meant_for != destination:
-                    # Waiting for a service the user has since switched away from: it is not sent to the new
-                    # one without being asked. The Summary or Check words button still sends it there.
-                    pending.unlink(missing_ok=True)
-                    continue
-                self._queue.append((kind, folder))
+            if check_words:
+                self._queue_waiting(WORDS, folder, destination)
+            self._queue_waiting(SUMMARY, folder, destination)
         self._next()
+
+    def _queue_waiting(self, kind: str, folder: str, destination: str) -> None:
+        """Queue a meeting's automatic work of this kind, if it is waiting and not already on its way."""
+        pending = _pending_file(kind, folder)
+        if not pending.is_file() or self.busy(kind, folder):
+            return
+        if kind == SUMMARY and self.busy(WORDS, folder):
+            return  # summarised from the corrected words: queued when the check is done (_finish)
+        meant_for = summary.marked_for(pending)
+        if meant_for is not None and meant_for != destination:
+            # Waiting for a service the user has since switched away from: it is not sent to the new
+            # one without being asked. The Summary or Check words button still sends it there.
+            pending.unlink(missing_ok=True)
+            return
+        self._queue.append((kind, folder))
 
     def forget(self, folder: str) -> None:
         """The meeting was deleted: drop its work. A job already on its way is not saved."""
@@ -251,19 +262,27 @@ class AIService(QObject):
             self.finished.emit(kind, folder, False, "The meeting was deleted before the answer came.")
         elif kind == WORDS:
             transcript = MeetingTranscript(Path(folder))
-            # A line changed or deleted meanwhile keeps no suggestion: its words are not the ones checked.
+            # A line changed or deleted meanwhile is not corrected: its words are not the ones checked.
             found = {
                 index: items for index, items in answer.items()
                 if index < len(transcript.turns) and index < len(sent) and transcript.turns[index]["text"] == sent[index]
             }
-            count = transcript.set_word_suggestions(found, chosen.model)
-            _pending_file(WORDS, folder).unlink(missing_ok=True)
-            self.errors.pop((kind, folder), None)
-            self.finished.emit(kind, folder, True, f"{count} suggested correction{'' if count == 1 else 's'}.")
+            try:
+                count = transcript.correct_words(found, chosen.model)
+            except OSError:  # StaleTranscriptError too: written meanwhile, so these words may no longer be there
+                self._fail(kind, folder, ai.AIError("The corrections could not be saved to the transcript.", try_later=True))
+            else:
+                _pending_file(WORDS, folder).unlink(missing_ok=True)
+                self.errors.pop((kind, folder), None)
+                self.finished.emit(kind, folder, True, f"{count} correction{'' if count == 1 else 's'} made.")
         else:
             summary.save(Path(folder), summary.new_summary(sent, answer, self._own_prompt, chosen.model))
             self.errors.pop((kind, folder), None)
             self.finished.emit(kind, folder, True, "")
+        if kind == WORDS and self._automatic_work_can_run():
+            # This meeting's automatic summary, which waited for the corrected words. Only it: a check that failed
+            # is tried again later (_fail), not straight away.
+            self._queue_waiting(SUMMARY, folder, ai.destination(self._db))
         self._next()
 
     def _fail(self, kind: str, folder: str, error: ai.AIError) -> None:

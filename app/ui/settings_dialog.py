@@ -345,7 +345,7 @@ class SettingsDialog(QDialog):
             ),
         )
 
-        # The AI service, for summaries and suggested word corrections (app/ai.py): off until switched on
+        # The AI service, for summaries and word corrections (app/ai.py): off until switched on
         self._ai_worker: _AIWorker | None = None
         self._checked_model = ""  # the model the key was last tested with
         self._ai_on = QCheckBox()
@@ -402,13 +402,18 @@ class SettingsDialog(QDialog):
         self._prompt = PromptEditor(summary.prompt(db))
         summary_section = self._section(
             "AI summaries and corrections (optional)",
-            self._check_row(self._ai_on, "Use an AI service to summarise transcripts and suggest corrections"),
+            self._check_row(self._ai_on, "Use an AI service to summarise transcripts and correct misheard words"),
             self._privacy,
             self._service_form,
             self._key,
             key_buttons,
             self._key_status,
-            self._check_row(self._corrections, "Suggest corrections to misheard names and words (you accept or keep each one)"),
+            self._check_row(self._corrections, "Correct misheard names and words"),
+            self._note(
+                "Corrections are made without asking. Each one is underlined on its line, with a green mark showing "
+                "the old words, and Put back undoes it. Only a name or term the app knows, or a close spelling of a "
+                "word, is changed; numbers, dates and \"not\" are left alone unless the speech engine was unsure of them."
+            ),
             self._check_row(self._auto_summary, "Do this automatically for each new transcript, as soon as the computer is online"),
             self._note(
                 "When a meeting finishes processing it is checked and summarised straight away if the computer is "
@@ -487,8 +492,8 @@ class SettingsDialog(QDialog):
             "Starting up",
             self._check_row(self._at_login, "Start Afterword when I log in to Windows"),
             self._note(
-                "It starts in the notification area by the clock, without opening its window, "
-                "so it is ready to notice a Teams meeting."
+                "On unless you switch it off. It starts in the notification area by the clock, without opening "
+                "its window, so it is ready to notice a Teams meeting."
             ),
         )
         login_section.setVisible(autostart.available())
@@ -598,7 +603,7 @@ class SettingsDialog(QDialog):
             ("Names and vocabulary", "said", "Words the app gets wrong, and when voices are named.", (vocabulary_section, naming_section)),
             ("Processing server", "server", "Optional. Make transcripts on your organisation's server.", (server_section,)),
             ("Microsoft 365", "calendar", "Optional. The people invited to a meeting, and Teams transcripts.", (calendar_section,)),
-            ("AI service", "sparkle", "Optional. Summaries and suggested corrections.", (summary_section,)),
+            ("AI service", "sparkle", "Optional. Summaries and corrections to misheard words.", (summary_section,)),
         )
         self._ai_page = len(pages) - 1
         self._server_page = [page[0] for page in pages].index("Processing server")
@@ -979,7 +984,7 @@ class SettingsDialog(QDialog):
             "sends nothing out."
         )
         self._privacy.setText(
-            f"Adds a Summary button to each transcript and, if chosen below, suggested corrections. {sent} Recordings "
+            f"Adds a Summary button to each transcript and, if chosen below, corrects misheard words. {sent} Recordings "
             "and voiceprints stay on this computer. Requests are charged to the API key's account: cents for a "
             "one-hour meeting."
         )

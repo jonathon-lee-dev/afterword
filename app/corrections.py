@@ -1,9 +1,12 @@
-"""Suggested corrections to words the speech engine misheard, from the AI service (app/ai.py).
+"""Corrections to words the speech engine misheard, from the AI service (app/ai.py).
 
 The model reads the transcript with the attendees, the speakers' names, the meeting's subject and the
 vocabulary list, with the words the speech engine was unsure of marked, and proposes corrections:
-which line, the words as they stand, what they should be, and why. Nothing changes until the user
-accepts a suggestion on its line. The code throws out any proposal that breaks these rules:
+which line, the words as they stand, what they should be, and why. The code throws out any proposal
+that breaks the rules below, and makes the rest itself, without anyone having to accept them. Each
+correction stays marked on its line with the words it replaced, so a person can see it and put the
+old words back (put_back). (Before 0.2.40 they were only suggested, and a person accepted each one;
+transcripts checked then may still hold such suggestions.) The rules:
 
 - the line must exist and the words must really be in it;
 - a few words at most, so a sentence is never rewritten;
@@ -17,9 +20,10 @@ accepts a suggestion on its line. The code throws out any proposal that breaks t
   vocabulary list), so "approved" cannot become "rejected", nor "increase" become "decrease".
 
 What was said in the meeting reaches the model, so a participant could try to steer it; these rules,
-applied here rather than asked of the model, are what keep a suggestion to a misheard word.
+applied here rather than asked of the model, are what keep a correction to a misheard word. They matter
+more now that nobody approves a correction before it is made.
 
-An accepted correction keeps the time span and punctuation of the words it replaces, as the
+A correction keeps the time span and punctuation of the words it replaces, as the
 vocabulary list's corrections do (app/pipeline/vocabulary.py), and carries no confidence: the
 spelling is now one a person chose. transcript.raw.json, the pipeline's own output, is never changed.
 
@@ -32,7 +36,7 @@ from difflib import SequenceMatcher
 from app import ai
 from app.pipeline.flags import LOW_CONFIDENCE, SUGGESTED_WORDS
 
-ENABLED_SETTING = "corrections_enabled"  # "1" (the default): suggest corrections (with the AI service switched on)
+ENABLED_SETTING = "corrections_enabled"  # "1" (the default): correct misheard words (with the AI service switched on)
 PENDING_FILE = "words.pending"  # in a meeting's folder: waiting to be checked when the computer is online
 
 MAX_WRONG_WORDS = 4  # the most words one suggestion may replace
@@ -201,13 +205,14 @@ def unsure(word: dict, threshold: float) -> bool:
     return word.get("conf") is not None and word["conf"] < threshold
 
 
-def apply(turn: dict, suggestion: dict, threshold: float) -> bool:
-    """Put a suggestion into its line. False, and nothing changes, when its words are no longer there."""
+def apply(turn: dict, suggestion: dict, threshold: float) -> list[dict] | None:
+    """Put a suggestion into its line, and return the words it replaced, as they were (what undo puts back).
+    None, and nothing changes, when its words are no longer there."""
     span = find(turn["words"], suggestion["wrong"])
     if span is None:
-        return False
+        return None
     first, last = span
-    old = turn["words"][first:last]
+    old = [dict(word) for word in turn["words"][first:last]]
     lead, tail = _PARTS.match(old[0]["w"]).group(1), _PARTS.match(old[-1]["w"]).group(3)
     right = suggestion["right"].split()
     start, end = old[0]["start"], old[-1]["end"]
@@ -222,11 +227,39 @@ def apply(turn: dict, suggestion: dict, threshold: float) -> bool:
         new[-1]["w"] += tail
     new[0]["start"], new[-1]["end"] = start, end
     turn["words"][first:last] = new
+    _words_changed(turn, threshold)
+    return old
+
+
+def put_back(turn: dict, correction: dict, threshold: float) -> bool:
+    """Undo a correction made by `apply`: its words go back as they were, with their times and confidence.
+    False, and nothing changes, when the corrected words are no longer in the line (a person edited it)."""
+    right = [key(part) for part in correction["right"].split()]
+    was = correction.get("was") or []
+    if not right or not was:
+        return False
+    words = turn["words"]
+    for first in range(len(words) - len(right) + 1):
+        span = words[first:first + len(right)]
+        # The corrected words start where the old ones did and carry no confidence: that tells them from the same
+        # words said elsewhere in the line.
+        if (
+            [key(word["w"]) for word in span] == right
+            and all(word.get("conf") is None for word in span)
+            and span[0].get("start") == was[0].get("start")
+        ):
+            words[first:first + len(right)] = [dict(word) for word in was]
+            _words_changed(turn, threshold)
+            return True
+    return False
+
+
+def _words_changed(turn: dict, threshold: float) -> None:
+    """The line's text and its unsure-words flag, after its words changed."""
     turn["text"] = " ".join(word["w"] for word in turn["words"])
     still_unsure = any(unsure(word, threshold) for word in turn["words"])
     flags = [flag for flag in turn.get("flags", []) if flag != LOW_CONFIDENCE]
     turn["flags"] = flags + [LOW_CONFIDENCE] if still_unsure else flags
-    return True
 
 
 # ---------------------------------------------------------------- the request
