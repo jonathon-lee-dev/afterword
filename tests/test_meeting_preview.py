@@ -206,6 +206,19 @@ def test_going_back_to_the_transcript_tab_keeps_the_line_picked(window, tmp_path
     assert window._stack.currentWidget() is view and view.current_row() == 2  # not read again from its file
 
 
+def test_a_transcript_drawn_again_keeps_its_columns_fitting_their_contents(window, tmp_path):
+    from PySide6.QtWidgets import QHeaderView
+
+    from app.ui.transcript_view import CHECK, SPEAKER, TIME
+
+    first, first_folder = _add(window, tmp_path, "2026-12-11T14:33:00+11:00")
+    _, second_folder = _add(window, tmp_path, "2026-12-10T10:00:00+11:00")
+    window.open_transcript(first_folder)
+    window.open_transcript(second_folder)  # over a table that has lines: its columns are held while it is filled
+    header = window.transcript_view._table.horizontalHeader()
+    assert all(header.sectionResizeMode(column) == QHeaderView.ResizeMode.ResizeToContents for column in (TIME, SPEAKER, CHECK))
+
+
 def test_in_the_window_the_transcript_has_no_heading_or_summary_button_of_its_own(window, tmp_path):
     from app import summary
 

@@ -65,6 +65,7 @@ from .summary_dialog import SummaryDialog
 from .widgets import FlowLayout, LevelTrace
 
 TIME, SPEAKER, TEXT, CHECK = range(4)
+_FITTED = (TIME, SPEAKER, CHECK)  # the columns as wide as their contents; the words take the rest
 NEW_SPEAKER = "New speaker…"
 UNDO_STEPS = 10  # how many changes Undo can take back, newest first
 _YES_NO = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
@@ -649,10 +650,9 @@ class TranscriptView(QWidget):
         header = self._table.horizontalHeader()
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setHighlightSections(False)
-        header.setSectionResizeMode(TIME, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(SPEAKER, QHeaderView.ResizeMode.ResizeToContents)
+        for column in _FITTED:
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(TEXT, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(CHECK, QHeaderView.ResizeMode.ResizeToContents)
         # Row heights follow the column widths, once the columns have all settled: several change in one go,
         # and a height worked out between two of those changes would be for a width that no longer holds.
         self._row_fit = QTimer(self)
@@ -1057,6 +1057,14 @@ class TranscriptView(QWidget):
         name_font.setWeight(QFont.Weight.Medium)
         time_font = theme.tabular(self._table.font())
 
+        # A column sized to fit its contents measures every line again each time a cell is written over: on an
+        # hour's transcript drawn a second time (another meeting opened, or a line changed), about two million
+        # measurements, a minute or more. Held at their widths while the cells are written, they are measured once after.
+        # An empty table (the first transcript opened) is quicker left as it is.
+        header = self._table.horizontalHeader()
+        held = _FITTED if self._table.rowCount() else ()
+        for column in held:
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
         self._table.setRowCount(len(transcript.turns))
         for i, turn in enumerate(transcript.turns):
             flags = turn.get("flags", [])
@@ -1095,6 +1103,8 @@ class TranscriptView(QWidget):
                 )
             else:
                 self._table.removeCellWidget(i, TEXT)
+        for column in held:
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         self._fit_columns()
         if 0 <= row < self._table.rowCount():
             self._table.selectRow(row)
