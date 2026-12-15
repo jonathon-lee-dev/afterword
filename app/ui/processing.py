@@ -17,12 +17,13 @@ pipeline runs here after all, or, if Settings says to wait for the server, serve
 """
 
 import json
+import re
 import sys
 import time
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, QProcessEnvironment, QTimer, Signal
-from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from app import remote
 from app.capture.live_feed import models_ready
@@ -217,6 +218,61 @@ def estimate_text(seconds: float | None) -> str:
     return text + (f" {rest} minutes" if rest else "")
 
 
+# The message stored in a meeting's meeting.json when processing it failed, so its page can say why later.
+LAST_ERROR = "last_error"
+_STOPPED = "Processing stopped unexpectedly."
+_ERROR_LINE = re.compile(r"^(?:[A-Za-z_][\w.]*\.)?([A-Z]\w*(?:Error|Exception|Exit|Interrupt))(?::\s*(.*))?$")
+_MAX_ERROR = 300  # characters: a message longer than this is cut, as no one reads past it
+
+
+def readable_error(output: str) -> str:
+    """What to tell the user when the processing program ended with an error but did not say why itself:
+    the words of the error at the end of its output, without the traceback or the error's code name."""
+    lines = [line.strip() for line in (output or "").splitlines() if line.strip()]
+    if not lines:
+        return _STOPPED
+    found = _ERROR_LINE.match(lines[-1])
+    if not found:
+        return _STOPPED  # a warning from a library, or part of a traceback: nothing the user can act on
+    kind, words = found.group(1), (found.group(2) or "").strip()
+    if kind == "MemoryError":
+        return "The laptop ran out of memory while processing. Close other programs and try again."
+    if not words:
+        return _STOPPED
+    if len(words) > _MAX_ERROR:
+        words = words[: _MAX_ERROR - 1].rstrip() + "…"
+    return f"{_STOPPED[:-1]}: {words}"
+
+
+def last_error(folder: str | Path) -> str:
+    """Why processing the meeting last failed (LAST_ERROR), or "" if it has not failed or the reason is lost."""
+    try:
+        meeting = json.loads((Path(folder) / MEETING_JSON).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    message = meeting.get(LAST_ERROR) if isinstance(meeting, dict) else None
+    return message if isinstance(message, str) else ""
+
+
+def keep_error(folder: str | Path, message: str | None) -> None:
+    """Write why processing failed into the meeting's meeting.json, or with None take the reason out."""
+    path = Path(folder) / MEETING_JSON
+    try:
+        meeting = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return  # no meeting.json to keep it in: the message box and the list still say it failed
+    if not isinstance(meeting, dict) or meeting.get(LAST_ERROR) == message or (message is None and LAST_ERROR not in meeting):
+        return
+    if message is None:
+        meeting.pop(LAST_ERROR, None)
+    else:
+        meeting[LAST_ERROR] = message
+    try:
+        path.write_text(json.dumps(meeting, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def describe(line: str) -> tuple[str | None, str | None]:
     """Turn one line of pipeline output into (progress text, error message)."""
     try:
@@ -238,6 +294,7 @@ class ProcessingView(QFrame):
     finished = Signal(str, bool, str)  # meeting folder, succeeded, error message
     progress = Signal(str)  # what it is doing now, as the panel says it
     server_unavailable = Signal(str, str)  # meeting folder, why: it waits for the processing server (Settings)
+    stop_requested = Signal()  # the panel's Stop button: the main window asks first, then calls cancel()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -272,11 +329,22 @@ class ProcessingView(QFrame):
         self._rule = QFrame()
         self._rule.setObjectName("rule")
         self._rule.setFixedHeight(1)
+        # Beside the caption, so it costs no height in a short window.
+        self.stop_button = QPushButton("Stop")
+        self.stop_button.setProperty("small", "true")
+        self.stop_button.setAccessibleName("Stop processing")
+        self.stop_button.setToolTip("Stop processing this meeting. The recording is kept, and you can process it later.")
+        self.stop_button.clicked.connect(self.stop_requested)
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.addWidget(caption)
+        top.addStretch(1)
+        top.addWidget(self.stop_button)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(8)
-        layout.addWidget(caption)
+        layout.addLayout(top)
         layout.addWidget(self._title)
         layout.addWidget(self._stage)
         layout.addWidget(BusyBar())
@@ -494,11 +562,16 @@ class ProcessingView(QFrame):
     def _failed_to_start(self, error) -> None:
         if error == QProcess.ProcessError.FailedToStart:
             self._error = "The processing program could not be started."
-            self._finished(1)
+            # Reported once start() has returned: the window is still setting up the meeting's page
+            # inside it, and would otherwise do so after hearing that the meeting had failed.
+            QTimer.singleShot(0, self, self._report_failed_start)
+
+    def _report_failed_start(self) -> None:
+        self._finished(1)
 
     def cancel(self) -> None:
-        """Stop processing now, because the app is quitting. Nothing is reported: the meeting
-        shows as interrupted next time, with its recording kept."""
+        """Stop processing now, because the app is quitting or the user stopped it. Nothing is
+        reported: the caller says what becomes of the meeting, whose recording is kept."""
         run, self._remote = self._remote, None
         if run is not None:
             run.cancel()  # its thread stops at its next step and tells the server to delete the job
@@ -517,6 +590,7 @@ class ProcessingView(QFrame):
         self._timer.stop()
         process.kill()
         process.waitForFinished(3000)
+        process.deleteLater()
         self.hide()
 
     def _finished(self, exit_code: int, *_) -> None:
@@ -528,5 +602,7 @@ class ProcessingView(QFrame):
         self._process = None
         self.hide()
         ok = exit_code == 0 and not self._error
-        message = "" if ok else (self._error or (stderr.splitlines()[-1] if stderr else "Processing stopped unexpectedly."))
+        # The pipeline says what went wrong in plain words when it can; otherwise only the last line of
+        # its error output is any use, and only the words of it (readable_error), never a traceback.
+        message = "" if ok else (self._error or readable_error(stderr))
         self.finished.emit(self._folder, ok, message)

@@ -1,13 +1,16 @@
 """The main window: the rail (Meetings, People, the look, Settings), the calendar, the meetings and processing, and the view of the one picked."""
 
 import json
-import sys
+import os
+import traceback
 from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QFile, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (
+    QActionGroup,
     QColor,
+    QDesktopServices,
     QFont,
     QFontMetrics,
     QGuiApplication,
@@ -20,6 +23,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QCheckBox,
     QFrame,
@@ -27,7 +31,6 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
-    QListWidget,
     QListWidgetItem,
     QMainWindow,
     QMenu,
@@ -47,14 +50,14 @@ from app.capture import teams
 from app.store.db import Database, Meeting
 from app.store.files import write_json
 from app.store.forget import forget_meeting
-from app.store.paths import DB_FILE, MEETING_JSON, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir
+from app.store.paths import DB_FILE, MEETING_JSON, MEETINGS_DIR, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir
 from app.store.transcript import MeetingTranscript
 
 from . import meeting_list, plain_tip, rail, teams_naming, theme
 from .meeting_preview import MeetingPreview
 from .badges import badge_width, draw_badge
 from .process_dialog import ask_to_process
-from .processing import ProcessingView
+from .processing import ProcessingView, keep_error, last_error
 from .rail import Rail
 from .record_view import COUNT_PROMPTS, MODE_LABELS, RecordView, parse_speaker_count
 from .pending_view import PendingView
@@ -113,10 +116,13 @@ STATUS_HINTS = {
     "recorded": "Recorded but not processed yet. Click to process it.",
     "processing": "Being processed now. Click to see how far it has got.",
     "done": "Processed. Click to open the transcript.",
-    "failed": "Processing failed. The recording is kept: click to try again.",
+    "failed": "Processing failed. The recording is kept: click to see why and try again.",
     "interrupted": "The app closed before this meeting was finished. The recording is kept: click to process it.",
     "server-wait": "Recorded, and waiting for the processing server. It is sent as soon as the server can be reached. Click to try now.",
 }
+
+# Where an unexpected problem is written down (as app/main.py does), when it is not worth a message box.
+LOG_FILE = "afterword.log"
 
 # While a meeting waits for the processing server, how often to see whether the server answers again.
 SERVER_CHECK_MS = 60_000
@@ -186,7 +192,61 @@ def confirm_delete(parent: QWidget, when: str, voices: list[str]) -> tuple[bool,
     cancel = box.addButton(QMessageBox.StandardButton.Cancel)
     box.setDefaultButton(cancel)
     box.exec()
-    return box.clickedButton() is delete, bool(forget and forget.isChecked())
+    answer = box.clickedButton() is delete, bool(forget and forget.isChecked())
+    box.deleteLater()  # one is made for each question: none is kept with the window
+    return answer
+
+
+def open_folder(folder: str) -> None:
+    """Show a meeting's folder in Explorer. A function of its own, so tests can stand in for it."""
+    QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+
+def log_problem(data_dir: Path, what: str) -> None:
+    """Write the error being handled to the log in the data folder, quietly: for a problem the user
+    need not stop for, such as one failed check for a Teams meeting."""
+    try:
+        with (Path(data_dir) / LOG_FILE).open("a", encoding="utf-8") as log:
+            log.write(f"\n{datetime.now().isoformat(timespec='seconds')} {what}\n{traceback.format_exc()}")
+    except OSError:
+        pass
+
+
+def _folder_key(folder: str | Path) -> str:
+    return os.path.normcase(os.path.abspath(str(folder)))
+
+
+def restore_returned_meetings(db: Database, meetings_dir: Path) -> list[str]:
+    """Put back in the list any meeting folder that is on disk but not in the database: one restored
+    from the Recycle Bin after it was deleted. It is processed if it has a transcript, otherwise not
+    processed yet. Only the folders not in the database are read, so a long list costs one look at
+    the folder. Returns the folders put back."""
+    try:
+        folders = [entry for entry in os.scandir(meetings_dir) if entry.is_dir()]
+    except OSError:
+        return []  # no meetings folder yet
+    known = {_folder_key(meeting.folder) for meeting in db.meetings()}
+    restored = []
+    for entry in folders:
+        folder = Path(entry.path)
+        if _folder_key(folder) in known or not (folder / MEETING_JSON).is_file():
+            continue
+        try:
+            meeting = json.loads((folder / MEETING_JSON).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            meeting = {}
+        meeting = meeting if isinstance(meeting, dict) else {}
+        started = meeting.get("started_at") if isinstance(meeting.get("started_at"), str) else None
+        if started is None:
+            try:  # the folder is named after when the recording began (record_view.py)
+                started = datetime.strptime(folder.name, "%Y-%m-%d_%H%M%S").astimezone().isoformat(timespec="seconds")
+            except ValueError:
+                pass
+        mode = meeting.get("mode") if isinstance(meeting.get("mode"), str) else None
+        status = "done" if (folder / TRANSCRIPT_JSON).is_file() else "recorded"
+        db.add_meeting(folder, started, mode, status)
+        restored.append(str(folder))
+    return restored
 
 
 def meeting_kind(meeting: Meeting) -> str:
@@ -413,13 +473,18 @@ class MainWindow(QMainWindow):
         self._data_dir = data_dir or app_data_dir()
         self._db_path = self._data_dir / DB_FILE
         self.db = Database(self._db_path)
-        # The look follows the computer's own setting until one is picked with the switch.
-        theme.apply(QApplication.instance(), self.db.get_setting(theme.THEME_SETTING) or theme.system_theme())
+        # The look follows the computer's own setting until Light or Dark is picked, and again once
+        # Match Windows is; while it does, a change to Windows' setting changes it here too.
+        theme.apply(QApplication.instance(), theme.chosen_look(self.db.get_setting(theme.THEME_SETTING)))
+        QGuiApplication.styleHints().colorSchemeChanged.connect(self._windows_look_changed)
+        # A meeting deleted to the Recycle Bin and restored from it comes back to the list.
+        restore_returned_meetings(self.db, self._data_dir / MEETINGS_DIR)
         self._queue: list[str] = []  # recorded meetings waiting for the pipeline
         self._recording_folder: str | None = None  # the meeting being recorded now, if any
         self._processing_folder: str | None = None  # the meeting being processed now, if any
         self._probe = None  # set by watch_meetings()
-        self._probe_failing = False  # the last check for a Teams meeting failed (and was reported)
+        self._probe_failing = False  # the last check for a Teams meeting failed (and was logged)
+        self._probe_noted: str | None = None  # the recording a failed check has been mentioned for, by the clock
         self._detector = teams.MeetingDetector()
         self._meeting_timer = QTimer(self)
         self._meeting_timer.setInterval(MEETING_POLL_MS)
@@ -436,9 +501,12 @@ class MainWindow(QMainWindow):
         self._server_timer.timeout.connect(self._check_server)
         self._server_check: _ServerCheck | None = None
         self._server_message = ""  # why the last meeting is waiting for the server, for its tooltip
+        self._closing_dialogs: list[QWidget] = []  # closed Settings, deleted once their threads end
+        self._watched_threads: set = set()
 
         # The rail down the left edge, as in Outlook: Meetings and People, then the look and Settings.
         self._rail = Rail()
+        self._rail.restyle(self.db.get_setting(theme.THEME_SETTING))  # the look button says what was chosen
         self._rail.meetings.clicked.connect(self.show_meetings)
         self._rail.people.clicked.connect(self.show_people)
         self._rail.look.clicked.connect(self._switch_look)
@@ -479,6 +547,20 @@ class MainWindow(QMainWindow):
         self._shown_dates.setToolTip("Show every meeting again")
         self._shown_dates.clicked.connect(self._show_all_dates)
         self._shown_dates.hide()
+        # Says that the boxes under the calendar leave meetings out, even while the calendar's column is
+        # hidden; clicking it shows them all again.
+        self._filtered = QPushButton("Filtered · Show all   ×")
+        self._filtered.setProperty("kind", "accent")
+        self._filtered.setProperty("small", "true")
+        self._filtered.setAccessibleName("Some meetings are hidden by the boxes under the calendar. Show all")
+        self._filtered.setToolTip("Show every kind of meeting again, not only some")
+        self._filtered.clicked.connect(self._clear_filters)
+        self._filtered.hide()
+        chips = QHBoxLayout()
+        chips.setSpacing(6)
+        chips.addWidget(self._shown_dates)
+        chips.addWidget(self._filtered)
+        chips.addStretch(1)
         self._open_groups: dict[str, bool] = {}  # groups opened or folded by hand, by heading
         find = QHBoxLayout()
         find.setSpacing(6)
@@ -488,7 +570,11 @@ class MainWindow(QMainWindow):
         self._no_match.setProperty("role", "muted")
         self._no_match.setWordWrap(True)
         self._no_match.hide()
-        self._list = QListWidget()
+        self._list = meeting_list.MeetingList()
+        self._list.setAccessibleName("Meetings")
+        self._list.setAccessibleDescription(
+            "Arrow keys show a meeting, Enter opens it, and the Menu key or Shift+F10 opens its other actions."
+        )
         self._delegate = _MeetingDelegate(self._list)
         self._list.setItemDelegate(self._delegate)
         self._frame = 0
@@ -499,14 +585,18 @@ class MainWindow(QMainWindow):
         self._list.viewport().setAttribute(Qt.WidgetAttribute.WA_Hover)
         self._list.itemClicked.connect(self._meeting_clicked)
         self._list.itemDoubleClicked.connect(self._meeting_double_clicked)
+        # The arrow keys show the meeting moved to, as a click does.
+        self._list.moved_by_keys.connect(self._show_current)
         # Enter opens the selected meeting's transcript, as a double-click does.
         for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             enter = QShortcut(QKeySequence(key), self._list)
             enter.setContext(Qt.ShortcutContext.WidgetShortcut)
             enter.activated.connect(self._open_current)
-        # Each meeting's "⋯" button opens its menu; the list's viewport handles the clicks on it.
+        # Each meeting's "⋯" button opens its menu; the list's viewport handles the clicks on it. The
+        # right mouse button, the Menu key and Shift+F10 open the same menu.
         self._list.viewport().setMouseTracking(True)
         self._list.viewport().installEventFilter(self)
+        self._list.menu_asked.connect(self._open_meeting_menu)
         # Or select a meeting and press Delete.
         delete_key = QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), self._list)
         delete_key.setContext(Qt.ShortcutContext.WidgetShortcut)
@@ -514,6 +604,7 @@ class MainWindow(QMainWindow):
         self.processing_view = ProcessingView()
         self.processing_view.finished.connect(self._processing_finished)
         self.processing_view.server_unavailable.connect(self._waiting_for_server)
+        self.processing_view.stop_requested.connect(self._stop_current)
 
         self._side = QFrame()
         self._side.setObjectName("sidebar")
@@ -523,7 +614,7 @@ class MainWindow(QMainWindow):
         side_layout.setSpacing(12)
         side_layout.addLayout(head)
         side_layout.addLayout(find)
-        side_layout.addWidget(self._shown_dates, 0, Qt.AlignmentFlag.AlignLeft)
+        side_layout.addLayout(chips)
         side_layout.addWidget(self._no_match)
         side_layout.addWidget(self._list, 1)
         side_layout.addWidget(self.processing_view)
@@ -531,6 +622,7 @@ class MainWindow(QMainWindow):
         self.record_view = RecordView(self.db)
         self.record_view.recording_started.connect(self._recording_started)
         self.record_view.recorded.connect(self._recorded)
+        self.record_view.recorded.connect(self._name_new_button)  # kept apart: quitting disconnects _recorded
         self.record_view.recording_problem.connect(self._recording_problem)
         # The AI service's summaries and word corrections, asked for in the background; it also notices when the computer comes online.
         self.ai = AIService(self.db, self._data_dir, self)
@@ -539,10 +631,12 @@ class MainWindow(QMainWindow):
         self._teams_worker: teams_naming.TeamsNamesWorker | None = None
         self.transcript_view.teams_names_requested.connect(lambda folder: self.name_from_teams(folder, asked=True))
         self.pending_view = PendingView()  # a meeting with no transcript yet: being processed, or waiting its turn
+        self.pending_view.action.connect(self._pending_action)
         self.people_view = PeopleView(self.db, self._data_dir, lambda: self.record_view.is_recording)
         # A processed meeting at a glance: its summary, with the transcript a click away.
         self.meeting_preview = MeetingPreview(self.db, self.ai)
         self.meeting_preview.open_transcript.connect(self.open_transcript)
+        self.meeting_preview.try_again.connect(self._try_again_from_preview)
         self.processing_view.progress.connect(self._processing_progress)
         self._stack = QStackedWidget()
         for view in (self.record_view, self.transcript_view, self.pending_view, self.people_view, self.meeting_preview):
@@ -595,21 +689,56 @@ class MainWindow(QMainWindow):
     # The look
 
     def set_theme(self, name: str) -> None:
-        """Switch between the light and the dark look, and remember the choice."""
+        """Switch to the light or the dark look, or with theme.SYSTEM to Windows' own, and remember the choice."""
+        choice = name if name in (theme.LIGHT, theme.DARK, theme.SYSTEM) else theme.DARK
+        self.db.set_setting(theme.THEME_SETTING, choice)
+        self._use_look(theme.chosen_look(choice))
+
+    def _use_look(self, name: str) -> None:
         theme.apply(QApplication.instance(), name)
-        self.db.set_setting(theme.THEME_SETTING, theme.current())
-        self._rail.restyle()
+        self._rail.restyle(self.db.get_setting(theme.THEME_SETTING))
         self._refresh_icons()
         self.transcript_view.restyle()  # its icon, and its row and name colours, belong to the look
         self.people_view.restyle()
         self.meeting_preview.restyle()
         self._calendar_pane.picker.calendar.restyle()
 
+    def _windows_look_changed(self, *_) -> None:
+        """Windows was switched between light and dark: follow it, unless Light or Dark was picked here."""
+        if self._shut:
+            return
+        look = theme.chosen_look(self.db.get_setting(theme.THEME_SETTING))
+        if look != theme.current():
+            self._use_look(look)
+
+    def look_menu(self) -> QMenu:
+        """The rail's look button's menu: Match Windows, Light and Dark, with the one chosen ticked."""
+        menu = QMenu(self)
+        menu.setStyleSheet(menu_style())
+        choice = self.db.get_setting(theme.THEME_SETTING)
+        choice = choice if choice in (theme.LIGHT, theme.DARK) else theme.SYSTEM
+        group = QActionGroup(menu)
+        for key, words in ((theme.SYSTEM, "Match Windows"), (theme.LIGHT, "Light"), (theme.DARK, "Dark")):
+            action = menu.addAction(words)
+            action.setCheckable(True)
+            action.setChecked(key == choice)
+            action.setData(key)
+            group.addAction(action)
+        menu.triggered.connect(self._look_chosen)
+        return menu
+
+    def _look_chosen(self, action) -> None:
+        if action.data() in (theme.LIGHT, theme.DARK, theme.SYSTEM):
+            self.set_theme(action.data())
+
     def _switch_look(self) -> None:
-        self.set_theme(theme.LIGHT if theme.current() == theme.DARK else theme.DARK)
+        menu = self.look_menu()
+        button = self._rail.look
+        show_menu(menu, button.mapToGlobal(QPoint(button.width() + 4, 0)))  # beside the rail, level with the button
+        menu.deleteLater()
 
     def _refresh_icons(self) -> None:
-        self._new.setIcon(theme.icon("plus", "on_accent"))
+        self._new.setIcon(theme.icon("mic" if self.record_view.is_recording else "plus", "on_accent"))
         self._search_icon.setIcon(theme.icon("search", "muted"))
         self._dates.setIcon(theme.icon("calendar", "accent_ink" if self._dates_shown else "ink_2"))
 
@@ -655,7 +784,7 @@ class MainWindow(QMainWindow):
                 self._show_view(self.transcript_view)
             elif (Path(folder) / TRANSCRIPT_JSON).is_file():
                 self.open_preview(folder)
-            elif folder == self._processing_folder or folder in self._queue:
+            elif view is self.pending_view:
                 self.open_pending(folder)
             else:
                 self.show_record()
@@ -677,7 +806,13 @@ class MainWindow(QMainWindow):
     # Meetings list
 
     def refresh_meetings(self) -> None:
-        """List the meetings in their groups, newest first, cut down to the search and the dates picked."""
+        """List the meetings in their groups, newest first, cut down to the search and the dates picked.
+
+        The list is built afresh each time, and kept where it was scrolled to: only a meeting newly
+        picked (from a note by the clock, say) is scrolled into view."""
+        place = self._list.verticalScrollBar().value()
+        before = self._list.currentItem()
+        selected_before = before.data(Qt.ItemDataRole.UserRole) if before is not None else None
         self._list.clear()
         moving = waiting_for_server = False
         now = meeting_list.today()
@@ -709,6 +844,7 @@ class MainWindow(QMainWindow):
             groups.setdefault(meeting_list.group_of(meeting, now), []).append((meeting, status, info, kind, words))
 
         showing = 0
+        picked = None  # the selected meeting's row
         for heading, rows in groups.items():
             # While searching, every group is open. Otherwise the newest are, up to OPEN_UP_TO
             # meetings, and the group holding the open meeting, unless opened or folded by hand.
@@ -738,9 +874,17 @@ class MainWindow(QMainWindow):
                 item.setToolTip(plain_tip(hint))
                 self._list.addItem(item)
                 if meeting.id == self._selected_id:
+                    picked = item
                     self._list.setCurrentItem(item)
 
+        # Back to where the list was scrolled (setting the current row scrolls to it), unless a meeting
+        # was picked from somewhere other than the list and is out of sight.
+        self._list.doItemsLayout()  # the rows are laid out now, so the scroll bar has its full range
+        self._list.verticalScrollBar().setValue(place)
+        if picked is not None and self._selected_id != selected_before:
+            self._list.scrollToItem(picked, QAbstractItemView.ScrollHint.EnsureVisible)
         self._no_match.setVisible(filtering and not groups)
+        self._filtered.setVisible(pane.filtering())
         # The pane's calendar marks the days with meetings, and the days shown; its page turns only when they change.
         turn = self._pane_turned_to != self._dates_shown
         self._pane_turned_to = self._dates_shown
@@ -780,11 +924,21 @@ class MainWindow(QMainWindow):
             self._date_popup.picked.connect(self.show_dates)
         self._date_popup.open_under(self._dates, self._meeting_days, self._dates_shown)
 
+    def _clear_filters(self) -> None:
+        self._calendar_pane.clear_filters()  # its filters_changed lists the meetings again
+
     def _toggle_group(self, heading: tuple) -> None:
         name, _, is_open, foldable = heading
         if foldable:
             self._open_groups[name] = not is_open
             self.refresh_meetings()
+            # The list stays where it was; the heading clicked stays in view, and keeps the keyboard's place.
+            row = next((self._list.item(i) for i in range(self._list.count())
+                        if (self._list.item(i).data(_HEADING) or ("",))[0] == name), None)
+            if row is not None:
+                self._list.scrollToItem(row, QAbstractItemView.ScrollHint.EnsureVisible)
+                if self._list.currentItem() is None or self._list.currentItem().data(_HEADING) is not None:
+                    self._list.setCurrentItem(row)
 
     def _animate_badges(self) -> None:
         self._frame = (self._frame + 1) % ANIMATION_STEPS
@@ -826,26 +980,67 @@ class MainWindow(QMainWindow):
         return super().eventFilter(watched, event)
 
     def meeting_menu(self, meeting_id: int) -> QMenu:
-        """The menu behind a meeting's "⋯" button."""
+        """The menu behind a meeting's "⋯" button (also the list's right-click and Menu key): what can be
+        done with it now, then Delete. Each action carries what it does and the meeting (_menu_chosen)."""
         menu = QMenu(self)
         menu.setStyleSheet(menu_style())
-        delete = menu.addAction(trash_icon(), "Delete meeting…")
-        delete.triggered.connect(lambda: self.delete_meeting(meeting_id))
+        meeting = self._meeting(meeting_id)
+        if meeting is not None:
+            folder = meeting.folder
+            processed = (Path(folder) / TRANSCRIPT_JSON).is_file()
+            on_its_way = folder == self._processing_folder or folder in self._queue
+            if processed:
+                menu.addAction("Open transcript").setData(("open", meeting_id))
+            if folder == self._processing_folder and self.processing_view.is_running:
+                menu.addAction("Stop processing…").setData(("stop", meeting_id))
+            elif folder in self._queue:
+                menu.addAction("Remove from the queue").setData(("unqueue", meeting_id))
+            if processed and not on_its_way and folder != self._recording_folder:
+                menu.addAction("Process again…").setData(("again", meeting_id))
+            if Path(folder).is_dir():
+                menu.addAction("Show in folder").setData(("folder", meeting_id))
+            if menu.actions():
+                menu.addSeparator()
+        menu.addAction(trash_icon(), "Delete meeting…").setData(("delete", meeting_id))
+        menu.triggered.connect(self._menu_chosen)
         return menu
 
-    def _open_meeting_menu(self, row: int) -> None:
+    def _menu_chosen(self, action) -> None:
+        what, meeting_id = action.data() or (None, None)
+        meeting = self._meeting(meeting_id) if meeting_id is not None else None
+        if meeting is None:
+            return
+        if what == "delete":
+            self.delete_meeting(meeting_id)
+        elif what == "open" and (Path(meeting.folder) / TRANSCRIPT_JSON).is_file():
+            self.open_transcript(meeting.folder)
+        elif what == "again":
+            self.reprocess(meeting.folder)
+        elif what == "stop":
+            self.stop_processing(meeting.folder)
+        elif what == "unqueue":
+            self.remove_from_queue(meeting.folder)
+        elif what == "folder":
+            open_folder(meeting.folder)
+
+    def _open_meeting_menu(self, row: int, where: QPoint | None = None) -> None:
+        """Open a meeting's menu: at `where` on the screen (a right-click), or else under its "⋯" button."""
         item = self._list.item(row)
         if item is None or item.data(Qt.ItemDataRole.UserRole) is None:
             return
         menu = self.meeting_menu(item.data(Qt.ItemDataRole.UserRole))
-        area = self._delegate.more_rect(self._list.visualItemRect(item))
-        # Under the button, lined up with its right edge.
-        corner = QPoint(int(area.right()) - menu.sizeHint().width(), int(area.bottom()) + 4)
+        if where is None:
+            self._list.scrollToItem(item)  # chosen from the keyboard, it may be out of sight
+            area = self._delegate.more_rect(self._list.visualItemRect(item))
+            # Under the button, lined up with its right edge.
+            corner = QPoint(int(area.right()) - menu.sizeHint().width(), int(area.bottom()) + 4)
+            where = self._list.viewport().mapToGlobal(corner)
         self._delegate.menu_row = row
         self._list.viewport().update()
-        show_menu(menu, self._list.viewport().mapToGlobal(corner))
+        show_menu(menu, where)
         self._delegate.menu_row = -1
         self._list.viewport().update()
+        menu.deleteLater()  # one is made each time: none is kept with the window
 
     def _delete_current(self) -> None:
         item = self._list.currentItem()
@@ -863,7 +1058,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Still recording", "This meeting is being recorded. Stop the recording first, then delete it.")
             return False
         if meeting.folder == self._processing_folder:
-            QMessageBox.information(self, "Still processing", "This meeting is being processed. Wait until it has finished, then delete it.")
+            QMessageBox.information(self, "Still processing", "This meeting is being processed. Wait until it has finished, or stop processing it, then delete it.")
             return False
         delete, forget = confirm_delete(self, meeting_when(meeting), self.db.meeting_voices(meeting.id))
         if not delete:
@@ -917,13 +1112,35 @@ class MainWindow(QMainWindow):
             self.open_preview(meeting.folder)  # its summary at a glance; a double-click opens the transcript
         elif meeting.folder == self._processing_folder or meeting.folder in self._queue:
             self.open_pending(meeting.folder)  # no transcript yet: show where it has got to
-        elif meeting.status == "recording" and self.record_view.is_recording:
+        elif meeting.folder == self._recording_folder:
             self.show_record()
+        elif meeting.status in ("failed", "server-wait"):
+            self.open_pending(meeting.folder)  # why it failed, or why it waits, with Try again
         else:
-            # Recorded but never processed, a failed run, or a recording cut short by a crash.
-            ok, _ = ask_to_process(self, meeting.folder, busy=self.processing_view.is_running)
-            if ok:
-                self.process(meeting.folder)
+            # Recorded but never processed, or a recording cut short by a crash.
+            self._ask_to_process(meeting.folder)
+
+    def _ask_to_process(self, folder: str) -> None:
+        ok, _ = ask_to_process(self, folder, busy=self.processing_view.is_running, server=remote.use_server(self.db))
+        if ok:
+            self.process(folder)
+
+    def _show_current(self) -> None:
+        """The arrow keys moved to a meeting: show it as a click does, but never ask anything. A meeting
+        not processed yet shows its own page, with its Process button."""
+        item = self._list.currentItem()
+        if item is None or item.data(_HEADING) is not None:
+            return
+        meeting = self._meeting(item.data(Qt.ItemDataRole.UserRole))
+        if meeting is None:
+            return
+        if (Path(meeting.folder) / TRANSCRIPT_JSON).is_file():
+            self.open_preview(meeting.folder)
+        elif meeting.folder == self._recording_folder:
+            self._selected_id = meeting.id
+            self._show_view(self.record_view)
+        else:
+            self.open_pending(meeting.folder)
 
     def _meeting_double_clicked(self, item: QListWidgetItem) -> None:
         meeting = self._meeting(item.data(Qt.ItemDataRole.UserRole)) if item.data(_HEADING) is None else None
@@ -931,14 +1148,19 @@ class MainWindow(QMainWindow):
             self.open_transcript(meeting.folder)
 
     def _open_current(self) -> None:
-        """Enter in the list: a meeting with a transcript opens it; a heading folds or opens its group."""
+        """Enter in the list: a meeting with a transcript opens it, any other does what a click does;
+        a heading folds or opens its group."""
         item = self._list.currentItem()
         if item is None:
             return
         if item.data(_HEADING) is not None:
             self._toggle_group(item.data(_HEADING))
+            return
+        meeting = self._meeting(item.data(Qt.ItemDataRole.UserRole))
+        if meeting is not None and (Path(meeting.folder) / TRANSCRIPT_JSON).is_file():
+            self.open_transcript(meeting.folder)
         else:
-            self._meeting_double_clicked(item)
+            self._meeting_clicked(item)
 
     # Views
 
@@ -952,7 +1174,10 @@ class MainWindow(QMainWindow):
         when = meeting_when(meeting)
         title = info.subject or (f"{kind} meeting" if kind else when)
         details = " · ".join(part for part in (when, kind if info.subject else "", meeting_list.short_length(info.duration)) if part)
-        self.meeting_preview.show_meeting(folder, title, details)
+        # Processed before, then processing it again failed: the old transcript is still there, and so is why.
+        failed = meeting.status == "failed" and folder != self._processing_folder and folder not in self._queue
+        failure = f"Processing it again failed. {last_error(folder)}".strip() if failed else None
+        self.meeting_preview.show_meeting(folder, title, details, failure=failure)
         self._selected_id = meeting.id
         # Select its row without rebuilding the list: a rebuild between the two clicks of a
         # double-click would lose the row, and the double-click with it.
@@ -992,7 +1217,70 @@ class MainWindow(QMainWindow):
         """(state, when processing began, how far it has got: processing.Steps) for the pending page."""
         if folder == self._processing_folder and self.processing_view.is_running:
             return "processing", self.processing_view.began, self.processing_view.steps
-        return "waiting", None, None
+        if folder in self._queue:
+            return "waiting", None, None
+        meeting = self._meeting_for(folder)
+        status = meeting_status(meeting, recording=folder == self._recording_folder, processing=False) if meeting else ""
+        return (status if status in ("failed", "server-wait", "interrupted") else "recorded"), None, None
+
+    def _pending_action(self, folder: str, state: str) -> None:
+        """The button on a meeting's own page (pending_view.ACTIONS)."""
+        if state == "processing":
+            self.stop_processing(folder)
+        elif state == "waiting":
+            self.remove_from_queue(folder)
+        elif state in ("failed", "server-wait"):
+            self.process(folder)  # the click is the go-ahead: nothing more to ask
+        else:
+            self._ask_to_process(folder)
+
+    def _stop_current(self) -> None:
+        """The processing panel's Stop button."""
+        if self._processing_folder:
+            self.stop_processing(self._processing_folder)
+
+    def stop_processing(self, folder: str) -> bool:
+        """Stop processing a meeting, once confirmed. Its recording is kept and it shows as not processed
+        yet, to be processed later; the next meeting waiting goes ahead. Returns whether it stopped."""
+        if folder != self._processing_folder or not self.processing_view.is_running:
+            return False
+        answer = QMessageBox.question(
+            self, "Stop processing", "Stop processing this meeting? The recording is kept, and you can process it later."
+        )
+        if answer != QMessageBox.StandardButton.Yes or folder != self._processing_folder:
+            return False  # also when it finished while the question was open
+        self.processing_view.cancel()
+        self._processing_folder = None
+        # Being processed again, it keeps the transcript it had; otherwise it is not processed yet.
+        had_transcript = (Path(folder) / TRANSCRIPT_JSON).is_file()
+        meeting = self._meeting_for(folder)
+        if meeting:
+            self.db.set_meeting_status(meeting.id, "done" if had_transcript else "recorded")
+        keep_error(folder, None)  # it did not fail: it was stopped
+        if self._showing_pending(folder):
+            if had_transcript:
+                self.open_preview(folder)
+            else:
+                self.pending_view.set_state("recorded")
+        self.refresh_meetings()
+        if self._queue:
+            self.process(self._queue.pop(0))
+        self._show_waiting()
+        return True
+
+    def remove_from_queue(self, folder: str) -> None:
+        """Take a meeting out of the line waiting to be processed. It stays as it was: not processed yet,
+        failed, or processed before."""
+        if folder not in self._queue:
+            return
+        self._queue.remove(folder)
+        self._show_waiting()
+        if self._showing_pending(folder):
+            if (Path(folder) / TRANSCRIPT_JSON).is_file():
+                self.open_preview(folder)  # it was waiting to be processed again
+            else:
+                self.pending_view.set_state(*self._pending_state(folder))
+        self.refresh_meetings()
 
     def _showing_pending(self, folder: str) -> bool:
         return self._stack.currentWidget() is self.pending_view and self.pending_view.folder == folder
@@ -1014,14 +1302,39 @@ class MainWindow(QMainWindow):
 
     def open_settings(self) -> None:
         dialog = SettingsDialog(self.db, self, busy=self.update_blocker)
-        if dialog.exec():
-            if dialog.update_to_install:
-                self.install_update(*dialog.update_to_install)
+        try:
+            saved = dialog.exec()
+            update = dialog.update_to_install
+        finally:
+            # A new one is made each time: once closed it goes, rather than staying with the window
+            # until the app quits.
+            self._closing_dialogs.append(dialog)
+            self._delete_closed_dialogs()
+        if saved:
+            if update:
+                self.install_update(*update)
                 return
             if self.transcript_view.transcript is not None:
                 self.transcript_view.refresh()
             self.people_view.refresh()  # the owner's name may have changed
             self.ai.run_pending()  # a key fixed, say, lets waiting work go ahead
+
+    def _delete_closed_dialogs(self) -> None:
+        """Delete the closed dialogs whose work in the background (a sign-in, an update check) has ended.
+        Deleting one sooner would take a thread down while it runs, which ends the app; so a dialog still
+        waiting for an answer goes once the answer comes."""
+        for dialog in list(self._closing_dialogs):
+            threads = dialog.findChildren(QThread)
+            # A thread that has just said it finished may take a moment more to end.
+            if all(not thread.isRunning() or thread.wait(50) for thread in threads):
+                self._closing_dialogs.remove(dialog)
+                self._watched_threads.difference_update(threads)
+                dialog.deleteLater()
+                continue
+            for thread in threads:
+                if thread.isRunning() and thread not in self._watched_threads:
+                    self._watched_threads.add(thread)
+                    thread.finished.connect(self._delete_closed_dialogs)
 
     # Updating to a newer version (app/updates.py): Restart to update in Settings
 
@@ -1094,16 +1407,22 @@ class MainWindow(QMainWindow):
             reading = self._probe()
         except Exception:
             # Keep watching: one failed check must not quietly switch off "stops by itself" for the rest of
-            # the meeting. The first failure in a row is reported (afterword.log, and a message); the rest are not.
+            # the meeting. The first failure in a row is written to afterword.log, never in a message box,
+            # which would pop up in the middle of the call; a recording that should stop by itself gets one
+            # note by the clock, once.
             if not self._probe_failing:
                 self._probe_failing = True
-                if self.record_view.is_recording and self.record_view.detected and self._tray is not None:
+                log_problem(self._data_dir, "Could not check for a Teams meeting:")
+                recording = self._recording_folder
+                if (self.record_view.is_recording and self.record_view.detected and self._tray is not None
+                        and recording != self._probe_noted):
+                    self._probe_noted = recording
+                    self._ready_folder = None  # clicking this note just opens the window
                     self._tray.notify(
                         "Check the recording",
                         "Afterword could not check whether the Teams meeting is still on. "
                         "If it does not stop by itself, stop the recording when the meeting ends.",
                     )
-                sys.excepthook(*sys.exc_info())
             return
         self._probe_failing = False
         event = self._detector.update(reading)
@@ -1144,7 +1463,16 @@ class MainWindow(QMainWindow):
     def _recording_started(self, folder: str) -> None:
         self.db.add_meeting(Path(folder), datetime.now().astimezone().isoformat(timespec="seconds"), self.record_view.mode, "recording")
         self._recording_folder = folder
+        self._name_new_button()
         self.refresh_meetings()
+
+    def _name_new_button(self, *_) -> None:
+        """The button at the top of the meetings says "Recording now" while a meeting is recorded, and
+        brings the recording back into view; otherwise it is "New recording"."""
+        recording = self.record_view.is_recording
+        self._new.setText("Recording now" if recording else "New recording")
+        self._new.setToolTip("Show the recording under way" if recording else "")
+        self._refresh_icons()
 
     def _recorded(self, folder: str) -> None:
         self._recording_folder = None
@@ -1191,6 +1519,8 @@ class MainWindow(QMainWindow):
                 self._queue.append(folder)
             self._show_waiting()
             self.refresh_meetings()
+            if self._showing_pending(folder):  # Try again on its page: now it waits its turn
+                self.pending_view.set_state(*self._pending_state(folder))
             return
         meeting = self._meeting_for(folder)
         if meeting:
@@ -1209,7 +1539,7 @@ class MainWindow(QMainWindow):
             server=remote.use_server(self.db),
             fallback=remote.fallback(self.db),
         )
-        if self._showing_pending(folder):  # it was waiting its turn on screen: now it has begun
+        if self._showing_pending(folder) and folder == self._processing_folder:  # it was waiting its turn on screen: now it has begun
             self.pending_view.set_state(*self._pending_state(folder))
 
     def _show_waiting(self) -> None:
@@ -1222,25 +1552,52 @@ class MainWindow(QMainWindow):
         meeting = self._meeting_for(folder)
         if meeting:
             self.db.set_meeting_status(meeting.id, "done" if ok else "failed")
+        # Why it failed stays with the meeting, for its page to say until it is processed.
+        keep_error(folder, None if ok else message)
+        hidden = self._tray is not None and not self.isVisible()
+        when = meeting_when(meeting) if meeting else Path(folder).name
         if ok:
             MeetingTranscript(Path(folder)).keep_certain_voiceprints(self.db, meeting.id if meeting else None)
             self.ai.transcript_ready(folder)  # checked and summarised now, or once online, if that is automatic
-            if self._tray is not None and not self.isVisible():
+            if hidden:
                 # The window is hidden, so say so by the clock; clicking the note opens the transcript.
                 self._ready_folder = folder
-                when = meeting_when(meeting) if meeting else Path(folder).name
                 self._tray.notify("Transcript ready", f"The meeting on {when} is ready to check. Click to open it.")
+        # Where the user is looking at this meeting, or at the recording they just stopped, the transcript
+        # takes over. Anywhere else (another transcript, People, a clip playing) it stays put: the list's
+        # badge, or the note by the clock, says the transcript is ready.
+        take_over = showing or self._on_record_page()
         self.refresh_meetings()
         if self._queue:
             self.process(self._queue.pop(0))
         if not ok:
             if showing:
                 self.pending_view.set_state("failed")
-            QMessageBox.warning(self, "Processing failed", f"{message}\n\nThe recording is kept. Click the meeting to try again.")
-        elif showing or (not self.record_view.is_recording and not self.processing_view.is_running):
+            elif self._stack.currentWidget() is self.meeting_preview and self.meeting_preview.folder == folder:
+                self.open_preview(folder)  # processed before: it says why processing it again failed
+            if hidden:
+                # Not a message box on a hidden window: a note by the clock, which opens the meeting's page.
+                self._ready_folder = folder
+                self._tray.notify("Processing failed", f"The meeting on {when} could not be processed. Click to see why.")
+            else:
+                QMessageBox.warning(
+                    self, "Processing failed",
+                    f"{message}\n\nThe recording is kept. Pick the meeting in the list to see why, and to try again.",
+                )
+        elif take_over:
             self.open_transcript(folder)
         if ok:
             self.name_from_teams(folder)
+
+    def _on_record_page(self) -> bool:
+        """Whether the Record page is in front, with no recording running: the meeting just recorded
+        and stopped there may open there once processed."""
+        in_front = self._stack.currentWidget() is self.record_view and not (self.width() < NARROW_BELOW and self._show_side)
+        return in_front and not self.record_view.is_recording
+
+    def _try_again_from_preview(self, folder: str) -> None:
+        self.process(folder)
+        self.open_preview(folder)  # without the failure, now that it is on its way again
 
     # The processing server (app/remote.py)
 
@@ -1358,9 +1715,19 @@ class MainWindow(QMainWindow):
             self.record_view.start()
 
     def _open_ready(self) -> None:
+        """A note by the clock was clicked: the window comes back, with the transcript the note said was
+        ready, or the page saying why a meeting could not be processed."""
         folder, self._ready_folder = self._ready_folder, None
         self._bring_forward()
-        if folder and (Path(folder) / TRANSCRIPT_JSON).is_file():
+        meeting = self._meeting_for(folder) if folder else None
+        if meeting is None:
+            return
+        processed = (Path(folder) / TRANSCRIPT_JSON).is_file()
+        if meeting.status == "failed" and not processed:
+            self.open_pending(folder)
+        elif meeting.status == "failed":
+            self.open_preview(folder)  # processed before: the preview says why processing it again failed
+        elif processed:
             self.open_transcript(folder)
 
     def _recording_problem(self, text: str) -> None:

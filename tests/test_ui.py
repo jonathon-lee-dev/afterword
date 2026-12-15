@@ -9,8 +9,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 import soundfile as sf
-from PySide6.QtCore import QRect, Qt
+from PySide6.QtCore import QEvent, QRect, Qt
 from PySide6.QtGui import QFontMetricsF
+from shiboken6 import isValid
 from PySide6.QtWidgets import QApplication, QBoxLayout, QInputDialog, QLabel, QMessageBox, QPushButton, QStyleOptionViewItem, QWidget
 
 from app.capture import Device
@@ -755,7 +756,7 @@ def test_closing_the_window_hides_it_and_a_recording_carries_on(window, tray):
 
     tray.record_requested.emit()  # "Stop recording" on the icon's menu
     assert window.isVisible() and not window.record_view.is_recording
-    assert tray.state == IDLE and tray.record_action.text() == "Start recording…"
+    assert tray.state == IDLE and tray.record_action.text() == "Start recording"  # it starts at once: no "…"
     assert [m.status for m in window.db.meetings()] == ["recorded"]
     window.hide()
 
@@ -1179,7 +1180,7 @@ def test_an_unprocessed_meeting_asks_before_processing(window, tmp_path, monkeyp
     monkeypatch.setattr(main_module, "ask_to_process", lambda parent, at, **options: (asked.append(options), (False, ""))[1])
     item = next(window._list.item(i) for i in range(window._list.count()) if window._list.item(i).data(Qt.ItemDataRole.UserRole) == meeting_id)
     window._meeting_clicked(item)
-    assert asked == [{"busy": False}] and processed == []  # asked, and "Cancel" leaves it alone
+    assert asked == [{"busy": False, "server": False}] and processed == []  # asked, and "Cancel" leaves it alone
 
     monkeypatch.setattr(main_module, "ask_to_process", lambda *a, **k: (True, ""))
     window._meeting_clicked(item)
@@ -1228,6 +1229,200 @@ def test_a_meeting_still_processing_or_waiting_opens_its_own_page(window, tmp_pa
     window._processing_finished(folders[0], True, "")
     assert window._stack.currentWidget() is window.transcript_view
     assert started == folders
+
+
+def _unprocessed(window, tmp_path, name, status="recorded"):
+    folder = tmp_path / name
+    folder.mkdir()
+    (folder / "meeting.json").write_text(json.dumps({"mode": "own-laptop", "duration": 600}), encoding="utf-8")
+    meeting_id = window.db.add_meeting(folder, "2026-12-01T09:30:00+11:00", "own-laptop", status)
+    window.refresh_meetings()
+    return meeting_id, str(folder)
+
+
+def _finish(folder):
+    (Path(folder) / "transcript.json").write_text(json.dumps({"turns": [], "speakers": []}), encoding="utf-8")
+
+
+def test_a_finished_transcript_opens_only_where_the_user_was_waiting_for_it(window, tmp_path, monkeypatch):
+    monkeypatch.setattr(window, "name_from_teams", lambda folder: None)
+    _, folder = _unprocessed(window, tmp_path, "first")
+    other = _meeting_folder(tmp_path, window.db.owner().id)
+    window.db.add_meeting(other, "2026-11-30T09:30:00+11:00", "own-laptop", "done")
+
+    window.open_transcript(str(other))  # correcting another transcript: it stays in front
+    _finish(folder)
+    window._processing_finished(folder, True, "")
+    assert window._stack.currentWidget() is window.transcript_view and window._showing(str(other))
+    window.show_people()  # the People page too
+    window._processing_finished(folder, True, "")
+    assert window._stack.currentWidget() is window.people_view
+
+    window.show_record()  # the Record page, where the meeting was just stopped: it opens there
+    window._processing_finished(folder, True, "")
+    assert window._stack.currentWidget() is window.transcript_view and window._showing(folder)
+
+
+def test_stopping_processing_keeps_the_recording_and_moves_on_to_the_next(window, tmp_path, monkeypatch):
+    first_id, first = _unprocessed(window, tmp_path, "first")
+    _, second = _unprocessed(window, tmp_path, "second")
+    started, running, stopped, asked = [], [], [], []
+    monkeypatch.setattr(window.processing_view, "start", lambda folder, *a, **k: (started.append(folder), running.append(folder)))
+    monkeypatch.setattr(type(window.processing_view), "is_running", property(lambda view: bool(running)))
+    monkeypatch.setattr(window.processing_view, "cancel", lambda: (stopped.append(1), running.clear()))
+    answers = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
+    monkeypatch.setattr(main_module.QMessageBox, "question", staticmethod(lambda parent, title, text: (asked.append(text), answers.pop(0))[1]))
+    window.process(first)
+    window.process(second)
+    window.open_pending(first)
+    page = window.pending_view
+    assert page.button.text() == "Stop processing" and not page.button.isHidden()
+
+    page.button.click()  # "No": it carries on
+    assert stopped == [] and window._processing_folder == first
+    assert asked == ["Stop processing this meeting? The recording is kept, and you can process it later."]
+    window.processing_view.stop_button.click()  # the sidebar's panel asks the same, then stops
+    assert stopped == [1] and window._meeting_for(first).status == "recorded"
+    assert page.heading.text() == "Not processed yet" and page.button.text() == "Process…"
+    assert started == [first, second] and window._processing_folder == second and window._queue == []
+
+    # A meeting only waiting in the queue leaves it from its own page, with nothing to ask.
+    _, third = _unprocessed(window, tmp_path, "third")
+    window.process(third)
+    window.open_pending(third)
+    assert page.heading.text() == "Waiting to be processed" and page.button.text() == "Remove from the queue"
+    page.button.click()
+    assert window._queue == [] and page.heading.text() == "Not processed yet" and len(asked) == 2
+    assert window._meeting_for(third).status == "recorded" and first_id
+
+
+def test_a_failure_is_kept_with_the_meeting_and_its_page_offers_try_again(window, tmp_path, monkeypatch):
+    from app.ui.processing import last_error
+
+    warnings = []
+    monkeypatch.setattr(main_module.QMessageBox, "warning", staticmethod(lambda parent, title, text: warnings.append(text)))
+    meeting_id, folder = _unprocessed(window, tmp_path, "first", status="processing")
+    window._processing_folder = folder
+    window._processing_finished(folder, False, "No recording found.")
+    assert window._meeting_for(folder).status == "failed" and last_error(folder) == "No recording found."
+    assert warnings and "No recording found." in warnings[0] and "recording is kept" in warnings[0]
+
+    # Later, its page says why, with a button to try again: no hunting for the meeting in the list.
+    item = next(window._list.item(i) for i in range(window._list.count()) if window._list.item(i).data(Qt.ItemDataRole.UserRole) == meeting_id)
+    monkeypatch.setattr(main_module, "ask_to_process", lambda *a, **k: pytest.fail("Try again is the question answered"))
+    window._meeting_clicked(item)
+    page = window.pending_view
+    assert window._stack.currentWidget() is page and page.heading.text() == "Processing failed"
+    assert page.reason.text() == "No recording found." and not page.reason.isHidden()
+    sent = []
+    monkeypatch.setattr(window, "process", sent.append)
+    assert page.button.text() == "Try again"
+    page.button.click()
+    assert sent == [folder]
+
+    # Once it works, the reason goes.
+    _finish(folder)
+    window._processing_finished(folder, True, "")
+    assert last_error(folder) == ""
+
+
+def test_a_failure_while_the_window_is_hidden_is_a_note_by_the_clock(window, tray, tmp_path, monkeypatch):
+    monkeypatch.setattr(main_module.QMessageBox, "warning", staticmethod(lambda *a, **k: pytest.fail("no box on a hidden window")))
+    _, folder = _unprocessed(window, tmp_path, "first", status="processing")
+    window.hide()
+    window._processing_finished(folder, False, "No recording found.")
+    assert tray.notes == ["Processing failed"]
+    tray.message_clicked.emit()  # the note opens the meeting's page, which says why
+    assert window.isVisible() and window._stack.currentWidget() is window.pending_view
+    assert window.pending_view.reason.text() == "No recording found."
+    window.hide()
+
+
+def test_processing_errors_read_as_plain_words():
+    from app.ui.processing import readable_error
+
+    trace = 'Traceback (most recent call last):\n  File "x.py", line 3, in <module>\n    run()\nRuntimeError: The sound file is damaged'
+    assert readable_error(trace) == "Processing stopped unexpectedly: The sound file is damaged"
+    assert readable_error("Traceback...\nMemoryError") == (
+        "The laptop ran out of memory while processing. Close other programs and try again."
+    )
+    assert readable_error("some library warning: be careful") == "Processing stopped unexpectedly."
+    assert readable_error("  File \"x.py\", line 3") == "Processing stopped unexpectedly."
+    assert readable_error("") == "Processing stopped unexpectedly."
+    long = readable_error("onnxruntime.capi.onnxruntime_pybind11_state.RuntimeException: " + "x" * 1000)
+    assert long.startswith("Processing stopped unexpectedly: xxx") and long.endswith("…") and len(long) < 400
+
+
+def test_a_processing_program_that_cannot_start_leaves_its_page_saying_so(window, tmp_path, monkeypatch, qapp):
+    from app.ui import processing as processing_module
+
+    warnings = []
+    monkeypatch.setattr(main_module.QMessageBox, "warning", staticmethod(lambda parent, title, text: warnings.append(text)))
+    monkeypatch.setattr(processing_module, "pipeline_python", lambda: str(tmp_path / "missing" / "python.exe"))
+    _, folder = _unprocessed(window, tmp_path, "first")
+    window.open_pending(folder)
+    window.process(folder)
+    _wait_for(qapp, lambda: not window.processing_view.is_running, seconds=10)
+    assert window.pending_view.heading.text() == "Processing failed"  # not "Waiting", set after it had failed
+    assert window._meeting_for(folder).status == "failed" and "could not be started" in warnings[0]
+
+
+def test_an_interrupted_meeting_can_be_processed_while_another_is_recorded(window, tmp_path, monkeypatch):
+    meeting_id, folder = _unprocessed(window, tmp_path, "interrupted", status="recording")  # the app closed mid-meeting
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    window.record_view.start()
+    asked = []
+    monkeypatch.setattr(main_module, "ask_to_process", lambda parent, at, **k: (asked.append(at), (False, ""))[1])
+    item = next(window._list.item(i) for i in range(window._list.count()) if window._list.item(i).data(Qt.ItemDataRole.UserRole) == meeting_id)
+    window._meeting_clicked(item)
+    assert asked == [folder]  # not taken for the meeting being recorded
+    window.record_view.stop()
+
+
+def test_a_failed_check_for_a_teams_meeting_is_logged_not_shown(window, tray, monkeypatch):
+    def probe():
+        raise OSError("the registry could not be read")
+
+    import sys
+
+    monkeypatch.setattr(sys, "excepthook", lambda *a: pytest.fail("no crash box in the middle of a call"))
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: pytest.fail("no message box from the timer"))
+    window.watch_meetings(probe)
+    window._meeting_timer.stop()
+    for _ in range(3):
+        window._poll_meeting()
+    log = (window._data_dir / main_module.LOG_FILE).read_text(encoding="utf-8")
+    assert log.count("Could not check for a Teams meeting") == 1 and "the registry could not be read" in log
+    assert tray.notes == []  # nothing is recording, so there is nothing to check
+
+
+def test_the_process_dialog_says_where_the_meeting_is_processed(qapp, tmp_path):
+    folder = tmp_path / "meeting"
+    folder.mkdir()
+    here, there = ProcessDialog(folder), ProcessDialog(folder, server=True)  # kept, so their labels last while read
+    assert "on this laptop" in here.explanation.text()
+    assert "processing server" in there.explanation.text() and "on this laptop." not in there.explanation.text()
+
+
+def test_the_new_recording_button_says_recording_now_while_recording(window, monkeypatch):
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    assert window._new.text() == "New recording"
+    window.record_view.start()
+    assert window._new.text() == "Recording now"
+    window.record_view.stop()
+    assert window._new.text() == "New recording"
+
+
+def test_settings_and_questions_are_deleted_once_closed(window, monkeypatch, tmp_path):
+    made = []
+    monkeypatch.setattr(SettingsDialog, "exec", lambda dialog: (made.append(dialog), 0)[1])
+    window.open_settings()
+    asked = []
+    monkeypatch.setattr(ProcessDialog, "exec", lambda dialog: (asked.append(dialog), 0)[1])
+    _, folder = _unprocessed(window, tmp_path, "first")
+    window._ask_to_process(folder)
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert made and asked and not isValid(made[0]) and not isValid(asked[0])
 
 
 def test_the_page_of_a_meeting_being_processed_shows_the_draft_made_during_it(qapp, tmp_path):
@@ -1364,18 +1559,29 @@ def test_the_app_is_set_in_its_own_typeface(window, qapp):
     assert window.record_view._clock.font().family() == theme.MONO_FAMILY
 
 
-def test_the_look_switch_changes_the_look_and_remembers_it(window, qapp):
+def test_the_look_switch_changes_the_look_and_remembers_it(window, qapp, monkeypatch):
     assert window.db.get_setting(theme.THEME_SETTING) is None  # follows the computer until one is picked
     window.set_theme(theme.DARK)
-    look = window._rail.look  # the rail's button offers the other look
-    assert look.text() == "Light"
+    look = window._rail.look  # the rail's button opens Match Windows, Light and Dark
+    assert look.text() == "Look"
+    chosen = ["Light"]
+    menus = []
+
+    def choose(menu, position):
+        menus.append(menu)
+        next(action for action in menu.actions() if action.text() == chosen[0]).trigger()
+
+    monkeypatch.setattr(main_module, "show_menu", choose)
     look.click()
     assert theme.current() == theme.LIGHT and theme.THEMES[theme.LIGHT]["bg"] in qapp.styleSheet()
     assert window.db.get_setting(theme.THEME_SETTING) == theme.LIGHT
-    assert look.text() == "Dark" and look.accessibleName() == "Use the dark look"
+    assert look.accessibleName() == "Look: light"
+    chosen[0] = "Dark"
     look.click()
     assert theme.current() == theme.DARK and theme.THEMES[theme.DARK]["bg"] in qapp.styleSheet()
     assert window.db.get_setting(theme.THEME_SETTING) == theme.DARK
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert not any(isValid(menu) for menu in menus)  # each menu goes once it has closed
 
 
 def test_a_narrow_window_shows_the_sidebar_and_the_view_in_turn(window, qapp, tmp_path):
