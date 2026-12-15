@@ -334,11 +334,14 @@ def live_dir(folder: Path) -> Path:
 
 
 def _write(path: Path, write) -> None:
-    """Write a file so that a reader never sees half of it: to a second name, then renamed."""
+    """Write a file so that a reader never sees half of it: to a second name, then renamed. It is on the
+    disk before the rename, so a power cut leaves the old file or the new one, never an empty one."""
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(path.name + ".partial")
     with open(partial, "wb") as file:
         write(file)
+        file.flush()
+        os.fsync(file.fileno())
     os.replace(partial, path)
 
 
@@ -374,7 +377,7 @@ def load_prints(folder: Path, track: str) -> PrintCache | None:
             if int(data["version"]) != _VERSION:
                 return None
             return PrintCache.from_arrays(data)
-    except (OSError, ValueError, KeyError):
+    except Exception:  # noqa: BLE001 - damaged (empty or cut short by a power cut): do that work again
         return None
 
 
@@ -453,7 +456,7 @@ def load_speaker_pass(folder: Path, track: str, nemotron, total_samples: int):
     try:
         with np.load(path) as state:
             restored = SpeakerPass.restore(nemotron, state)
-    except (OSError, ValueError):
+    except Exception:  # noqa: BLE001 - damaged (empty or cut short by a power cut): do that work again
         return None
     if restored is None or restored.finished or restored.needs_from > total_samples:
         return None
@@ -483,7 +486,7 @@ def load_second_pass(folder: Path, track: str, nemotron, total_samples: int):
     try:
         with np.load(path) as state:
             restored = SecondPass.restore(nemotron, state)
-    except (OSError, ValueError):
+    except Exception:  # noqa: BLE001 - damaged (empty or cut short by a power cut): do that work again
         return None
     if restored is None or restored.reading.needs_from > total_samples:
         return None
@@ -505,7 +508,7 @@ def load_speech_pass(folder: Path, track: str, detector, total_samples: int):
     try:
         with np.load(path) as state:
             restored = SpeechPass.restore(detector, state)
-    except (OSError, ValueError):
+    except Exception:  # noqa: BLE001 - damaged (empty or cut short by a power cut): do that work again
         return None
     if restored is None or round(restored.scored_seconds * MODEL_SAMPLE_RATE) > total_samples:
         return None

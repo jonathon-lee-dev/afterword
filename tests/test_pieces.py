@@ -194,3 +194,23 @@ def test_stretches_transcribed_during_the_meeting_are_not_transcribed_again():
     # Each stretch's word (heard at its middle) has the speaker the second pass gave the stretch.
     speaker_at = {word.start: turn.speaker for turn in turns for word in turn.words}
     assert [speaker_at[middle] for middle in (2.5, 6.5, 16.0, 25.0)] == ["A", "C", "A", "B"]
+
+
+def test_a_damaged_file_from_the_meeting_is_ignored_and_the_work_done_again(tmp_path):
+    """After a power cut a file in the live folder can be empty or cut short. np.load then raises EOFError or
+    BadZipFile; the meeting must still be processed, from the recording, not fail every time."""
+    live = pieces.live_dir(tmp_path)
+    live.mkdir()
+    whole = tmp_path / "whole.npz"
+    np.savez(whole, version=np.array(1), values=np.zeros(1000))
+    loaders = {
+        "system.prints.npz": lambda: pieces.load_prints(tmp_path, "system"),
+        "system.speakers.npz": lambda: pieces.load_speaker_pass(tmp_path, "system", None, 10**9),
+        "system.second.npz": lambda: pieces.load_second_pass(tmp_path, "system", None, 10**9),
+        "system.speech.npz": lambda: pieces.load_speech_pass(tmp_path, "system", None, 10**9),
+    }
+    for name, load in loaders.items():
+        (live / name).write_bytes(b"")  # empty
+        assert load() is None, name
+        (live / name).write_bytes(whole.read_bytes()[:200])  # cut short
+        assert load() is None, name
