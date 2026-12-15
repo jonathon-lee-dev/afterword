@@ -242,9 +242,23 @@ class _CellDelegate(QStyledItemDelegate):
     def sizeHint(self, option, index) -> QSize:
         options = self._option(option, index)
         left, right = self._sides(index)
-        words = QFontMetrics(options.font).boundingRect(QRect(0, 0, 4000, 4000), Qt.AlignmentFlag.AlignLeft, options.text)
-        line = round(QFontMetricsF(self.parent().font()).height())
-        return QSize(words.width() + left + right + 2, max(words.height(), line) + 2 * _PAD_Y)
+        # Asked about ten times a line as a transcript opens (each row fit, each column that fits its contents),
+        # always with the same answer for the same words, font and padding: so it is worked out once.
+        key = (options.text, options.font.key(), self.parent().font().key(), left, right)
+        known = self._sizes.get(key)
+        if known is None:
+            words = QFontMetrics(options.font).boundingRect(QRect(0, 0, 4000, 4000), Qt.AlignmentFlag.AlignLeft, options.text)
+            line = round(QFontMetricsF(self.parent().font()).height())
+            known = self._sizes[key] = (words.width() + left + right + 2, max(words.height(), line) + 2 * _PAD_Y)
+        return QSize(*known)
+
+    @property
+    def _sizes(self) -> dict:
+        """The sizes worked out so far (sizeHint), for this delegate."""
+        sizes = self.__dict__.get("_size_memo")
+        if sizes is None:
+            sizes = self.__dict__["_size_memo"] = {}
+        return sizes
 
 
 class _TimeDelegate(_CellDelegate):
@@ -358,12 +372,16 @@ class _BadgeDelegate(_CellDelegate):
         options = self._option(option, index)
         badges = index.data(BADGES_ROLE) or []
         left, right = self._sides(index)
-        font = self._font(options)
-        widest = max((badge_width(text, font, _FLAG_LOOKS.get(colour, (None, None))[1]) for text, colour in badges), default=0)
-        height = self._height(options)
-        stack = len(badges) * height + max(len(badges) - 1, 0) * _BADGE_GAP + 2 * (_PAD_Y - _BADGE_RISE)
-        one_line = round(QFontMetricsF(self.parent().font()).height()) + 2 * _PAD_Y
-        return QSize(widest + left + right + 2, max(stack, one_line))
+        key = (tuple(map(tuple, badges)), options.font.key(), self.parent().font().key(), left, right)
+        known = self._sizes.get(key)
+        if known is None:
+            font = self._font(options)
+            widest = max((badge_width(text, font, _FLAG_LOOKS.get(colour, (None, None))[1]) for text, colour in badges), default=0)
+            height = self._height(options)
+            stack = len(badges) * height + max(len(badges) - 1, 0) * _BADGE_GAP + 2 * (_PAD_Y - _BADGE_RISE)
+            one_line = round(QFontMetricsF(self.parent().font()).height()) + 2 * _PAD_Y
+            known = self._sizes[key] = (widest + left + right + 2, max(stack, one_line))
+        return QSize(*known)
 
 
 class _HtmlDelegate(_CellDelegate):
@@ -600,7 +618,7 @@ class TranscriptView(QWidget):
         self._row_fit = QTimer(self)
         self._row_fit.setSingleShot(True)
         self._row_fit.setInterval(0)
-        self._row_fit.timeout.connect(self._table.resizeRowsToContents)
+        self._row_fit.timeout.connect(self._fit_rows)
         header.sectionResized.connect(lambda *_: self._row_fit.start())
         self._table.setItemDelegate(_CellDelegate(self._table))
         self._time_delegate = _TimeDelegate(self._table)
@@ -613,6 +631,10 @@ class TranscriptView(QWidget):
         self._table.cellDoubleClicked.connect(self._double_clicked)
         self._table.itemSelectionChanged.connect(self._update_buttons)
         self._fitting = False
+        self._rows_fitted_for = None  # what the row heights were last fitted for (_fit_rows)
+        model = self._table.model()
+        for changed in (model.dataChanged, model.rowsInserted, model.rowsRemoved, model.modelReset, model.layoutChanged):
+            changed.connect(self._forget_row_fit)
         self._table.viewport().installEventFilter(self)
 
         # Three bars, each of which wraps in a narrow window. The first says which meeting is open and
@@ -855,10 +877,31 @@ class TranscriptView(QWidget):
             else:
                 header.setSectionResizeMode(TEXT, QHeaderView.ResizeMode.Fixed)
                 self._table.setColumnWidth(TEXT, least)
-            self._table.resizeRowsToContents()
+            self._fit_rows()
             self._row_fit.start()
         finally:
             self._fitting = False
+
+    def _fit_rows(self) -> None:
+        """Fit every row's height to its contents, unless nothing a height depends on has changed since the last
+        time: the columns' widths and which show, the table's font, and the rows themselves (any change to a cell
+        forgets the last fit). Opening a long transcript asks several times as the page settles, often for the
+        same widths, and each time measures every line: on an hour's transcript a fifth of a second or more."""
+        header = self._table.horizontalHeader()
+        state = (
+            self._table.rowCount(),
+            tuple(header.sectionSize(column) for column in range(self._table.columnCount())),
+            tuple(self._table.isColumnHidden(column) for column in range(self._table.columnCount())),
+            self._text_delegate.badges_inline,
+            self._table.font().key(),
+        )
+        if state == self._rows_fitted_for:
+            return
+        self._table.resizeRowsToContents()
+        self._rows_fitted_for = state
+
+    def _forget_row_fit(self, *_) -> None:
+        self._rows_fitted_for = None
 
     # Loading and drawing
 
