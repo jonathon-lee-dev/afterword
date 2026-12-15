@@ -2,7 +2,7 @@
 
 For the IT team running it. The design, and the reasons behind it, are in [docs/server-design.md](../docs/server-design.md).
 
-Afterword records meetings on each person's laptop. With this server, a laptop sends the recording here when a meeting ends, the server makes the transcript, and the laptop collects it. The server then deletes everything. Laptops that cannot reach the server process meetings themselves, or wait for it, as each person chooses in Settings. The server is optional, and nothing on the laptops depends on it.
+Afterword records meetings on each person's laptop. With this server, a laptop sends the recording here when a meeting ends, the server makes the transcript, and the laptop collects it. The server then deletes everything, unless you switch on the shared library ([below](#shared-library-optional)). Laptops that cannot reach the server process meetings themselves, or wait for it, as each person chooses in Settings. The server is optional, and nothing on the laptops depends on it.
 
 ## What it keeps
 
@@ -103,6 +103,41 @@ All are environment variables (`docker run -e NAME=value`).
 | `AFTERWORD_SERVER_KEEP_HOURS` | 24 | A job, collected or not, is deleted this long after it was made |
 | `AFTERWORD_SERVER_JOB_HOURS` | 6 | Processing one meeting is stopped after this long |
 | `AFTERWORD_SERVER_MAX_TRACK_MB` | 2048 | The largest recording accepted, per track |
+| `AFTERWORD_SERVER_LIBRARY` | off | `on` makes the server keep a shared library (next section) |
+| `AFTERWORD_SERVER_MIN_FREE_MB` | 2048 | The shared library refuses a file that would leave the disk with less free space than this |
+
+## Shared library (optional)
+
+Off unless you switch it on with `AFTERWORD_SERVER_LIBRARY=on`. The design is in [docs/shared-library-design.md](../docs/shared-library-design.md).
+
+**The laptops do not use it yet.** This version has the server's side only, so switching it on changes nothing for anyone. It is here so the server can be sized and backed up before the laptops' side arrives.
+
+With a shared library, the server keeps meetings, people and voiceprints so that every laptop shows the same meetings and recognises the same voices. This changes what the server keeps:
+
+| What | How long |
+|---|---|
+| Each meeting's recording, transcript, summary and voices | Until someone deletes the meeting on a laptop |
+| People's names and emails, and their voiceprints, each with a few seconds of their speech | Until someone forgets the person, or deletes the voiceprint, on a laptop |
+| A record that a meeting, person or voiceprint was deleted: its id only, with no name, voice or file | For good, so a laptop that was switched off cannot put the data back |
+
+It is all under `library` in the data folder: `library.db`, and one folder per meeting in `library/meetings`.
+
+- **Back it up.** With a library, the server holds the master copy. A laptop keeps the meetings it recorded or opened, but not the others. Back up the whole data folder while the server is stopped, or with a snapshot of the volume.
+- **Encrypt the disk.** It now holds recordings and voiceprints for as long as they are kept.
+- **Disk.** Sound is nearly all of it: up to about 400 MB for each hour of meeting (to be measured). The library refuses new files when the disk is nearly full, and the laptops say so.
+
+### Libraries
+
+Laptops in the same library share everything in it. Laptops in different libraries share nothing. A laptop is put in a library when it is given its key, and every laptop is in `Everyone` unless you name another:
+
+```
+docker exec afterword-server python -m server add-device "Board laptop" --library Board
+docker exec afterword-server python -m server list-libraries
+```
+
+`list-libraries` shows what each library holds and which laptops are in it. To move a laptop to another library, remove it and add it again; it gets a new key.
+
+A removed laptop's key stops working at once, but what that laptop already holds stays on it. Disk encryption on the laptops is what protects a lost one.
 
 ## Updating
 
