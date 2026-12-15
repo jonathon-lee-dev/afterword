@@ -199,6 +199,11 @@
    "what": "A track holding one person (the owner's microphone in an online meeting) gets its voiceprint from that person's longest turns, after speech to text and bleed removal. It is now made as soon as the track's words are known (finished beside the speaker step), beside the rest, and used after bleed removal when the turns choose exactly the same audio; otherwise it is made again as before.",
    "status": "Tested 15 Dec 2026; merged into main. Teams call: wait after Stop 2.55 -> 2.15 s (medians of 4). Transcripts and voiceprints identical.",
    "to_run_again": "With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: when_quiet.ps1 / abprof.ps1 with CONVERT24, TRY_RECORDED and TRY_MADE_PRINTS, then sumprof.py."
+  },
+  "segment-checks-at-once": {
+   "what": "The voiceprint check embeds the segments the live worker did not print during the meeting (mostly those near the end) four at once on the one model, instead of one after another; the flags are the same.",
+   "status": "Tested 15 Dec 2026; merged into main. 30-minute board room: wait after Stop 6.4 -> 5.7 s (medians of 4). Transcripts and voiceprints identical.",
+   "to_run_again": "With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: when_quiet.ps1 / abprof.ps1 with CONVERT24, TRY_RECORDED and TRY_MADE_PRINTS, then sumprof.py."
   }
  },
  "runs": [
@@ -20236,6 +20241,50 @@
      ],
      "main_median": 2.55,
      "change_median": 2.15
+    },
+    "transcripts_identical": true
+   },
+   "notes": [
+    "Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed."
+   ]
+  },
+  {
+   "id": "2026-12-15-segments-checked-against-the-speakers-several-at-once",
+   "when": "2026-12-15T04:28:00+00:00",
+   "kind": "timing",
+   "name": "Segments checked against the speakers several at once",
+   "solution": "segment-checks-at-once",
+   "recording": "04-board-room-30min",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "5eb2515 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "profile_kept.py stand-in (CONVERT24, TRY_RECORDED, TRY_MADE_PRINTS), main and the change in turns, 4 rounds, started once the PC was under 50% busy.",
+   "results": {
+    "30min_board_room": {
+     "main": [
+      7.0,
+      6.7,
+      5.5,
+      6.1
+     ],
+     "change": [
+      5.4,
+      15.6,
+      6.0,
+      5.3
+     ],
+     "main_median": 6.4,
+     "change_median": 5.7,
+     "note": "one change run hit a load spike"
     },
     "transcripts_identical": true
    },
