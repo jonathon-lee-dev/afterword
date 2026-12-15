@@ -54,7 +54,7 @@ from app.pipeline.run import (
 )
 from app.store.db import Database
 from app.pipeline.transcribe import DEFAULT_ENGINE, ENGINE_SETTING, usable_engine
-from app.store.paths import LIVE_DIR, MEETING_JSON, MEETINGS_DIR, MODELS_DIR, app_data_dir
+from app.store.paths import LIVE_DIR, MEETING_JSON, MEETINGS_DIR, MODELS_DIR, app_data_dir, new_meeting_folder
 
 from . import theme
 from .recording_notice import hide_recording_notice, show_recording_notice
@@ -513,7 +513,7 @@ class RecordView(QWidget):
         except CaptureError as error:
             warning = str(error)
 
-        folder = app_data_dir() / MEETINGS_DIR / datetime.now().strftime("%Y-%m-%d_%H%M%S")
+        folder = new_meeting_folder(app_data_dir() / MEETINGS_DIR, datetime.now())  # never one already used
         engine = speech_engine(self._db)
         recorder = Recorder(folder, mic, system, live=live_feed(self._db, folder, self.mode, engine))
         try:

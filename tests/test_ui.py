@@ -599,7 +599,6 @@ def test_the_smaller_speech_model_is_chosen_in_settings_and_kept_with_each_meeti
         window.record_view.stop()
         assert made[-1] == expected
         assert json.loads((folder / "meeting.json").read_text(encoding="utf-8"))["speech_engine"] == expected
-        time.sleep(1.0)  # a folder is named for the second: the recorder never records over the last meeting
 
 
 def test_the_calendar_fills_in_the_attendees_and_tells_the_worker_about_a_one_to_one_call(window, monkeypatch):
