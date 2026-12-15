@@ -27,7 +27,7 @@ Afterword records a meeting on your laptop and turns it into a transcript of who
 
 ## Status
 
-Version 0.2.36. Runs on Windows 10 and 11. A Mac version (macOS 14.2 or later, Apple Silicon) is written but has not yet been run on a Mac.
+Version 0.2.37. Runs on Windows 10 and 11. A Mac version (macOS 14.2 or later, Apple Silicon) is written but has not yet been run on a Mac.
 
 On a six-core desktop CPU, the transcript of a one-hour board-room meeting is ready about 20 seconds after you press **Stop**, because the app starts on the transcript while the meeting is still being recorded. With that switched off in Settings, the same meeting takes 8 to 9 minutes after it ends. No laptop has been timed yet, so the estimate the app shows while processing is a cautious one: half the meeting's length. No graphics card is needed.
 
@@ -43,7 +43,7 @@ You need [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and the libra
 uv sync
 uv run python scripts/setup_models.py           # add --whisper for the optional Whisper engine
 uv run python -m app.main                       # start the app
-uv run pytest                                   # run the tests
+uv run python scripts/run_tests.py              # run the tests, several files at once (two or three minutes)
 ```
 
 The two typefaces the app is set in, Inter and JetBrains Mono, are in `app/assets/fonts` and are loaded from there, so nothing needs installing on the computer.
@@ -62,6 +62,7 @@ Other scripts:
 | Script | What it does |
 |---|---|
 | `scripts/score.py` | Scores a transcript against a hand-checked reference: word error rate and wrong-speaker share. |
+| `scripts/run_tests.py` | Runs the tests several files at once, each in a Python of its own, and reports every file's result and exit code. Name files to run only those; `--whole` cuts no file into parts; `--times 5` runs everything five times over, for a crash that only comes in some runs; what follows `--` goes to pytest. `uv run pytest` still works, one test after another: about twenty minutes. |
 | `scripts/bench.py` | Times each stage of the pipeline on a meeting folder. |
 | `scripts/silent_install.cmd` | Installs, updates, repairs (or with `-Uninstall` removes) Afterword for the signed-in person without asking anything, for IT tools: [docs/IT-INSTALL.md](docs/IT-INSTALL.md). Run from an unzipped release; `scripts/silent_install.ps1` does the work. |
 | `scripts/package.ps1` | Builds the zip to hand to someone installing Afterword, and `Afterword-<version>-update.zip`, the same without the speaker-separation model (about 2 MB), for updating a copy already installed. With `-Publish -Notes "..."` it also publishes both zips and their `.sha256` files on the repository's Releases page as `v<version>`, to send to the people who use Afterword. Publish only from a commit already merged into `main`. |
