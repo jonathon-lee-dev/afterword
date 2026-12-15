@@ -35,7 +35,7 @@ def _switch(name: str) -> bool:
 class Config:
     data_dir: Path  # devices.json, the jobs and the shared library
     models_dir: Path = MODELS_DIR
-    workers: int = 1  # meetings processed at once; each needs about 6 CPU cores and 6 GB of memory
+    workers: int = 1  # meetings processed at once; each needs about 6 CPU cores and 6 GB of memory (12 GB with engine cohere)
     max_track_bytes: int = 2 * 1024**3  # one track; an hour of the laptop's FLAC is about 100 to 200 MB
     max_request_bytes: int = 64 * 1024**2  # a new job: meeting.json and the job context
     keep_hours: float = 24.0  # a job is deleted this long after it was made, collected or not

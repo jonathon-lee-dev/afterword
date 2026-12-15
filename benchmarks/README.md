@@ -2244,6 +2244,27 @@ lag_words.py, real time, rebased branch 5163c5f with AFTERWORD_STREAMING_MODEL=k
 - rebased-kroko: 03-board-room-30min {"turn_shown_after_s_median_p90_max": [0.5, 1.2, 19.7], "turn_named_after_s_median_p90_max": [24.8, 32.9, 44.8], "first_words_shown_at_s": 5.7, "worker_cpu_cores": 1.002, "worker_peak_memory_mb": 5016, "stop_to_done_s": 6.29, "wer_percent": 2.55, "wrong_speaker_percent": 0.34, "cores_busy_before": 0.2}
 - Note: Compare: Nemotron on the same code, 30 min: turns shown 0.5 s (p90 1.5 s), 1.65 cores, wait 6.8 s; main 27.2 s, 0.93 cores, 6.1 s. Kroko's community models are CC-BY-SA.
 
+### Cohere and Parakeet in the processing server's Linux image
+
+`2026-12-15-cohere-and-parakeet-in-the-processing-server-s-linux-image` · 2026-12-15 · 01-teams-call, 02-board-room, real recording 15 Dec 2026
+
+docker build -f server/Dockerfile from main d7c3939; each meeting copied fresh and run in its own container with --network none as server/jobs.py runs it (python -m app.pipeline <folder> --models /app/models --engine ...); scripts in test-data/benchmark-runs/2026-12-16-server-image-cohere
+
+- image: afterword-server built from main d7c3939 (PyTorch 2.15.0+cu132, transformers 5.27.0, onnxruntime 1.32.0; 10.7 GB), run with no network, the server's pipeline command
+- word errors percent 01-teams-call: parakeet 3.95; cohere 2.13
+- word errors percent 02-board-room: parakeet 3.15; cohere 2.84
+- word errors percent real recording (best-guess reference): parakeet 14.1; cohere 10.5
+- hard terms right of 18, real recording: parakeet 6; cohere 13
+- wrong speaker percent: parakeet 0.0; cohere 0.0
+- wall seconds 02-board-room (112 s), models on the Linux volume: parakeet 36.6; cohere 119.5
+- wall seconds 01-teams-call (123 s), models on the Linux volume: parakeet 43.6; cohere 171.0
+- container peak memory GB (cgroup memory.peak, file cache included): parakeet 3.29-3.35; cohere 10.38-11.08
+- pipeline seconds with models read from the Windows folder (first round): parakeet 01/02/real [367.9, 88.2, 57.3]; cohere 01/02/real [142.6, 126.4, 87.8]
+- network attempts blocked: 0
+- Note: Accuracy identical to the Windows runs of 15 Dec. Cohere works in the image with no changes.
+- Note: Parakeet was 3-5x slower when the models were read from the Windows folder through Docker Desktop's file sharing; on a Docker volume it took 37-44 s, like Windows. Mount models from a Linux disk on a real server.
+- Note: Peak memory as the container counts it includes the file cache of the 4 GB model: plan on about 11-12 GB for each Cohere worker. Docker here had 12 cores and 16.7 GB.
+
 ## Notes on runs
 
 - `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).
