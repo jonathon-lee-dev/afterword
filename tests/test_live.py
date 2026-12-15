@@ -426,8 +426,9 @@ class _FakeTrack:
     saves = 0
     behind_seconds = 0.0
 
-    def __init__(self, name, *models):
+    def __init__(self, name, *models, quick_thread=False):
         self.name, self.received = name, 0
+        self.quick_thread, self.closed = quick_thread, False
 
     def receive(self, samples):
         self.received += len(samples)
@@ -440,6 +441,9 @@ class _FakeTrack:
 
     def save(self, folder):
         type(self).saves += 1
+
+    def close(self):
+        self.closed = True
 
     def report(self):
         return {"received": self.received}
@@ -671,6 +675,21 @@ def test_the_quick_draft_skips_ahead_when_it_falls_far_behind():
     while quick.work():
         pass
     assert [round(w.start, 1) for w in quick.words_from(0.0)] == [35.1]  # nothing from the sound skipped
+
+
+def test_the_quick_draft_can_work_on_a_thread_of_its_own():
+    quick = live_module.QuickNotes(_Transcriber(), _Detector(), own_thread=True)
+    sound = np.zeros(6 * RATE, dtype=np.float32)
+    sound[RATE : 3 * RATE] = 0.1
+    for start in range(0, len(sound), RATE // 10):
+        quick.receive(sound[start : start + RATE // 10])
+    deadline = time.monotonic() + 10
+    while quick._tail.start < len(sound) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    quick.close()
+
+    assert not quick._thread.is_alive()
+    assert [round(w.start, 1) for w in quick.words_from(0.0)] == [0.1]  # cut in the pause at 3 to 4 s
 
 
 def test_the_draft_is_written_only_when_it_changes(tmp_path):

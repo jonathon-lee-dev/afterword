@@ -153,9 +153,15 @@ class QuickNotes:
     The transcript proper waits for longer pieces: on a track with several speakers, for the speaker
     pass to finish each stretch, which it reads about 30 seconds at a time. These words fill the
     notes from where it has reached to the newest sound, then give way to it. They are never saved
-    as work, and the transcript after the meeting is made without them."""
+    as work, and the transcript after the meeting is made without them.
 
-    def __init__(self, transcriber, detector):
+    With `own_thread` the work is done on a thread of its own, beside the worker's loop, which is
+    busy with the speaker pass for seconds at a time. Done in the loop, it held the speaker pass
+    back: on a 30-minute meeting the speakers came up to three minutes late, and the wait after
+    Stop tripled (benchmarks, solution words-first-live-notes). The models allow it: ONNX Runtime
+    runs a model for several threads at once."""
+
+    def __init__(self, transcriber, detector, own_thread: bool = False):
         self._transcript = pieces.PauseCutTranscript(
             transcriber,
             detector,
@@ -164,47 +170,80 @@ class QuickNotes:
             max_wait=QUICK_MAX_WAIT_SECONDS,
         )
         self._tail = Tail()
+        self._lock = threading.Condition()
+        self._closed = False
+        self.own_thread = own_thread
+        self._thread = None
+        if own_thread:
+            self._thread = threading.Thread(target=self._run, daemon=True, name="live-notes")
+            self._thread.start()
 
     def receive(self, samples: np.ndarray) -> None:
-        self._tail.append(samples)
+        with self._lock:
+            self._tail.append(samples)
+            self._lock.notify()
 
     def work(self) -> bool:
+        """Look for the next cut, and transcribe up to it. False when there is not yet the sound to look."""
         transcript = self._transcript
-        if (self._tail.end - transcript.done) / MODEL_SAMPLE_RATE > QUICK_MAX_BEHIND_SECONDS:
-            transcript.done = transcript.checked = self._tail.end
-        if not transcript.step(self._tail.samples, self._tail.start):
+        with self._lock:
+            if (self._tail.end - transcript.done) / MODEL_SAMPLE_RATE > QUICK_MAX_BEHIND_SECONDS:
+                transcript.done = transcript.checked = self._tail.end
+                self._tail.drop_before(transcript.done)
+            samples, start = self._tail.samples, self._tail.start
+        stepped = transcript.step(samples, start)  # without the lock: the sound keeps arriving meanwhile
+        with self._lock:
             self._tail.drop_before(transcript.done)
-            return False
-        self._tail.drop_before(transcript.done)
-        return True
+        return stepped
+
+    def _run(self) -> None:
+        try:
+            while not self._closed:
+                if not self.work():
+                    with self._lock:
+                        if not self._closed:
+                            self._lock.wait(1.0)
+        except Exception:  # noqa: BLE001 - the notes go without these words; the transcript is unaffected
+            pass
+
+    def close(self, wait: float = 10.0) -> None:
+        """Stop the thread, after the piece it is on (at most a few seconds of sound)."""
+        with self._lock:
+            self._closed = True
+            self._lock.notify()
+        if self._thread is not None:
+            self._thread.join(wait)
 
     def words_from(self, seconds: float) -> list[Word]:
         """The words said from `seconds` on, as fresh copies."""
-        return [Word(w.text, w.start, w.end, w.conf) for w in self._transcript.words if _middle(w) >= seconds]
+        return [Word(w.text, w.start, w.end, w.conf) for w in list(self._transcript.words) if _middle(w) >= seconds]
 
 
 class SingleTrack:
     """A track with one speaker: speech to text, cut at pauses."""
 
-    def __init__(self, name: str, transcriber, detector):
+    def __init__(self, name: str, transcriber, detector, quick_thread: bool = False):
         self.name = name
         self._transcript = pieces.PauseCutTranscript(transcriber, detector)
         self._engine = transcriber.name
         self._tail = Tail()
         self._changed = False
-        self._quick = QuickNotes(transcriber, detector)
+        self._quick = QuickNotes(transcriber, detector, own_thread=quick_thread)
 
     def receive(self, samples: np.ndarray) -> None:
         self._tail.append(samples)
         self._quick.receive(samples)
 
     def work(self) -> bool:
-        quick = self._quick.work()
+        quick = not self._quick.own_thread and self._quick.work()
         if not self._transcript.step(self._tail.samples, self._tail.start):
             return quick
         self._tail.drop_before(self._transcript.done)
         self._changed = True
         return True
+
+    def close(self) -> None:
+        self._quick.close()
 
     @property
     def behind_seconds(self) -> float:
@@ -240,7 +279,7 @@ class SpeakersTrack:
     and print follow its labels. Someone new speaking later undoes it: the pipeline then makes
     the second pass after the meeting, as it would without this."""
 
-    def __init__(self, name: str, nemotron, transcriber, embedder=None, detector=None):
+    def __init__(self, name: str, nemotron, transcriber, embedder=None, detector=None, quick_thread: bool = False):
         from .nemotron import SpeakerPass, segments_from_logits
 
         self.name = name
@@ -269,7 +308,7 @@ class SpeakersTrack:
         self.made_prints: dict = {}  # each speaker's voiceprint, by the samples it was made from (run.Loaded.made_prints)
         self._prints_looked_at = 0.0
         self._prints_to_make: list = []
-        self._quick = QuickNotes(transcriber, detector) if detector is not None else None
+        self._quick = QuickNotes(transcriber, detector, own_thread=quick_thread) if detector is not None else None
         self._settled_to = 0.0  # where the first piece that can still change starts (pieces.settled_clips)
         self._labelled: tuple[tuple, list] = ((), [])  # the draft's labelled turns, and what they were made from
 
@@ -297,9 +336,15 @@ class SpeakersTrack:
         # A few seconds at a time: woken for every block of sound, it would keep the processor busy.
         listened = self._speech is not None and self._speech.step(least_frames=_SPEECH_FRAMES_AT_A_TIME)
         self._speech_changed = self._speech_changed or listened
-        # The live notes' words next: a few seconds of sound, and the notes wait on nothing else.
-        quick = self._quick is not None and self._quick.work()
-        return self._work_on_speakers() or listened or quick
+        # The live notes' words next (unless they have a thread of their own), before the speaker pass, which
+        # works on about 30 seconds at a time: a few seconds of sound each, so the notes catch up at once.
+        if self._quick is not None and not self._quick.own_thread and self._quick.work():
+            return True
+        return self._work_on_speakers() or listened
+
+    def close(self) -> None:
+        if self._quick is not None:
+            self._quick.close()
 
     def _work_on_speakers(self) -> bool:
         if self._pass.step():
@@ -578,9 +623,9 @@ def follow(
     tracks: dict[str, SingleTrack | SpeakersTrack] = {}
     for name in names:
         if name not in several:
-            tracks[name] = SingleTrack(name, transcriber, detector)
+            tracks[name] = SingleTrack(name, transcriber, detector, quick_thread=True)
         elif nemotron is not None:
-            tracks[name] = SpeakersTrack(name, nemotron, transcriber, embedder, detector)
+            tracks[name] = SpeakersTrack(name, nemotron, transcriber, embedder, detector, quick_thread=True)
     loaded = Loaded(nemotron=nemotron, embedder=embedder, detector=detector, transcriber=transcriber, engine=engine)
     if not tracks:
         del transcriber, detector  # nothing to do during this meeting: give the memory back
@@ -656,6 +701,7 @@ def follow(
                 report(stage="waited too long")
                 break
     for track in tracks.values():
+        track.close()  # the live notes are over: the pipeline, if it runs here, has the processor to itself
         track.save(folder)
     _save_draft(folder, mode, tracks, draft)
     report(stage="stopped", **{name: track.report() for name, track in tracks.items()})
