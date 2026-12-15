@@ -4,14 +4,14 @@ meeting), Names and vocabulary (the vocabulary list, the naming thresholds), Pro
 transcripts on the organisation's server), Microsoft 365 (the calendar, Teams transcripts) and the AI service
 for summaries and corrections. The saved voices are on the People page."""
 
+import threading
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QThread, Signal
+from PySide6.QtCore import QObject, QSize, Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QDialogButtonBox,
-    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -84,22 +84,56 @@ class _AIWorker(QThread):
             self.done.emit(ai.AIError(f"The service could not be asked ({type(error).__name__}: {error})."))
 
 
-class _SignInWorker(QThread):
-    """Signs in to Microsoft 365 in the browser, off the window's thread."""
+class _SignInRelay(QObject):
+    """Carries a sign-in's answer to Settings, on the window's thread. It belongs to the dialog."""
 
     done = Signal(object)  # the account's email, or a CalendarError
 
-    def __init__(self, client_id: str, tenant: str, transcripts: bool = False, parent=None):
-        super().__init__(parent)
-        self._client_id, self._tenant, self._transcripts = client_id, tenant, transcripts
 
-    def run(self) -> None:
+class _SignInWorker:
+    """Signs in to Microsoft 365 in the browser, off the window's thread.
+
+    A plain thread, not a QThread: signing in waits on the browser for up to graph_calendar.SIGN_IN_MINUTES,
+    and Settings may be closed and deleted, or the app quit, meanwhile. A QThread deleted while it still runs
+    stops the whole app; this thread belongs to no window, so it is left to finish (or is dropped when the app
+    ends). It answers through `relay` only while Settings still wants the answer (forget).
+    """
+
+    def __init__(self, client_id: str, tenant: str, transcripts: bool, relay: _SignInRelay):
+        self._client_id, self._tenant, self._transcripts = client_id, tenant, transcripts
+        self._relay: _SignInRelay | None = relay
+        self._lock = threading.Lock()
+        self._thread = threading.Thread(target=self._run, name="Microsoft 365 sign-in", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def isRunning(self) -> bool:  # named as QThread's, like the other workers here
+        return self._thread.is_alive()
+
+    def wait(self, milliseconds: int) -> bool:
+        """Wait at most this long for the sign-in to end. True when it has."""
+        self._thread.join(milliseconds / 1000)
+        return not self._thread.is_alive()
+
+    def forget(self) -> None:
+        """No answer is wanted any more: Settings is closing."""
+        with self._lock:
+            self._relay = None
+
+    def _run(self) -> None:
         try:
-            self.done.emit(open_calendar(self._client_id, self._tenant, self._transcripts).sign_in())
+            result = open_calendar(self._client_id, self._tenant, self._transcripts).sign_in()
         except graph_calendar.CalendarError as error:
-            self.done.emit(error)
+            result = error
         except Exception as error:  # noqa: BLE001 - shown to the user instead of closing the app
-            self.done.emit(graph_calendar.CalendarError(f"Signing in did not work ({type(error).__name__}: {error})."))
+            result = graph_calendar.CalendarError(f"Signing in did not work ({type(error).__name__}: {error}).")
+        with self._lock:  # Settings cannot forget it half-way through the answer
+            if self._relay is not None:
+                try:
+                    self._relay.done.emit(result)
+                except RuntimeError:
+                    pass  # Settings went without saying so first: nobody is waiting for the answer
 
 
 class _ServerTestWorker(QThread):
@@ -141,6 +175,37 @@ class _ClickableLabel(QLabel):
 def open_calendar(client_id: str, tenant: str, transcripts: bool = False):
     """The calendar for these settings (tests replace this). `transcripts`: also ask to read Teams transcripts."""
     return graph_calendar.Calendar(client_id, app_data_dir() / graph_calendar.TOKEN_FILE, tenant, transcripts=transcripts)
+
+
+# A question before removing or signing out: No is the default, so pressing Enter by habit removes nothing.
+_YES_NO = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+_NO = QMessageBox.StandardButton.No
+
+# How sure the app must be to name a voice by itself. Each choice is the pair pipeline/voiceprints.py's
+# match_people uses: the match the best person must reach (how alike two voiceprints are, from 0 to 1) and
+# how far ahead of the next person. Normal is the app's own default. Stricter asks for a closer match and a
+# clearer lead, so fewer voices are named and fewer wrongly; Looser the other way.
+NAMING_QUESTION = "How sure must Afterword be before naming a voice by itself?"
+NAMING_CHOICES = (
+    ("Stricter: name fewer voices, and fewer wrongly", 0.8, 0.2),
+    ("Normal", MATCH_THRESHOLD, MATCH_MARGIN),
+    ("Looser: name more voices, and more wrongly", 0.6, 0.1),
+)
+
+
+def naming_thresholds(db: Database) -> tuple[float, float]:
+    """The saved match threshold and margin, or the app's own where one is missing or not a number."""
+    pair = []
+    for key, default in (("match_threshold", MATCH_THRESHOLD), ("match_margin", MATCH_MARGIN)):
+        try:
+            pair.append(float(db.get_setting(key, default)))
+        except (TypeError, ValueError):
+            pair.append(default)
+    return pair[0], pair[1]
+
+
+def _same_pair(first, second) -> bool:
+    return all(abs(a - b) < 0.005 for a, b in zip(first, second))
 
 
 def choose_update_file(parent: QWidget) -> str:
@@ -193,6 +258,12 @@ class SettingsDialog(QDialog):
 
         # The Microsoft 365 calendar: who was invited to the meeting being recorded
         self._sign_in_worker: _SignInWorker | None = None
+        self._sign_in_relay = _SignInRelay(self)
+        self._sign_in_relay.done.connect(self._sign_in_done)
+        # A sign-in made here: its account and the (application ID, tenant) it was made with. Saved with Save,
+        # with the ID and tenant, so Cancel leaves the saved settings as they were.
+        self._signed_in: tuple[str, tuple[str, str]] | None = None
+        self._signing_in_with = ("", "")  # the application ID and tenant of the sign-in under way
         self._client_id = QLineEdit(db.get_setting(graph_calendar.CLIENT_ID_SETTING, "") or "")
         self._client_id.setPlaceholderText("Application (client) ID from your organisation's app registration")
         self._client_id.setAccessibleName("Microsoft 365 application ID")
@@ -447,18 +518,28 @@ class SettingsDialog(QDialog):
             vocabulary_buttons,
         )
 
-        # Thresholds. The saved voices themselves are on the People page.
-        self._threshold = self._spin(float(db.get_setting("match_threshold", MATCH_THRESHOLD)))
-        self._margin = self._spin(float(db.get_setting("match_margin", MATCH_MARGIN)))
-        naming_form = QFormLayout()
-        naming_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        naming_form.setHorizontalSpacing(16)
-        naming_form.setVerticalSpacing(10)
-        naming_form.addRow("Name a voice automatically when its match is at least", self._threshold)
-        naming_form.addRow("and ahead of the next person by", self._margin)
+        # How sure the app must be to name a voice by itself: a plain choice over the two thresholds.
+        # The saved voices themselves are on the People page.
+        self._naming = theme.DropDown()
+        self._naming.setAccessibleName(NAMING_QUESTION)
+        for label, threshold, margin in NAMING_CHOICES:
+            self._naming.addItem(label, (threshold, margin))
+        saved = naming_thresholds(db)
+        chosen = next((i for i, (_, *pair) in enumerate(NAMING_CHOICES) if _same_pair(pair, saved)), None)
+        if chosen is None:  # set some other way, by an earlier version say: kept as it is unless another is chosen
+            self._naming.addItem(f"Custom (a match of at least {saved[0]:g}, ahead of the next person by {saved[1]:g})", saved)
+            chosen = self._naming.count() - 1
+        self._naming.setCurrentIndex(chosen)
+        naming_question = QLabel(NAMING_QUESTION)
+        naming_question.setWordWrap(True)
         naming_section = self._section(
             "Automatic naming",
-            naming_form,
+            naming_question,
+            self._naming,
+            self._note(
+                "Afterword compares each voice with the voices it has saved. Stricter names fewer voices by itself, "
+                "and gets fewer wrong. Looser names more, and more of them wrongly. You can always correct a name."
+            ),
             self._note("The people and their saved voices are on the People page, at the bottom left of the main window."),
         )
 
@@ -636,17 +717,14 @@ class SettingsDialog(QDialog):
 
     _section = staticmethod(section)  # a small heading in capitals over a card
 
-    @staticmethod
-    def _spin(value: float) -> QDoubleSpinBox:
-        spin = QDoubleSpinBox()
-        spin.setRange(0.0, 1.0)
-        spin.setSingleStep(0.05)
-        spin.setDecimals(2)
-        spin.setValue(value)
-        return spin
-
     def _add_blank_vocabulary_row(self) -> None:
+        """A new row, with its first box open for typing."""
         self._add_vocabulary_row("", "")
+        row = self._vocabulary.rowCount() - 1
+        self._vocabulary.setCurrentCell(row, 0)
+        self._vocabulary.scrollToItem(self._vocabulary.item(row, 0))
+        self._vocabulary.setFocus()
+        self._vocabulary.editItem(self._vocabulary.item(row, 0))
 
     def _remove_vocabulary_row(self) -> None:
         self._vocabulary.removeRow(self._vocabulary.currentRow())
@@ -708,21 +786,30 @@ class SettingsDialog(QDialog):
 
     def _show_calendar_status(self, text: str | None = None) -> None:
         account = (self._db.get_setting(graph_calendar.ACCOUNT_SETTING, "") or "").strip()
-        self._calendar_status.setText(text or (f"Signed in as {account}." if account else "Not signed in."))
-        self._sign_out.setEnabled(bool(account))
+        if self._signed_in is not None:
+            status = f"Signed in as {self._signed_in[0]}. Click Save to keep it."
+        else:
+            status = f"Signed in as {account}." if account else "Not signed in."
+        self._calendar_status.setText(text or status)
+        self._sign_out.setEnabled(bool(account) or self._signed_in is not None)
+
+    def _calendar_typed(self) -> tuple[str, str]:
+        """The application ID and tenant as they are typed now."""
+        return self._client_id.text().strip(), self._tenant.text().strip()
 
     def _start_sign_in(self) -> None:
-        client_id = self._client_id.text().strip()
+        client_id, tenant = self._calendar_typed()
         if not client_id:
             self._show_calendar_status("Enter the application ID first.")
             return
-        self._save_calendar_settings()
         self._sign_in.setEnabled(False)
-        self._calendar_status.setText("Finish signing in in the browser window that opens.")
-        self._sign_in_worker = _SignInWorker(
-            client_id, self._tenant.text().strip() or graph_calendar.DEFAULT_TENANT, self._transcripts.isChecked(), self
+        self._calendar_status.setText(
+            f"Finish signing in in the browser window that opens. After {graph_calendar.SIGN_IN_MINUTES} minutes it is given up."
         )
-        self._sign_in_worker.done.connect(self._sign_in_done)
+        self._signing_in_with = (client_id, tenant)
+        self._sign_in_worker = _SignInWorker(
+            client_id, tenant or graph_calendar.DEFAULT_TENANT, self._transcripts.isChecked(), self._sign_in_relay
+        )
         self._sign_in_worker.start()
 
     def _sign_in_done(self, result) -> None:
@@ -730,21 +817,33 @@ class SettingsDialog(QDialog):
         if isinstance(result, graph_calendar.CalendarError):
             self._show_calendar_status(str(result))
         else:
-            self._db.set_setting(graph_calendar.ACCOUNT_SETTING, result)
+            self._signed_in = (result, self._signing_in_with)
             self._show_calendar_status()
 
     def _do_sign_out(self) -> None:
+        answer = QMessageBox.question(
+            self,
+            "Sign out",
+            "Sign out of Microsoft 365? Afterword stops reading your calendar and Teams transcripts until you sign in again.",
+            _YES_NO,
+            _NO,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
         graph_calendar.forget_sign_in(self._db, app_data_dir())
+        self._signed_in = None
         self._show_calendar_status()
 
     def _save_calendar_settings(self) -> None:
-        client_id, tenant = self._client_id.text().strip(), self._tenant.text().strip()
+        client_id, tenant = self._calendar_typed()
         changed = (client_id, tenant) != (
             (self._db.get_setting(graph_calendar.CLIENT_ID_SETTING, "") or "").strip(),
             (self._db.get_setting(graph_calendar.TENANT_SETTING, "") or "").strip(),
         )
-        if changed and (self._db.get_setting(graph_calendar.ACCOUNT_SETTING, "") or "").strip():
-            graph_calendar.forget_sign_in(self._db, app_data_dir())  # the sign-in belonged to the old registration
+        if self._signed_in is not None and self._signed_in[1] == (client_id, tenant):
+            self._db.set_setting(graph_calendar.ACCOUNT_SETTING, self._signed_in[0])  # signed in here, with these
+        elif (changed or self._signed_in is not None) and (self._db.get_setting(graph_calendar.ACCOUNT_SETTING, "") or "").strip():
+            graph_calendar.forget_sign_in(self._db, app_data_dir())  # the sign-in belonged to another registration
         self._db.set_setting(graph_calendar.CLIENT_ID_SETTING, client_id)
         self._db.set_setting(graph_calendar.TENANT_SETTING, tenant)
         self._db.set_setting(graph_calendar.TRANSCRIPTS_SETTING, "1" if self._transcripts.isChecked() else "0")
@@ -753,8 +852,8 @@ class SettingsDialog(QDialog):
         # A zip still being checked finishes on its own; its answer is no longer wanted.
         if self._prepare_worker is not None and self._prepare_worker.isRunning():
             self._prepare_worker.done.disconnect()
-        if self._sign_in_worker is not None and self._sign_in_worker.isRunning():
-            self._sign_in_worker.done.disconnect()
+        if self._sign_in_worker is not None:
+            self._sign_in_worker.forget()  # one still waiting on the browser gives up within its time, unheard
         if self._ai_worker is not None and self._ai_worker.isRunning():
             self._ai_worker.done.disconnect()
         if self._server_worker is not None and self._server_worker.isRunning():
@@ -808,6 +907,15 @@ class SettingsDialog(QDialog):
         self._server_status.setText(server_message(result))
 
     def _do_remove_server_key(self) -> None:
+        answer = QMessageBox.question(
+            self,
+            "Remove key",
+            "Remove the saved key for the processing server? Afterword cannot use the server until a key is added again.",
+            _YES_NO,
+            _NO,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
         remote.forget_key(self._db, app_data_dir())
         self._server_key.clear()
         self._show_server_status("The key is removed.")
@@ -947,11 +1055,31 @@ class SettingsDialog(QDialog):
         )
 
     def _do_remove_key(self) -> None:
+        answer = QMessageBox.question(
+            self, "Remove key", "Remove the saved key? Summaries and word checks stop until a key is added again.", _YES_NO, _NO
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
         ai.forget_key(app_data_dir(), self._shown_service)
         if self._shown_service == "custom":
             self._db.set_setting(ai.KEY_ADDRESS_SETTING, "")
         self._typed_keys.pop(self._shown_service, None)
         self._show_service("The key is removed.")
+
+    def _owner_agreed(self) -> bool:
+        """Your name is your own person's: renaming yourself to someone else's name would mix the two up."""
+        other = self._db.owner_name_taken(self._owner.text().strip())
+        if other is None:
+            return True
+        self._show_page(0)  # the name is in view behind the message
+        QMessageBox.warning(
+            self,
+            "Your name",
+            f"Someone on the People page is already called {other.name}. Pick another name for yourself, or rename "
+            "or delete the other person on the People page first.",
+        )
+        self._owner.setFocus()
+        return False
 
     def _ai_agreed(self) -> bool:
         """The AI service needs a web address, a model and (unless it is on this computer) a key."""
@@ -982,7 +1110,7 @@ class SettingsDialog(QDialog):
         summary.set_prompt(self._db, self._prompt.text())
 
     def accept(self) -> None:
-        if not self._ai_agreed() or not self._server_agreed():
+        if not self._owner_agreed() or not self._ai_agreed() or not self._server_agreed():
             self.update_to_install = None  # Settings stays open; Restart to update can be clicked again
             return
         name = self._owner.text().strip()
@@ -997,8 +1125,9 @@ class SettingsDialog(QDialog):
         self._db.set_setting(ENGINE_SETTING, "parakeet-int8" if self._int8.isChecked() else DEFAULT_ENGINE)
         self._db.set_setting(DIARIZER_SETTING, DEFAULT_DIARIZER if self._nemotron.isChecked() else "pyannote")
         self._db.set_setting(FAST_SETTING, "1" if self._fast_prints.isChecked() else "0")
-        self._db.set_setting("match_threshold", round(self._threshold.value(), 2))
-        self._db.set_setting("match_margin", round(self._margin.value(), 2))
+        threshold, margin = self._naming.currentData()
+        self._db.set_setting("match_threshold", round(threshold, 2))
+        self._db.set_setting("match_margin", round(margin, 2))
         if autostart.available() and self._at_login.isChecked() != autostart.is_on():
             try:
                 (autostart.turn_on if self._at_login.isChecked() else autostart.turn_off)(self._db)

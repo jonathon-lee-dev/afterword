@@ -62,21 +62,33 @@ def find_names(folder: Path, calendar, owner: str | None) -> teams_names.Result 
     return teams_names.name_speakers(transcript, texts, skip=(owner,) if owner else ())
 
 
-def message(result: teams_names.Result | None, given: list[str]) -> str:
-    """What happened, in words for the naming panel."""
+def _listed(names: list[str]) -> str:
+    """Names as they are said: "Priya", "Priya and Tom", "Priya, Tom and Mei"."""
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def message(result: teams_names.Result | None, given: list[str], saved: list[str] = ()) -> str:
+    """What happened, in words for the naming panel. `saved`: those of the names given whose voices were
+    saved for later meetings (MeetingTranscript.name_from_teams). The rest are saved once the user confirms
+    them: a guest's name, say, or a voice that did not sound like the person of that name."""
     if result is None:
         return NO_TRANSCRIPT
     if not result.lined_up:
         return "The Teams transcript could not be matched with this recording, so no names were taken from it."
     parts = []
     if given:
-        names = given[0] if len(given) == 1 else f"{', '.join(given[:-1])} and {given[-1]}"
-        parts.append(f"Named from the Teams transcript: {names}. Their voices are saved for later meetings.")
+        parts.append(f"Named from the Teams transcript: {_listed(given)}.")
+        unsaved = [name for name in given if name not in saved]
+        if not unsaved:
+            parts.append("Their voices are saved for later meetings." if len(given) > 1 else "The voice is saved for later meetings.")
+        elif saved:
+            parts.append(f"Saved for later meetings: {_listed(list(saved))}. Confirm the other names to save those voices too.")
+        else:
+            parts.append("Confirm each name to save the voice for later meetings.")
     else:
         parts.append("The Teams transcript gave no clear name for a voice that is not named already.")
     if result.shared:
-        devices = result.shared[0] if len(result.shared) == 1 else f"{', '.join(result.shared[:-1])} and {result.shared[-1]}"
-        parts.append(f"Several voices came through one device ({devices}), so they are left for you to name.")
+        parts.append(f"Several voices came through one device ({_listed(result.shared)}), so they are left for you to name.")
     return " ".join(parts)
 
 

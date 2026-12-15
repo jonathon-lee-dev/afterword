@@ -12,7 +12,7 @@ import numpy as np
 
 from app import corrections
 from app.export.docx import write_docx
-from app.export.txt import display_names, header_lines, render_txt, write_txt
+from app.export.txt import display_names, header_lines, render_txt, voice_numbers, write_txt
 from app.graph_calendar import email_for
 from app.pipeline.flags import LOW_CONFIDENCE, SPEAKER_DOUBT, SUGGESTED_WORDS
 from app.pipeline.voiceprints import MATCH_THRESHOLD, MIN_PRINT_SECONDS
@@ -54,6 +54,9 @@ class MeetingTranscript:
         self.data = json.loads(self._path.read_text(encoding="utf-8"))
         meeting_path = self.folder / MEETING_JSON
         self.meeting = json.loads(meeting_path.read_text(encoding="utf-8")) if meeting_path.is_file() else {}
+        # Each voice without a name keeps the number it is first shown with ("Speaker 2") for the life of the
+        # transcript: saved with the next change, and the same until then, as it is worked out the same way.
+        self._number_voices()
 
     @property
     def turns(self) -> list[dict]:
@@ -69,9 +72,32 @@ class MeetingTranscript:
     def names(self) -> dict[str, str]:
         """Speaker id to the name on screen ("Speaker 2" for a voice not named yet)."""
         names = display_names(self.data)
-        for speaker in self.speakers:  # a speaker with no lines left still needs a label
-            names.setdefault(speaker["id"], speaker.get("name") or speaker["id"])
+        numbers = voice_numbers(self.data)
+        for speaker in self.speakers:  # a speaker with no lines left still needs a label, the same as it had
+            names.setdefault(speaker["id"], speaker.get("name") or f"Speaker {numbers[speaker['id']]}")
         return names
+
+    def labels(self, speaker_ids: list[str]) -> list[str]:
+        """The names of these voices, for a list to pick one from: two voices of one name are told apart by
+        their place among the voices of that name ("Priya (voice 2)")."""
+        names = self.names()
+        shown = [names[sid] for sid in speaker_ids]
+        seen: dict[str, int] = {}
+        labels = []
+        for name in shown:
+            if shown.count(name) > 1:
+                seen[name] = seen.get(name, 0) + 1
+                labels.append(f"{name} (voice {seen[name]})")
+            else:
+                labels.append(name)
+        return labels
+
+    def _number_voices(self) -> None:
+        """Store each unnamed voice's number on it (voice_numbers), so it never changes."""
+        numbers = voice_numbers(self.data)
+        for speaker in self.speakers:
+            if speaker["id"] in numbers:
+                speaker["number"] = numbers[speaker["id"]]
 
     def track_file(self, track: str) -> Path:
         return self.folder / TRACK_FILES[track]
@@ -225,13 +251,13 @@ class MeetingTranscript:
             for i, w in enumerate(tokens)
         ]
 
-    def merge_speakers(self, speaker_id: str, into_id: str, db: Database, meeting_id: int | None = None) -> None:
+    def merge_speakers(self, speaker_id: str, into_id: str, db: Database, meeting_id: int | None = None) -> str:
         """Two voices that are one person: every line of `speaker_id` goes to `into_id`, on the same track,
         and `speaker_id` is gone. `into_id` keeps its name, or takes the other's when it has none. A voice
         saved under another person's name moves to the person it was merged into.
 
         Of the two, the voice with more speech is the one kept: its voiceprint and clip are the surer.
-        It then carries the name, as `into_id` would have."""
+        It then carries the name, as `into_id` would have. Returns the id of the voice kept."""
         speaker, into = self.speaker(speaker_id), self.speaker(into_id)
         if speaker is into or speaker["track"] != into["track"]:
             raise ValueError("only two different voices on the same track can be merged")
@@ -251,6 +277,7 @@ class MeetingTranscript:
         self._move_lines(drop, keep)
         self._mark_same_person()
         self.save()
+        return keep["id"]
 
     def delete(self, index: int) -> None:
         """Remove a line that is not speech at all (a ring tone heard as "Mm.", say).
@@ -291,37 +318,93 @@ class MeetingTranscript:
                 "flags": [],
             }
         )
+        self._number_voices()  # the next number after every voice's so far
         self.set_speaker(index, speaker_id)
         return speaker_id
 
     # Naming and voiceprints
 
-    def name_speaker(self, speaker_id: str, name: str, db: Database, meeting_id: int | None = None) -> None:
+    def name_speaker(
+        self, speaker_id: str, name: str, db: Database, meeting_id: int | None = None, same_as_guess: bool = False
+    ) -> str | None:
         """Name a voice (F7). Every line by that speaker follows, and the voiceprint is kept (F8).
 
         Giving two speakers the same name is how two voices that are really one
-        person are merged: on the same track they become one speaker. Renaming a
-        speaker the app named by itself moves the voiceprint to the right person.
+        person are merged: on the same track they become one speaker. That is done
+        at once when a person gave the other voice its name. When only the app did
+        (same_name_guess finds it), it is done when `same_as_guess` says the user
+        agreed; otherwise the app's name was wrong, and the other voice goes back to
+        having none. Renaming a speaker the app named by itself moves the voiceprint
+        to the right person.
+
+        Returns the id of the one voice when two were merged, else None.
         """
         name = name.strip()
         if not name:
-            return
-        # A name from the calendar invite brings the person's email, which is how they are known again.
-        person = db.get_or_add_person(name, email_for(self.meeting, name))
+            return None
         speaker = self.speaker(speaker_id)
+        person = self._person_for(speaker, name, db)
         speaker.update(person_id=person.id, name=person.name, auto_named=False)
         speaker["flags"] = [flag for flag in speaker.get("flags", []) if flag != "same-person"]
         speaker.pop("match", None)
         speaker.pop("named_from", None)
         self._keep_voiceprint(speaker, db, meeting_id)
-        same = next(
+        same = self._same_person_voice(speaker)
+        merged = None
+        if same is not None and same.get("auto_named") and not same_as_guess:
+            self._unname(same)
+        elif same is not None:
+            self._merge(speaker, same)
+            merged = same["id"]
+        self.save()
+        return merged
+
+    def same_name_guess(self, speaker_id: str, name: str, db: Database) -> dict | None:
+        """The other voice on this voice's track that the app, not a person, gave the person this name means.
+
+        Naming this voice the same would make the two one voice, so the user is asked first whether they
+        are the same person (name_speaker's `same_as_guess`). Nothing is added to the database here.
+        """
+        name = name.strip()
+        if not name:
+            return None
+        speaker = self.speaker(speaker_id)
+        person = self._person_for(speaker, name, db, add=False)
+        if person is None:
+            return None
+        same = self._same_person_voice(dict(speaker, person_id=person.id))
+        return same if same is not None and same.get("auto_named") else None
+
+    def _same_person_voice(self, speaker: dict) -> dict | None:
+        """Another voice on the same track that is the same person as `speaker`."""
+        return next(
             (s for s in self.speakers
-             if s["id"] != speaker_id and s.get("person_id") == person.id and s["track"] == speaker["track"]),
+             if s["id"] != speaker["id"] and s.get("person_id") == speaker["person_id"] and s["track"] == speaker["track"]),
             None,
         )
-        if same is not None:
-            self._merge(speaker, same)
-        self.save()
+
+    def _person_for(self, speaker: dict, name: str, db: Database, add: bool = True):
+        """The person a name typed for a voice means; with `add`, someone new when nobody has it.
+
+        The name still on the voice, or the current name of its person, means that person: renamed on the
+        People page since this transcript was made, they are not taken for someone new of the old spelling.
+        Otherwise a name from the calendar invite brings the person's email, which is how they are known again.
+        """
+        known = db.person(speaker["person_id"]) if speaker.get("person_id") is not None else None
+        if known is not None and name.casefold() in {(speaker.get("name") or "").strip().casefold(), known.name.casefold()}:
+            return known
+        email = email_for(self.meeting, name)
+        if add:
+            return db.get_or_add_person(name, email)
+        return db.person_with_email(email) or db.person_named(name)
+
+    def _unname(self, speaker: dict) -> None:
+        """The app's name for a voice was wrong: the voice has no name again, and its own number back."""
+        for key in _NAMING:
+            speaker.pop(key, None)
+        speaker.update(person_id=None, name=None, auto_named=False)
+        speaker["flags"] = [flag for flag in speaker.get("flags", []) if flag != "same-person"]
+        self._number_voices()
 
     def _merge(self, speaker: dict, into: dict) -> None:
         """Give every line of `speaker` to `into`, the same person on the same track, and drop `speaker`."""
@@ -357,10 +440,13 @@ class MeetingTranscript:
             if owner and speaker["track"] == "mic" and speaker.get("person_id") == owner.id:
                 self._keep_voiceprint(speaker, db, meeting_id)
 
-    def name_from_teams(self, names: list, db: Database, meeting_id: int | None = None) -> list[str]:
+    def name_from_teams(
+        self, names: list, db: Database, meeting_id: int | None = None, saved: list[str] | None = None
+    ) -> list[str]:
         """Give remote speakers the names Teams' own transcript has for them (teams_names.py).
 
-        Returns the names given. A name the user typed or confirmed is never
+        Returns the names given; `saved`, when given, gets those whose voice was saved
+        for later meetings as well. A name the user typed or confirmed is never
         changed; one the app guessed from a voiceprint is, because Teams knows
         which participant was talking. The voiceprint is kept under the person,
         found by their email when the calendar invite has it, so the app knows
@@ -381,8 +467,9 @@ class MeetingTranscript:
             speaker.update(person_id=person.id, name=person.name, auto_named=True, named_from="teams")
             speaker["teams"] = {"name": found.name, "seconds": found.seconds, "share": found.share}
             speaker.pop("match", None)
-            if self._teams_voice_safe(speaker, found.name, person.id, db):
-                self._keep_voiceprint(speaker, db, meeting_id)
+            if self._teams_voice_safe(speaker, found.name, person.id, db) and self._keep_voiceprint(speaker, db, meeting_id):
+                if saved is not None:
+                    saved.append(person.name)
             given.append(person.name)
         if given:
             self._mark_same_person()
@@ -418,14 +505,17 @@ class MeetingTranscript:
         threshold = float(db.get_setting("match_threshold", MATCH_THRESHOLD) or MATCH_THRESHOLD)
         return max(float(np.dot(saved, voice)) for saved in prints) >= threshold
 
-    def _keep_voiceprint(self, speaker: dict, db: Database, meeting_id: int | None) -> None:
+    def _keep_voiceprint(self, speaker: dict, db: Database, meeting_id: int | None) -> bool:
+        """Save the voice under its person. False when it is not kept: too little speech, or no voiceprint of it."""
         path = self.folder / EMBEDDINGS_NPZ
         if speaker.get("person_id") is None or speaker.get("voice_seconds", 0.0) < MIN_PRINT_SECONDS or not path.is_file():
-            return
+            return False
         with np.load(path) as embeddings:
-            if speaker["id"] in embeddings:
-                clip = self.speaker_clip(speaker)
-                db.save_voiceprint(speaker["person_id"], embeddings[speaker["id"]], speaker["track"], meeting_id, clip)
+            if speaker["id"] not in embeddings:
+                return False
+            clip = self.speaker_clip(speaker)
+            db.save_voiceprint(speaker["person_id"], embeddings[speaker["id"]], speaker["track"], meeting_id, clip)
+        return True
 
     def speaker_clip(self, speaker: dict) -> bytes | None:
         """A few seconds of the speaker's voice: the stretch the transcript plays when naming them."""

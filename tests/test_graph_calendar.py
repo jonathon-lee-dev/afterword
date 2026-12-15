@@ -80,7 +80,8 @@ class FakeApp:
     def acquire_token_silent(self, scopes, account):
         return {"access_token": "t"} if self.token else None
 
-    def acquire_token_interactive(self, scopes, prompt):
+    def acquire_token_interactive(self, scopes, prompt, timeout=None):
+        self.timeout = timeout
         self.accounts = [{"username": "me@example.org"}]
         return {"access_token": "t", "id_token_claims": {"preferred_username": "me@example.org"}}
 
@@ -116,8 +117,21 @@ def test_signing_in_and_out(tmp_path):
     calendar = Calendar("client-id", tmp_path / "t.bin", app=app, get=lambda url, token: {})
     assert calendar.account() is None
     assert calendar.sign_in() == "me@example.org"
+    assert app.timeout == 5 * 60  # a browser window left unfinished does not keep it waiting for ever
     calendar.sign_out()
     assert app.removed == [{"username": "me@example.org"}]
+
+
+def test_a_sign_in_not_finished_in_time_is_given_up_in_words(tmp_path):
+    from msal.oauth2cli.oauth2 import BrowserInteractionTimeoutError
+
+    class SlowApp(FakeApp):
+        def acquire_token_interactive(self, scopes, prompt, timeout=None):
+            raise BrowserInteractionTimeoutError("User did not complete the flow in time")
+
+    calendar = Calendar("client-id", tmp_path / "t.bin", app=SlowApp(signed_in=False))
+    with pytest.raises(CalendarError, match="not finished within 5 minutes"):
+        calendar.sign_in()
 
 
 class Settings:
@@ -217,9 +231,9 @@ class TranscriptApp(FakeApp):
             return None
         return {"access_token": "t"}
 
-    def acquire_token_interactive(self, scopes, prompt):
+    def acquire_token_interactive(self, scopes, prompt, timeout=None):
         self.asked.append(list(scopes))
-        return super().acquire_token_interactive(scopes, prompt)
+        return super().acquire_token_interactive(scopes, prompt, timeout)
 
 
 def _transcript_calendar(tmp_path, transcripts, texts=None, app=None):
