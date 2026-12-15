@@ -53,6 +53,17 @@ def test_the_slow_files_are_cut_into_parts_and_start_first():
     assert plan(files[:1], {"test_b.py": 4}, lambda file: ["only::one"]) == [Job("test_b", [str(files[0])])]
 
 
+def test_files_outside_the_repo_are_collected_from_their_own_folder(tmp_path):
+    # From the repo, pytest would otherwise walk the temporary folder, where other runs' folders come and go.
+    inside = run_tests.ROOT / "tests" / "test_ui.py"
+    assert run_tests.start_from([str(inside), f"{inside}::test_small_parsers"]) == []
+    assert run_tests.start_from([str(tmp_path / "test_a.py"), f"{tmp_path / 'test_b.py'}::test_one"]) == [f"--confcutdir={tmp_path}"]
+    (tmp_path / "deeper").mkdir()
+    assert run_tests.start_from([str(tmp_path / "test_a.py"), str(tmp_path / "deeper" / "test_c.py")]) == [f"--confcutdir={tmp_path}"]
+    assert run_tests.start_from([str(inside), str(tmp_path / "test_a.py")]) == []  # a mix is left as it is
+    assert run_tests.start_from([]) == []
+
+
 def test_times_are_given_in_minutes_and_seconds():
     assert (took(42.4), took(60), took(251.6)) == ("42 s", "1 min 0 s", "4 min 12 s")
 
