@@ -78,6 +78,39 @@ def test_openai_compatible_requests_use_chat_completions():
     assert client.requests == [{"model": "gpt-6.1-terra", "messages": [{"role": "user", "content": "Read this."}]}]
 
 
+def test_an_effort_is_sent_to_openai_only():
+    openai_client, grok, local = FakeOpenAI(), FakeOpenAI(), FakeOpenAI()
+    ai.complete(OPENAI, "x", client=openai_client, openai_effort="low")
+    ai.complete(GROK, "x", client=grok, openai_effort="low")
+    ai.complete(LOCAL, "x", client=local, openai_effort="low")
+    assert openai_client.requests[0]["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in grok.requests[0] and "reasoning_effort" not in local.requests[0]
+    claude = FakeClaude()
+    ai.complete(CLAUDE, "x", client=claude, openai_effort="low")
+    assert claude.requests[0]["output_config"] == {"effort": ai.EFFORT}
+
+
+class _NoEffortModel(FakeOpenAI):
+    """An OpenAI model that does not reason, and so refuses an effort setting."""
+
+    def _create(self, **request):
+        if "reasoning_effort" in request:
+            self.requests.append(request)
+            raise status_error(openai, "BadRequestError", 400, "Unsupported parameter: 'reasoning_effort'")
+        return super()._create(**request)
+
+
+def test_a_model_that_refuses_the_effort_is_asked_again_without_it():
+    client = _NoEffortModel(answer="Fine.")
+    assert ai.complete(OPENAI, "x", client=client, openai_effort="low") == ("Fine.", False)
+    assert ["reasoning_effort" in request for request in client.requests] == [True, False]
+    # Any other refusal is reported, not asked again.
+    other = FakeOpenAI(error=status_error(openai, "BadRequestError", 400, "Your credit balance is too low"))
+    with pytest.raises(ai.AIError, match="credit balance"):
+        ai.complete(OPENAI, "x", client=other, openai_effort="low")
+    assert len(other.requests) == 1
+
+
 def test_a_schema_asks_each_kind_for_json_in_its_own_way():
     schema = {"type": "object", "properties": {"a": {"type": "integer"}}, "required": ["a"], "additionalProperties": False}
     claude = FakeClaude(answer='{"a": 1}')

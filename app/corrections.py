@@ -42,6 +42,9 @@ PENDING_FILE = "words.pending"  # in a meeting's folder: waiting to be checked w
 MAX_WRONG_WORDS = 4  # the most words one suggestion may replace
 MAX_RIGHT_WORDS = 6  # and put in their place
 MAX_SUGGESTIONS = 100  # in one meeting; past this the transcript needs processing again, not patching
+# How hard OpenAI's model thinks before checking the words. On a 30-minute meeting "low" took 15.5 s against 48.8 s
+# without it, and fixed as many words (benchmarks/results.json, 15 Dec 2026). Other services keep their own setting.
+OPENAI_EFFORT = "low"
 
 # Punctuation before a word, the word, then a possessive ending and punctuation after it (as vocabulary.py).
 _PARTS = re.compile(r"^(\W*)(.*?)((?:['’]s)?\W*)$", re.DOTALL)
@@ -302,7 +305,7 @@ def check(transcript, vocabulary: list[tuple[str, str]], owner: str | None, chos
     Raises ai.AIError. Goes online: run it off the window's thread."""
     if not transcript.turns:
         raise ai.AIError("The transcript has no lines to check.", final=True)
-    data = ai.complete_json(chosen, request_text(transcript, vocabulary, owner), SCHEMA, client, spent)
+    data = ai.complete_json(chosen, request_text(transcript, vocabulary, owner), SCHEMA, client, spent, OPENAI_EFFORT)
     return valid(transcript, data.get("corrections"), known(transcript, vocabulary, owner, people))
 
 
