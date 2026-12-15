@@ -33,7 +33,7 @@ On a six-core desktop CPU, the transcript of a one-hour board-room meeting is re
 
 ## Install and use
 
-See **[docs/INSTALL.md](docs/INSTALL.md)**. Setup is a double-click, needs about 7 GB of disk and downloads about 4.5 GB once. After that the app works offline.
+See **[docs/INSTALL.md](docs/INSTALL.md)**. Setup is a double-click, needs about 7 GB of disk and downloads about 4.5 GB once. After that the app works offline. To install it on many computers with Intune, Group Policy or another IT tool, see **[docs/IT-INSTALL.md](docs/IT-INSTALL.md)**.
 
 ## For developers
 
@@ -63,6 +63,7 @@ Other scripts:
 |---|---|
 | `scripts/score.py` | Scores a transcript against a hand-checked reference: word error rate and wrong-speaker share. |
 | `scripts/bench.py` | Times each stage of the pipeline on a meeting folder. |
+| `scripts/silent_install.cmd` | Installs, updates, repairs (or with `-Uninstall` removes) Afterword for the signed-in person without asking anything, for IT tools: [docs/IT-INSTALL.md](docs/IT-INSTALL.md). Run from an unzipped release; `scripts/silent_install.ps1` does the work. |
 | `scripts/package.ps1` | Builds the zip to hand to someone installing Afterword. With `-Publish -Notes "..."` it also publishes the zip on the Releases page as `v<version>`, which is where **Check for updates** looks. Publish only from a commit already merged into `main`. |
 | `scripts/make_icon.py`, `scripts/make_shortcut.ps1` | Draw the app icon and make the Windows shortcuts. |
 | `scripts/make_exe.py` | Makes `Afterword.exe` in `.venv\Scripts`: Python under Afterword's name and icon, so Task Manager shows "Afterword" and not "Python". Setup runs it. |
