@@ -158,6 +158,38 @@ def test_date_ranges_and_their_words():
     assert not meeting_list.in_range(_meeting(started=None), (date(2026, 12, 11),) * 2)
 
 
+def test_the_bar_over_the_list_names_the_dates_briefly():
+    day, week, month = (date(2026, 12, 11),) * 2, meeting_list.week_of(date(2026, 12, 11)), meeting_list.month_of(2026, 12)
+    assert meeting_list.short_range(day, TODAY) == "Fri 11 Dec"
+    assert meeting_list.short_range(week, TODAY) == "7 – 13 Dec"
+    assert meeting_list.short_range(month, TODAY) == "December"
+    assert meeting_list.short_range(meeting_list.week_of(date(2026, 12, 1)), TODAY) == "30 Nov – 6 Dec"
+    # Another year is named: in the dates, and when the days shown run over New Year.
+    assert meeting_list.short_range((date(2025, 12, 11),) * 2, TODAY) == "Thu 11 Dec 2025"
+    assert meeting_list.short_range(meeting_list.month_of(2025, 12), TODAY) == "December 2025"
+    assert meeting_list.short_range((date(2026, 12, 28), date(2027, 1, 3)), TODAY) == "28 Dec – 3 Jan 2027"
+    assert [meeting_list.span_of(shown) for shown in (None, day, week, month, (date(2026, 12, 1), date(2026, 12, 3)))] == [
+        "week", "day", "week", "month", "days",
+    ]
+
+
+def test_stepping_moves_by_the_day_week_or_month_shown():
+    day, week, month = (date(2026, 12, 11),) * 2, meeting_list.week_of(date(2026, 12, 11)), meeting_list.month_of(2026, 12)
+    assert meeting_list.stepped(day, -1, TODAY) == (date(2026, 12, 10),) * 2
+    assert meeting_list.stepped(week, -1, TODAY) == (date(2026, 11, 30), date(2026, 12, 6))
+    assert meeting_list.stepped(week, 1, TODAY) == meeting_list.week_of(TODAY)
+    assert meeting_list.stepped(month, -1, TODAY) == meeting_list.month_of(2026, 11)
+    assert meeting_list.stepped(month, 1, TODAY) == meeting_list.month_of(2027, 1)  # over New Year
+    assert meeting_list.stepped(meeting_list.month_of(2027, 1), -1, TODAY) == month
+    assert meeting_list.stepped((date(2026, 12, 1), date(2026, 12, 3)), 1, TODAY) == (date(2026, 12, 4), date(2026, 12, 6))
+    # With no dates picked, either way starts at this week.
+    assert meeting_list.stepped(None, -1, TODAY) == meeting_list.stepped(None, 1, TODAY) == meeting_list.week_of(TODAY)
+    # Today keeps the span shown.
+    assert meeting_list.around_today(None, TODAY) == meeting_list.around_today(week, TODAY) == meeting_list.week_of(TODAY)
+    assert meeting_list.around_today(day, TODAY) == (TODAY, TODAY)
+    assert meeting_list.around_today(meeting_list.month_of(2026, 3), TODAY) == month
+
+
 # The sidebar
 
 
@@ -201,9 +233,49 @@ def test_searching_and_picking_dates_cut_the_list_down(window, tmp_path):
 
     window.show_dates((date(2026, 11, 20), date(2026, 11, 20)))
     assert _rows(window) == ["# November 2026 (1)", "Fri 20 Nov, 10:00 | Board room"]
-    assert not window._shown_dates.isHidden() and window._shown_dates.text().startswith("Fri 20 Nov 2026")
+    assert not window._shown_dates.isHidden() and window._shown_dates.text() == "Fri 20 Nov · 1 ×"
+    assert window._shown_dates.accessibleName() == "Showing Fri 20 Nov 2026, 1 meeting. Show every meeting"
+    assert window._count.isHidden()
     window._shown_dates.click()
     assert window._dates_shown is None and window._shown_dates.isHidden() and len(_rows(window)) == 5
+    assert not window._count.isHidden() and window._count.text() == "3 meetings"
+
+
+def test_today_and_the_arrows_step_through_the_weeks(window, tmp_path):
+    _add(window, tmp_path, "2026-12-14T09:30:00+11:00")
+    for at in ("11T14:33", "11T11:25", "09T15:09"):
+        _add(window, tmp_path, f"2026-12-{at}:00+11:00")
+    _add(window, tmp_path, "2026-11-20T10:00:00+11:00")
+    window.refresh_meetings()
+    assert window._count.text() == "5 meetings" and window._today.toolTip() == "Show this week"
+    assert window._earlier.toolTip() == window._later.toolTip() == "This week"
+
+    window._earlier.click()  # no dates picked yet: this week first
+    assert window._dates_shown == meeting_list.week_of(TODAY) and window._shown_dates.text() == "14 – 20 Dec · 1 ×"
+    assert not window._later.isEnabled()  # nothing is recorded after today
+    assert window._earlier.accessibleName() == "The week before"
+    window._earlier.click()
+    assert window._shown_dates.text() == "7 – 13 Dec · 3 ×" and window._later.isEnabled()
+    assert _rows(window)[0] == "# Last week (3)"
+    window._earlier.click()
+    assert window._shown_dates.text() == "30 Nov – 6 Dec · 0 ×" and not window._no_match.isHidden()
+    window._later.click()
+    window._later.click()
+    assert window._dates_shown == meeting_list.week_of(TODAY)
+
+    # Today keeps the span: a day stays a day, a month a month.
+    window.show_dates((date(2026, 11, 20),) * 2)
+    assert window._today.toolTip() == "Show today" and window._earlier.toolTip() == "The day before"
+    window._today.click()
+    assert window._dates_shown == (TODAY, TODAY) and window._shown_dates.text() == "Mon 14 Dec · 1 ×"
+    window.show_dates(meeting_list.month_of(2026, 11))
+    assert window._shown_dates.text() == "November · 1 ×" and window._later.toolTip() == "The month after"
+    window._today.click()
+    assert window._dates_shown == meeting_list.month_of(2026, 12) and window._shown_dates.text() == "December · 4 ×"
+    # A search counts too.
+    window._show_all_dates()
+    window._search.setText("nobody")
+    assert window._count.text() == "0 meetings"
 
 
 def test_the_calendar_marks_meeting_days_and_a_click_on_one_shows_that_day(window, tmp_path, qapp):

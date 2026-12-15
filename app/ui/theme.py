@@ -120,6 +120,7 @@ QPushButton[kind="danger"]:disabled { color: $faint; }
 QPushButton[kind="ghost"] { background: transparent; }
 QPushButton[kind="plain"] { background: $panel; }
 QPushButton[small="true"] { padding: 5px 10px; min-height: 18px; }
+QPushButton[nav="true"] { padding: 0; min-width: 24px; max-width: 24px; min-height: 28px; max-height: 28px; }
 
 QPushButton[segmented="true"] { background: $field; color: $ink_2; }
 QPushButton[segmented="true"]:checked { background: $accent_soft; color: $accent_ink; border-color: $accent_line; font-weight: 600; }
