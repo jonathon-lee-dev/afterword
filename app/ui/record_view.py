@@ -5,8 +5,9 @@ looks up the calendar event happening now, and its invited people fill the
 Attendees box if it is empty (graph_calendar.py).
 
 While it records, the live notes under the form show what has been said so far: the draft the live
-worker saves every second when it changes (pieces.save_draft), with speakers numbered as the first
-speaker pass hears them. Words show a few seconds after they are said (live.QuickNotes), first under
+worker saves up to four times a second when it changes (pieces.save_draft), with speakers numbered as
+the first speaker pass hears them. Words show within about a second of being said (streaming.py; a
+few seconds with the quick draft, live.QuickNotes, when its model is not installed), first under
 "Speaker ?"; on a track with several speakers the speaker pass reaches them some 30 seconds later and
 numbers them. Without a live worker (switched off in Settings, or the models are not installed) there
 are no live notes.
@@ -116,7 +117,7 @@ _CLOCK_AT_REST = "0:00:00"
 # How often the live notes look for a newer draft, in milliseconds. The worker saves one up to four times
 # a second (live.DRAFT_EVERY_SECONDS); a look that finds none newer costs one file stat.
 _NOTES_EVERY_MS = 200
-_NOTES_WAITING = "Words appear here a few seconds after they are said."
+_NOTES_WAITING = "Words appear here moments after they are said."
 _NOTES_STOPPED = (
     "Live notes stopped: this computer could not keep up while recording. "
     "The full transcript is still made after the meeting."
