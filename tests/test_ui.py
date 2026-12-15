@@ -444,6 +444,21 @@ def test_live_notes_show_the_workers_draft_while_recording(window, monkeypatch):
     assert view.notes.toPlainText().split("\n\n") == [f"0:03  {me}: Hello.", "0:05  Speaker 1: Morning all."]
     assert view._notes_state.text().startswith("A draft, up to 0:07: about 40 s behind.")
 
+    # New words at the end are added to what is shown; a change further back lays the notes out again.
+    view.notes.setFocus()
+    cursor = view.notes.textCursor()
+    cursor.setPosition(2)
+    view.notes.setTextCursor(cursor)  # the reader's place in the notes
+    morning = [Word("Morning", 5.0, 6.0), Word("all.", 6.0, 7.0)]
+    hello = Turn(3.0, 4.0, "OWNER", "mic", [Word("Hello.", 3.0, 4.0)])
+    pieces.save_draft(view._folder, [hello, Turn(5.0, 7.5, "SPEAKER_02", "system", [*morning, Word("So", 7.2, 7.5)])])
+    view._refresh_notes()
+    assert view.notes.toPlainText().split("\n\n") == [f"0:03  {me}: Hello.", "0:05  Speaker 1: Morning all. So"]
+    assert view.notes.textCursor().position() == 2  # adding words left the reader's place alone
+    pieces.save_draft(view._folder, [hello, Turn(5.0, 7.5, "", "system", [*morning, Word("So", 7.2, 7.5)])])
+    view._refresh_notes()
+    assert view.notes.toPlainText().split("\n\n") == [f"0:03  {me}: Hello.", "0:05  Speaker ?: Morning all. So"]
+
     made[0].running = False  # the worker gave up: too far behind
     view._refresh_notes()
     assert view._notes_state.text() == record_module._NOTES_STOPPED
@@ -1450,6 +1465,7 @@ def test_the_page_of_a_meeting_being_processed_shows_the_draft_made_during_it(qa
         Turn(3.0, 4.0, "OWNER", "mic", [Word("Hello.", 3.0, 4.0)]),
         Turn(70.0, 71.0, "SPEAKER_01", "system", [Word("Hi.", 70.0, 71.0)]),
         Turn(3700.0, 3701.0, "SPEAKER_03", "system", [Word("Bye.", 3700.0, 3701.0)]),
+        Turn(3702.0, 3703.0, pieces.UNKNOWN_SPEAKER, "system", [Word("Cheers.", 3702.0, 3703.0)]),
     ])  # fmt: skip
     page._tick()
     assert not page.draft.isHidden()
@@ -1458,6 +1474,7 @@ def test_the_page_of_a_meeting_being_processed_shows_the_draft_made_during_it(qa
         "1:05  Speaker 1: Morning all.",
         "1:10  Speaker 2: Hi.",
         "1:01:40  Speaker 1: Bye.",
+        "1:01:42  Speaker ?: Cheers.",  # the speaker pass had not reached it
     ]
 
 

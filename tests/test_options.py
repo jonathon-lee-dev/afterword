@@ -45,7 +45,7 @@ class _SpeakersTrack:
     behind_seconds = 0.0
     made: list = []
 
-    def __init__(self, name, model, transcriber, embedder=None, detector=None):
+    def __init__(self, name, model, transcriber, embedder=None, detector=None, **_):
         self.made.append((name, embedder))
 
     def receive(self, samples):
@@ -55,6 +55,9 @@ class _SpeakersTrack:
         return False
 
     def save(self, folder):
+        pass
+
+    def close(self):
         pass
 
     def report(self):
