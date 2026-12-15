@@ -11,8 +11,9 @@ Off until the user switches the AI service on under Settings. Then:
 
 Only the transcript's text is sent: the heading (date, length, who spoke), the meeting's
 subject and attendees if known, and the lines. Recordings and voiceprints never leave the
-computer. The prompt is the user's to change; DEFAULT_PROMPT is used until they do, and Reset
-puts it back.
+computer. The prompt is the user's to change; until they do, the app picks one of its own to suit
+the meeting (meeting_kind): draft minutes for a formal meeting of a board or committee, a
+two-person layout for a one-to-one, and DEFAULT_PROMPT for everything else. Reset puts that back.
 
 Nothing here touches the database or Qt, so the request can run on a background thread:
 callers read the settings first and pass in what is needed.
@@ -20,6 +21,7 @@ callers read the settings first and pass in what is needed.
 
 import hashlib
 import json
+import re
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -69,13 +71,112 @@ Keep it concise and factual. Use only what is in the transcript: add no informat
 or advice of your own, and leave out small talk."""
 
 
+# The kinds of meeting the app has a prompt of its own for (meeting_kind).
+GENERAL, ONE_TO_ONE, FORMAL = "general", "one-to-one", "formal"
+
+_UNSURE = """\
+The transcript was made automatically by speech recognition, so some words and names may be \
+wrong, and a voice that was not identified is labelled "Speaker 1", "Speaker 2" and so on. \
+Where something is unclear, say so rather than guessing."""
+
+_ONLY_THE_TRANSCRIPT = """\
+Use only what is in the transcript: add no information, opinions or advice of your own, and leave out small talk."""
+
+ONE_TO_ONE_PROMPT = f"""\
+Summarise this conversation between two people, for the two of them.
+
+{_UNSURE}
+
+Write the summary in Australian English, under these headings:
+
+## Overview
+Two or three sentences: what the conversation was about and where it ended up.
+
+## What was discussed
+The main topics, as short bullet points, with each person's view where the two differed.
+
+## Agreed
+What the two agreed or decided. If nothing was, write "Nothing was agreed."
+
+## Actions
+Each task as a bullet point under the name of the person who will do it: what is to be done, and \
+by when if a date was mentioned. Write "not stated" for a missing date. If there are none, write \
+"No actions were recorded."
+
+## To follow up
+Questions left open, and anything either person said they would come back to, if any.
+
+Keep it concise and factual. {_ONLY_THE_TRANSCRIPT} Where feedback or a concern was raised, report \
+it plainly, in the speaker's own terms, and do not judge it."""
+
+FORMAL_PROMPT = f"""\
+Draft the minutes of this meeting, for the person who will write them up and for anyone who missed it.
+
+{_UNSURE}
+
+Write the draft in Australian English, under these headings:
+
+## Meeting
+What body met and when, who chaired, who was present and who sent apologies, as far as the \
+transcript shows. Write "not stated" for anything it does not show.
+
+## Matters discussed
+Each item in the order it was taken, under a short heading of its own: what was reported or \
+discussed, and the main points made, with who made them where that is clear.
+
+## Motions and decisions
+Each motion or decision as a bullet point: its wording as near as the transcript gives it, who \
+moved and who seconded it, and the outcome (carried, lost or deferred), with the votes or the names \
+of those against or abstaining if they were stated. Write "not stated" for a mover, seconder or \
+outcome the transcript does not give. If there were none, write "No motions or decisions were recorded."
+
+## Action items
+Each task as a bullet point: what is to be done, who will do it, and by when if a date was \
+mentioned. Write "not stated" for a missing person or date. If there are none, write \
+"No action items were recorded."
+
+## Held over
+Items deferred, questions left unresolved, and the date of the next meeting if one was set.
+
+Keep it concise and factual: record what was reported and decided, not every remark. \
+{_ONLY_THE_TRANSCRIPT} This is a draft for the minute-taker to check, not the official record."""
+
+# How a summary made with one of the app's own prompts is described where it is shown.
+LAID_OUT = {ONE_TO_ONE: "laid out for a conversation between two people", FORMAL: "laid out as draft minutes"}
+
+# What tells a formal meeting: a subject naming the body, or the words such meetings are run with. Each
+# pattern is one sign; FORMAL_SIGNS of them, in a meeting with no telling subject, make it formal.
+_FORMAL_SUBJECT = re.compile(r"\b(board|committee|council|trustees?|directors'?|agm|annual general|general meeting)\b", re.IGNORECASE)
+_FORMAL_SIGNS = [
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"\bi (would like to |will |so )?move (that|a motion)\b|\bmove that\b|\bmoved by\b|\bmotion\b",
+        r"\bi('ll| will)? second\b|\bseconded\b|\bseconder\b",
+        r"\ball (those )?in favou?r\b|\b(any|those) against\b|\babstain|\bmotion (is |was )?carried\b|\bcarried unanimously\b",
+        r"\bapolog(y|ies) (from|received)\b|\bany apologies\b|\bapologies (have been|were) received\b",
+        r"\bminutes of the (previous|last)\b|\b(previous|last) (meeting's )?minutes\b|\bconfirm the minutes\b",
+        r"\bquorum\b",
+        r"\b(general|other|any other) business\b|\bbusiness arising\b|\bmatters arising\b",
+        r"\bconflicts? of interest\b|\bdeclarations? of interest\b",
+        r"\b(treasurer|chair|president|secretary)('s|s)? report\b",
+        r"\bdeclare the meeting\b|\bmeeting (is |was )?(now )?(open|opened|closed)\b",
+    )
+]
+FORMAL_SIGNS = 3
+# A conversation between two people: two voices hold nearly all the words, and neither is a bystander.
+TWO_VOICES_SHARE = 0.97
+SECOND_VOICE_SHARE = 0.1
+MIN_WORDS = 50  # shorter than this, there is too little to tell by
+
+
 @dataclass(frozen=True)
 class Summary:
     text: str
     model: str
     made_at: str  # local time, ISO 8601
     transcript_sha: str  # of the text that was summarised, to tell when the transcript has changed since
-    own_prompt: bool  # made with the user's own prompt rather than the default
+    own_prompt: bool  # made with the user's own prompt rather than one of the app's
+    kind: str = ""  # which of the app's prompts it was made with (GENERAL, ONE_TO_ONE, FORMAL); "" before there were several
 
 
 # ---------------------------------------------------------------- settings
@@ -101,6 +202,48 @@ def prompt(db) -> str:
 
 def has_own_prompt(db) -> bool:
     return prompt(db) != DEFAULT_PROMPT
+
+
+def meeting_kind(transcript) -> str:
+    """Which of the app's prompts suits this meeting, told from the meeting itself: FORMAL for a board or
+    committee meeting (its subject says so, or it was run with motions, seconders, apologies and the like),
+    ONE_TO_ONE when two voices hold nearly all the words, GENERAL otherwise."""
+    meeting = transcript.meeting or {}
+    subject = ((meeting.get("calendar") or {}).get("subject") or "").strip()
+    if _FORMAL_SUBJECT.search(subject):
+        return FORMAL
+    spoken: dict[str, int] = {}
+    said = []
+    for turn in transcript.turns:
+        spoken[turn["speaker"]] = spoken.get(turn["speaker"], 0) + len(turn["text"].split())
+        said.append(turn["text"])
+    words = sum(spoken.values())
+    if words < MIN_WORDS:
+        return GENERAL
+    everything = " ".join(said)
+    if sum(1 for sign in _FORMAL_SIGNS if sign.search(everything)) >= FORMAL_SIGNS:
+        return FORMAL
+    most = sorted(spoken.values(), reverse=True)
+    if len(most) >= 2 and sum(most[:2]) >= TWO_VOICES_SHARE * words and most[1] >= SECOND_VOICE_SHARE * words:
+        return ONE_TO_ONE
+    return GENERAL
+
+
+def prompt_for(db, transcript) -> tuple[str, str]:
+    """The prompt to send for this meeting, and the kind of meeting it is for: the user's own prompt for
+    every meeting (kind ""), or else the app's prompt for the kind of meeting this is."""
+    if has_own_prompt(db):
+        return prompt(db), ""
+    kind = meeting_kind(transcript)
+    return {ONE_TO_ONE: ONE_TO_ONE_PROMPT, FORMAL: FORMAL_PROMPT}.get(kind, DEFAULT_PROMPT), kind
+
+
+def how_made(summary: "Summary") -> str:
+    """The end of the sentence saying who wrote a summary: ", with your own prompt.", ", laid out as draft
+    minutes." or just the full stop."""
+    if summary.own_prompt:
+        return ", with your own prompt."
+    return f", {LAID_OUT[summary.kind]}." if summary.kind in LAID_OUT else "."
 
 
 def set_prompt(db, text: str) -> None:
@@ -162,7 +305,8 @@ def saved(folder: Path) -> Summary | None:
     path = Path(folder) / SUMMARY_JSON
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return Summary(**{name: data[name] for name in Summary.__dataclass_fields__})
+        fields = {name: data[name] for name in Summary.__dataclass_fields__ if name != "kind"}
+        return Summary(**fields, kind=str(data.get("kind") or ""))  # a summary saved before there were kinds has none
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -177,8 +321,9 @@ def save(folder: Path, summary: Summary) -> bool:
     return True
 
 
-def new_summary(text: str, answer: str, own_prompt: bool, model: str) -> Summary:
-    return Summary(answer, model, datetime.now().astimezone().isoformat(timespec="seconds"), text_sha(text), own_prompt)
+def new_summary(text: str, answer: str, own_prompt: bool, model: str, kind: str = "") -> Summary:
+    made_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    return Summary(answer, model, made_at, text_sha(text), own_prompt, "" if own_prompt else kind)
 
 
 def is_stale(summary: Summary, text: str) -> bool:
