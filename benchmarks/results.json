@@ -194,6 +194,11 @@
    "what": "The live worker makes each speaker's voiceprint during the meeting, every 30 s of scored sound, from the audio the pipeline would choose for it among the settled segments, cut from its exact copy of the track (track-copy-from-worker). After Stop the pipeline uses one only when it chooses exactly the same samples, from that copy, with the worker's model.",
    "status": "Tested 15 Dec 2026; merged into main. Wait after Stop: 30-minute board room 6.5 -> 5.1 s, Teams call 3.5 -> 2.4 s, 2-minute board room within noise. Transcripts and voiceprints identical; a real 30-minute playback reused 4 of 5 prints.",
    "to_run_again": "With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: play_rec.py, then CONVERT24=1 TRY_RECORDED=1 TRY_MADE_PRINTS=1 abprof.ps1 and sumprof.py."
+  },
+  "owner-print-early": {
+   "what": "A track holding one person (the owner's microphone in an online meeting) gets its voiceprint from that person's longest turns, after speech to text and bleed removal. It is now made as soon as the track's words are known (finished beside the speaker step), beside the rest, and used after bleed removal when the turns choose exactly the same audio; otherwise it is made again as before.",
+   "status": "Tested 15 Dec 2026; merged into main. Teams call: wait after Stop 2.55 -> 2.15 s (medians of 4). Transcripts and voiceprints identical.",
+   "to_run_again": "With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: when_quiet.ps1 / abprof.ps1 with CONVERT24, TRY_RECORDED and TRY_MADE_PRINTS, then sumprof.py."
   }
  },
  "runs": [
@@ -20193,6 +20198,49 @@
    },
    "notes": [
     "The old append copied everything kept for every block: 33 ms a block at 30 minutes, growing with the meeting, so filling 5 minutes took 17.7 s. The new one costs the block alone (2 microseconds); half an hour of blocks takes 0.13 s. Same samples either way (test_live.py)."
+   ]
+  },
+  {
+   "id": "2026-12-15-owner-s-voiceprint-made-as-soon-as-their-words-are-known",
+   "when": "2026-12-15T04:00:47+00:00",
+   "kind": "timing",
+   "name": "Owner's voiceprint made as soon as their words are known",
+   "solution": "owner-print-early",
+   "recording": "01-teams-call",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "297486d + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "profile_kept.py stand-in (CONVERT24, TRY_RECORDED, TRY_MADE_PRINTS), main and the change in turns, 4 rounds, started once the PC was under 50% busy.",
+   "results": {
+    "teams_call": {
+     "main": [
+      2.1,
+      2.6,
+      2.5,
+      3.3
+     ],
+     "change": [
+      2.0,
+      2.1,
+      2.2,
+      2.5
+     ],
+     "main_median": 2.55,
+     "change_median": 2.15
+    },
+    "transcripts_identical": true
+   },
+   "notes": [
+    "Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed."
    ]
   }
  ]

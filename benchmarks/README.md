@@ -60,6 +60,7 @@ Every test worth comparing against later goes in here, whatever it measured.
 | `sooner-live-notes` | Live notes that keep closer to the meeting (option B): a one-speaker track looks for a cut every 5 or 10 s instead of every 30 s (pieces.CHECK_SECONDS), and the live worker saves its work and the draft every 5 s instead of 15 s (live.SAVE_EVERY_SECONDS). | Adopted 15 Dec 2026 with cuts every 5 s and saves every 5 s. Accuracy: no loss on the three test recordings (hour 4.23 % word errors with 30 s, 4.18 % with 10 s or 5 s). Delay, real-time playback: on the Teams call the notes ran 13 s behind instead of 31 s (median), first words at 24 s instead of 45 s; in the board room 25 s instead of 29 s, as there the speaker step sets the pace; over 30 minutes of the hour-long board room 34 s instead of 39 s, worst 63 s instead of 162 s. Processor use and memory the same, Stop to done the same or shorter (30 minutes: 8.3 s instead of 13.6 s), transcripts equally accurate. Not yet tried on a real (not synthetic) meeting. |  |
 | `transcript-open-speed` | The transcript page fits its row heights only when something they depend on has changed since the last fit (column widths, hidden columns, badges inline, the font, any cell), and remembers each time, name and badge cell's size, which depends only on its words, font and padding. Each line's wrapped words also remember their height, by the words, the column's width, the fonts and the badges that follow them. | Tested 15 Dec 2026; merged into main. Opening an hour's transcript (533 lines): first time about 1.22 -> 0.8 s, again about 0.7 -> 0.45-0.6 s. Every row height and column width the same as before. With each line's height remembered as well (second pull request): reopening about 0.59 -> 0.43 s, the first time about 0.93 -> 0.82 s. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: ui_timings.py and layout_dump.py on a copy of the app's data folder. |
 | `prints-during-meeting` | The live worker makes each speaker's voiceprint during the meeting, every 30 s of scored sound, from the audio the pipeline would choose for it among the settled segments, cut from its exact copy of the track (track-copy-from-worker). After Stop the pipeline uses one only when it chooses exactly the same samples, from that copy, with the worker's model. | Tested 15 Dec 2026; merged into main. Wait after Stop: 30-minute board room 6.5 -> 5.1 s, Teams call 3.5 -> 2.4 s, 2-minute board room within noise. Transcripts and voiceprints identical; a real 30-minute playback reused 4 of 5 prints. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: play_rec.py, then CONVERT24=1 TRY_RECORDED=1 TRY_MADE_PRINTS=1 abprof.ps1 and sumprof.py. |
+| `owner-print-early` | A track holding one person (the owner's microphone in an online meeting) gets its voiceprint from that person's longest turns, after speech to text and bleed removal. It is now made as soon as the track's words are known (finished beside the speaker step), beside the rest, and used after bleed removal when the turns choose exactly the same audio; otherwise it is made again as before. | Tested 15 Dec 2026; merged into main. Teams call: wait after Stop 2.55 -> 2.15 s (medians of 4). Transcripts and voiceprints identical. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: when_quiet.ps1 / abprof.ps1 with CONVERT24, TRY_RECORDED and TRY_MADE_PRINTS, then sumprof.py. |
 
 ## Whole pipeline
 
@@ -1798,6 +1799,16 @@ A script timed the live worker's Tail (live.py) with half an hour (28.8 million 
 - new fill 300s seconds: 0.026
 - new fill 1800s seconds: 0.125
 - Note: The old append copied everything kept for every block: 33 ms a block at 30 minutes, growing with the meeting, so filling 5 minutes took 17.7 s. The new one costs the block alone (2 microseconds); half an hour of blocks takes 0.13 s. Same samples either way (test_live.py).
+
+### Owner's voiceprint made as soon as their words are known
+
+`2026-12-15-owner-s-voiceprint-made-as-soon-as-their-words-are-known` · 2026-12-15 · 01-teams-call · `owner-print-early`
+
+profile_kept.py stand-in (CONVERT24, TRY_RECORDED, TRY_MADE_PRINTS), main and the change in turns, 4 rounds, started once the PC was under 50% busy.
+
+- teams call: main [2.1, 2.6, 2.5, 3.3]; change [2.0, 2.1, 2.2, 2.5]; main median 2.55; change median 2.15
+- transcripts identical: True
+- Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
 
 ## Notes on runs
 
