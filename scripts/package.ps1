@@ -10,11 +10,18 @@
 # git writes the zip itself, so the Mac scripts keep their "can be run" mark,
 # which a zip made by Windows would lose.
 #
-# -Publish also puts the zip on the GitHub repository's public Releases page, as
-# release v<version>, with the steps for updating. "Check for updates" in the app's
-# Settings looks there, downloads the zip and installs it (app/updates.py), so the
-# zip must stay the release's file, named Afterword-<version>.zip. It needs the
-# GitHub CLI (gh), signed in, and the commit being packaged must already be on origin/main.
+# It also builds Afterword-<version>-update.zip, the same without the speaker-separation
+# model: about 2 MB instead of 32, for updating a copy that is already installed.
+#
+# The zips and their .sha256 files are what is sent to the people who use Afterword: in
+# Settings, "Install update from file" checks the zip (against the .sha256 file, if it
+# is beside it) and installs it (app/updates.py).
+#
+# -Publish also puts both on the GitHub repository's Releases page, as release
+# v<version>, with the steps for updating. Older versions' "Check for updates" looks
+# there while the repository is public, so the zip must stay the release's file,
+# named Afterword-<version>.zip. It needs the GitHub CLI (gh), signed in, and the
+# commit being packaged must already be on origin/main.
 
 param(
     [switch]$Publish,
@@ -102,24 +109,36 @@ New-Item -ItemType Directory -Force $listFolder | Out-Null
 $list = Join-Path $listFolder ".afterword-files"
 [IO.File]::WriteAllText($list, ((@($files) + '.afterword-files' | Sort-Object) -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
 Remove-Item $zip -Force
+# The update-only zip: the same, without the speaker-separation model (about 30 MB of the full zip's 32), so it
+# is small enough to email. Its .afterword-files still lists the model, so an update keeps the installed one
+# (app/update_runner.py); Install update from file first checks it is the model this version was tested with.
+# A first install, or a copy whose model is missing or different, needs the full zip.
+$updateZip = Join-Path $root "dist\$name-update.zip"
+if (Test-Path $updateZip) { Remove-Item $updateZip -Force }
 try {
     git archive --format=zip --output $zip @extra "--prefix=$name/" "--add-file=$list" HEAD
+    if ($LASTEXITCODE -ne 0) { throw "git archive failed" }
+    git archive --format=zip --output $updateZip "--prefix=$name/" "--add-file=$list" HEAD
     if ($LASTEXITCODE -ne 0) { throw "git archive failed" }
 } finally {
     Remove-Item $listFolder -Recurse -Force -ErrorAction SilentlyContinue
 }
-"{0}  ({1:N0} MB)" -f $zip, ((Get-Item $zip).Length / 1MB)
 
-# Its SHA-256, published beside it, so a copy passed along can be checked against the one on GitHub
-# (docs/INSTALL.md says how).
+# Each zip's SHA-256, beside it, so a copy sent on can be checked: Install update from file checks the zip
+# against it when it is saved beside the zip (docs/INSTALL.md says how to check it by hand).
+function Write-Checksum([string]$Path) {
+    $hash = (Get-FileHash -Algorithm SHA256 $Path).Hash.ToLower()
+    [IO.File]::WriteAllText("$Path.sha256", "$hash  $(Split-Path $Path -Leaf)`n", (New-Object Text.UTF8Encoding $false))
+    "{0}  ({1:N1} MB)  SHA-256 {2}" -f $Path, ((Get-Item $Path).Length / 1MB), $hash
+}
+Write-Checksum $zip
+Write-Checksum $updateZip
 $checksum = "$zip.sha256"
-$hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
-[IO.File]::WriteAllText($checksum, "$hash  $name.zip`n", (New-Object Text.UTF8Encoding $false))
-"SHA-256 $hash"
+$updateChecksum = "$updateZip.sha256"
 
 if (-not $Publish) { return }
 
-# The release page is what someone sees after "Check for updates", so it says how to update.
+# The release page is what older versions open after "Check for updates", so it says how to update.
 $repository = "https://github.com/jonathon-lee-dev/afterword"
 $body = @"
 $Notes
@@ -128,7 +147,9 @@ $Notes
 
 Your recordings, transcripts, saved voices and settings are kept: they are stored apart from the app.
 
-In Afterword, open **Settings** and click **Check for updates**. If it downloads $version and offers **Restart to update**, click that: Afterword closes, installs the new version and opens again. Nothing else is needed.
+In Afterword, open **Settings**. If it has **Install update from file…**, click it, choose **$name-update.zip** (or the full **$name.zip**) and click **Restart to update**: Afterword closes, installs the new version and opens again. Nothing else is needed.
+
+If it has **Check for updates** instead, click that. If it downloads $version and offers **Restart to update**, click that. Nothing else is needed.
 
 Earlier versions offer **Open download page** instead, which leads here. Then:
 
@@ -145,7 +166,7 @@ Download **$name.zip** below and follow [the installation guide]($repository/blo
 $notesFile = Join-Path ([IO.Path]::GetTempPath()) "afterword-release-notes.md"
 [IO.File]::WriteAllText($notesFile, $body.Trim(), (New-Object Text.UTF8Encoding $false))
 try {
-    gh release create $tag $zip $checksum --title "Afterword $version" --notes-file $notesFile --target $commit
+    gh release create $tag $zip $checksum $updateZip $updateChecksum --title "Afterword $version" --notes-file $notesFile --target $commit
     if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
 } finally {
     Remove-Item $notesFile -ErrorAction SilentlyContinue

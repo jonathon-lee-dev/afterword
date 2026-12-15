@@ -12,7 +12,7 @@ Afterword records meetings on each person's computer, so every computer that rec
 - **Afterword goes into `%LOCALAPPDATA%\Programs\Afterword`.** Python and the tool that installs it ([uv](https://docs.astral.sh/uv/)) go into the person's profile, as the manual setup puts them. Shortcuts go on their desktop and in their Start menu.
 - **It appears in the person's installed apps list** (Settings, Apps) as Afterword, with its version, and can be removed from there.
 - **Each person keeps their recordings, transcripts and settings** in `%LOCALAPPDATA%\Afterword`. Nothing goes to a shared folder.
-- **Updates.** Each person can update their own copy with **Check for updates** in Afterword's Settings, then **Restart to update**. IT doesn't have to push each new version. If you do push a newer version, the script updates the copy that's there. It never replaces a newer copy with an older one.
+- **Updates.** Each person can update their own copy from the new version's zip, with **Install update from file…** in Afterword's Settings, then **Restart to update**. IT doesn't have to push each new version. If you do push a newer version, the script updates the copy that's there. It never replaces a newer copy with an older one.
 
 ## What each computer needs
 
@@ -23,14 +23,14 @@ Afterword records meetings on each person's computer, so every computer that rec
   - `pypi.org` and `files.pythonhosted.org`: the libraries
   - `huggingface.co` and its download servers: the speech models
 
-  After setup, Afterword goes online only when the person checks for updates, or for optional features they switch on.
+  After setup, Afterword goes online only for optional features the person switches on. It never looks for new versions online.
 - **Microphone access for desktop apps.** It must be allowed in Windows Settings, under Privacy & security, Microphone. Afterword records the microphone and the computer's own sound.
 
 On a computer that several people sign in to, each person gets their own copy, about 7 GB each.
 
 ## Prepare the package
 
-1. Download `Afterword-<version>.zip` and its `.sha256` file from the [Releases page](https://github.com/jonathon-lee-dev/afterword/releases/latest). Check the zip with `Get-FileHash Afterword-<version>.zip` in PowerShell: it must match the `.sha256` file.
+1. Get `Afterword-<version>.zip` and its `.sha256` file from whoever supports Afterword. Check the zip with `Get-FileHash Afterword-<version>.zip` in PowerShell: it must match the `.sha256` file.
 2. Unzip it. The `Afterword-<version>` folder it makes is the package. Run `scripts\silent_install.cmd` from inside it.
 
 ## Commands
@@ -89,7 +89,7 @@ Add Afterword as a **Windows app (Win32)**:
    | Detection method | String comparison, Equals, the version you are deploying (for example `0.2.33`) |
    | Associated with a 32-bit app on 64-bit clients | No |
 
-   The value is written only when setup finishes, so a half-finished setup isn't counted as installed. If people will update themselves with Check for updates, use **Version comparison, Greater than or equal to** instead of Equals. Otherwise Intune would see an updated copy as missing and reinstall the older version over it. The script refuses to do that, but it still uses a run.
+   The value is written only when setup finishes, so a half-finished setup isn't counted as installed. If people will update themselves with Install update from file, use **Version comparison, Greater than or equal to** instead of Equals. Otherwise Intune would see an updated copy as missing and reinstall the older version over it. The script refuses to do that, but it still uses a run.
 5. Assign it to users or user groups.
 
 To push a newer version, add it as a new app that **supersedes** the old one, with **Uninstall previous version** set to No. The script updates the copy that's there and keeps everything else.
