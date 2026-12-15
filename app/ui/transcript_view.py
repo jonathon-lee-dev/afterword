@@ -444,11 +444,21 @@ class _HtmlDelegate(_CellDelegate):
     def sizeHint(self, option, index) -> QSize:
         width = self.parent().columnWidth(index.column())
         options = self._option(option, index)
-        document = self._document(options, index, width)
-        height = int(document.size().height()) + 2 * _PAD_Y
-        _, badges = self._badges(options, index, width)
-        if badges:
-            height += badges + self.BADGE_GAP
+        # Laying out a line's words is the slowest part of fitting a long transcript, and the answer depends
+        # only on the words, the width, the fonts and the badges that follow the words: worked out once each.
+        inline = (index.siblingAtColumn(CHECK).data(BADGES_ROLE) or []) if self.badges_inline else []
+        key = (
+            index.data(Qt.ItemDataRole.UserRole) or "", width, options.font.key(), self.parent().font().key(),
+            tuple(map(tuple, inline)),
+        )
+        height = self._sizes.get(key)
+        if height is None:
+            document = self._document(options, index, width)
+            height = int(document.size().height()) + 2 * _PAD_Y
+            _, badges = self._badges(options, index, width)
+            if badges:
+                height += badges + self.BADGE_GAP
+            self._sizes[key] = height
         answers = self.parent().indexWidget(index)
         if isinstance(answers, _LineAnswers):
             height += answers.height_at(width)  # room under the words for the line's own buttons
