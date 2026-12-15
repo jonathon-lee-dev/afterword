@@ -124,6 +124,18 @@ _NOTES_STOPPED = (
 )
 
 
+def same_start(first: str, second: str) -> int:
+    """How many characters the two texts share at their start."""
+    low, high = 0, min(len(first), len(second))
+    while low < high:  # halving: each comparison is one quick look at a long stretch
+        middle = (low + high + 1) // 2
+        if first[:middle] == second[:middle]:
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
 def behind_text(seconds: float) -> str:
     """How far the live notes are behind the recording, roughly: "a few seconds", "about 40 s", "about 2 min"."""
     if seconds < 10:
@@ -745,14 +757,15 @@ class RecordView(QWidget):
                 place = bar.value()
                 text = "\n\n".join(draft_lines(turns, owner.name if owner else "You"))
                 shown = self._notes_text
-                if shown and text.startswith(shown):
-                    # Only new words at the end, the usual case several times a second: add them, rather
-                    # than lay out an hour's notes again.
-                    cursor = QTextCursor(self.notes.document())  # not the reader's own: a selection stays
-                    cursor.movePosition(QTextCursor.MoveOperation.End)
-                    cursor.insertText(text[len(shown) :])
-                elif text != shown:
-                    self.notes.setPlainText(text)
+                if text != shown:
+                    # Several times a second only the end changes: new words, a full stop added to the last
+                    # ones, a speaker's number in place of "Speaker ?". Write the notes again from the first
+                    # character that differs, rather than lay out an hour's notes each time.
+                    same = same_start(shown, text)
+                    cursor = QTextCursor(self.notes.document())  # not the reader's own: their place stays
+                    cursor.setPosition(len(text[:same].encode("utf-16-le")) // 2)  # Qt counts in UTF-16
+                    cursor.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
+                    cursor.insertText(text[same:])
                 self._notes_text = text
                 bar.setValue(bar.maximum() if following else place)
         live = recorder.live

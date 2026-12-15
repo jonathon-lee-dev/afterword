@@ -38,9 +38,22 @@ def _chosen() -> tuple[str, str, int | None]:
 # A stream is begun again in the first pause of this long once it has heard this much, so its words stay
 # few, given the last few seconds of sound again first. One stream for a whole meeting gave the fewest
 # wrong words, but its punctuation fades; one begun again cold at every pause lost its first word or two.
-RESTART_SECONDS = 30.0
-RESTART_PAUSE_SECONDS = 2.0  # since the last word given, which comes about a second after it is said
+RESTART_SECONDS = float(os.environ.get("AFTERWORD_STREAMING_RESTART", "30"))
+RESTART_PAUSE_SECONDS = 0.5  # of quiet on the track (_measure), not since the last word: words can come seconds late
+RESTART_AT_MOST_SECONDS = 90.0  # with no such pause, begun again anyway
 WARM_SECONDS = 3.0
+OVERLAP_WORDS = 12  # the most words of the stream before that are looked for at the start of a new one
+
+# The model that says where sentences end (Punctuator), as sherpa-onnx publishes it, in models/PUNCT_DIR.
+# Without it the words show as the streaming model gives them.
+PUNCT_DIR = "online-punct-en-2024-08-06"
+PUNCT_FILES = ("model.int8.onnx", "bpe.vocab")
+PUNCTUATE = os.environ.get("AFTERWORD_STREAMING_PUNCT", "1") == "1"
+PUNCT_WINDOW = 40  # words asked about at a time,
+PUNCT_BEFORE = 10  # with this many before them
+PUNCT_AFTER = 5  # and after them, for the model to see how the sentence runs on
+PUNCT_QUIET_SECONDS = 1.0  # the newest word can end a sentence once the track has been quiet this long
+_ENDS = (".", "?", "!")
 # Silence given to a stream before it ends, without which it keeps its last words.
 TAIL_SECONDS = 0.8
 
@@ -76,11 +89,84 @@ def available(models_dir: Path) -> bool:
     return True
 
 
+def _plain(word: str) -> str:
+    """A word without its capitals and punctuation, to tell whether two streams gave the same one."""
+    return "".join(c for c in word.lower() if c.isalnum())
+
+
+def _bare(word: str) -> str:
+    """A word as the punctuation model is given it: lower case, no marks but an apostrophe's."""
+    return "".join(c for c in word.lower() if c.isalnum() or c == "'")
+
+
+class Punctuator:
+    """Where sentences end among the live notes' words, for those the streaming model gave no full stop.
+
+    The streaming model's own punctuation fades a few seconds into a stream (benchmarks, solution
+    streaming-live-notes): the newest lines read as one run-on sentence until the transcript reaches them.
+    A small model made for the job (sherpa-onnx's English CNN-BiLSTM, from Edge-Punct-Casing, 7 MB) reads
+    the words and says where sentences end. Only its sentence ends are used: its commas and capitals were
+    wrong too often. A few milliseconds for a screenful of words, and asked again only for words that changed."""
+
+    def __init__(self, models_dir: Path):
+        import sherpa_onnx
+
+        folder = models_dir / PUNCT_DIR
+        self._model = sherpa_onnx.OnlinePunctuation(
+            sherpa_onnx.OnlinePunctuationConfig(
+                model_config=sherpa_onnx.OnlinePunctuationModelConfig(
+                    cnn_bilstm=str(folder / PUNCT_FILES[0]), bpe_vocab=str(folder / PUNCT_FILES[1])
+                )
+            )
+        )
+        self._known: dict[tuple, list[str]] = {}  # what the model said of the pieces last asked about
+
+    def ends(self, texts: list[str], first: int = 0) -> list[str]:
+        """For each word of `texts` from the `first` on, the sentence end the model puts after it: ".", "?",
+        "!" or "".
+
+        The words are asked about PUNCT_WINDOW at a time, each piece with a few words either side so the
+        model sees how the sentence runs on. The pieces fall in the same places whatever `first` is, so a
+        word keeps its mark as the words before it leave the notes, and only the newest piece is new to the model."""
+        ends: list[str] = []
+        begin = start = first - first % PUNCT_WINDOW
+        while start < len(texts):
+            high = min(start + PUNCT_WINDOW, len(texts))
+            low = max(0, start - PUNCT_BEFORE)
+            piece = tuple(texts[low : high + PUNCT_AFTER])
+            found = self._known.get(piece)
+            if found is None:
+                if len(self._known) >= 64:
+                    self._known.clear()
+                found = self._known[piece] = self._ask(piece)
+            ends += found[start - low : high - low]
+            start += PUNCT_WINDOW
+        return ends[first - begin :]
+
+    def _ask(self, piece: tuple) -> list[str]:
+        bare = [_bare(text) or "and" for text in piece]  # a word of marks alone still counts as a word
+        marked = self._model.add_punctuation_with_case(" ".join(bare)).split()
+        if len(marked) != len(bare):
+            return [""] * len(bare)  # it joined or split a word: no saying which mark is whose
+        return [word[-1] if word.endswith(_ENDS) else "" for word in marked]
+
+
+def punctuation_available(models_dir: Path) -> bool:
+    return all((models_dir / PUNCT_DIR / name).is_file() for name in PUNCT_FILES)
+
+
 class StreamingModel:
-    """One recognizer, shared by every track's StreamingTrack; its work is done on one thread of its own."""
+    """One recognizer, shared by every track's StreamingTrack, each of which is worked on a thread of its own."""
 
     def __init__(self, models_dir: Path, threads: int):
         import sherpa_onnx
+
+        self._punctuator = None
+        if PUNCTUATE and punctuation_available(models_dir):
+            try:
+                self._punctuator = Punctuator(models_dir)
+            except Exception:  # noqa: BLE001 - the notes go without the full stops
+                pass
 
         name, stem, own_threads = _chosen()
         folder = models_dir / name
@@ -101,7 +187,7 @@ class StreamingModel:
     def track(self) -> "StreamingTrack":
         """A new track's stream, worked on a thread of its own: two tracks are read at once, each on one
         processor thread, rather than one after the other on two (whose second thread mostly waits)."""
-        track = StreamingTrack(self._recognizer, self._lock)
+        track = StreamingTrack(self._recognizer, self._lock, punctuator=self._punctuator)
         thread = threading.Thread(target=self._run, args=(track,), daemon=True, name="live-notes")
         with self._lock:
             self._threads[track] = thread
@@ -138,9 +224,10 @@ class StreamingTrack:
     """One track's stream: sound in (`feed`, from the pipe as it is read), words out, with times from the
     start of the track. In place of live.QuickNotes for the worker's tracks, whose `receive` it ignores."""
 
-    def __init__(self, recognizer, lock: threading.Condition, behind=lambda: False):
+    def __init__(self, recognizer, lock: threading.Condition, behind=lambda: False, punctuator=None):
         self._recognizer = recognizer
         self._lock = lock
+        self._punctuator = punctuator  # adds the sentence ends the stream leaves out (Punctuator), or None
         self.behind = behind  # says when the track's own work is behind: the stream then skips to the newest sound
         self._waiting: list[np.ndarray] = []
         self._waiting_samples = 0
@@ -151,6 +238,7 @@ class StreamingTrack:
         self._done: list[Word] = []  # words of the streams already ended
         self._current: list[Word] = []  # words of the stream in progress
         self._keep_from = 0.0  # its words before this were given by the stream before it
+        self._before: list[Word] = []  # that stream's last words, in the sound this one heard again
         self._recent = np.zeros(0, dtype=np.float32)  # the last WARM_SECONDS of sound
         self._levels: deque = deque(maxlen=int(GATE_FLOOR_SECONDS * 10))  # each tenth of a second's level
         self._quiet_for = 0.0
@@ -194,7 +282,8 @@ class StreamingTrack:
             self._new_stream(np.zeros(0, dtype=np.float32))  # skipped: the transcript proper has these words
             return True
         self._recent = np.concatenate([self._recent, samples])[-int(WARM_SECONDS * MODEL_SAMPLE_RATE) :]
-        if GATE and self._quiet(samples):
+        self._measure(samples)
+        if GATE and self._quiet_for >= GATE_AFTER_SECONDS:
             if not self._paused:
                 self._finish_stream()
                 self._done += self._current
@@ -206,35 +295,33 @@ class StreamingTrack:
             self._new_stream(self._recent[-int(GATE_WARM_SECONDS * MODEL_SAMPLE_RATE) :])
             return True  # the warm sound ends with these samples
         self._decode(samples)
-        heard_to = self._fed / MODEL_SAMPLE_RATE
-        last = self._current[-1].end if self._current else self._offset
-        if heard_to - self._offset >= RESTART_SECONDS and heard_to - last >= RESTART_PAUSE_SECONDS:
+        age = self._fed / MODEL_SAMPLE_RATE - self._offset
+        if (age >= RESTART_SECONDS and self._quiet_for >= RESTART_PAUSE_SECONDS) or age >= RESTART_AT_MOST_SECONDS:
             self._new_stream(self._recent)
         return True
 
-    def _quiet(self, samples: np.ndarray) -> bool:
-        """Whether the track has been quiet for GATE_AFTER_SECONDS, these samples included."""
+    def _measure(self, samples: np.ndarray) -> None:
+        """Note how long the track has been quiet (`_quiet_for`), these samples included."""
         samples = np.concatenate([self._unmeasured, samples])  # blocks come in all sizes
         frames = len(samples) // _FRAME
         self._unmeasured = samples[frames * _FRAME :]
         if frames == 0:
-            return self._quiet_for >= GATE_AFTER_SECONDS
+            return
         levels = np.sqrt(np.mean(samples[: frames * _FRAME].reshape(frames, _FRAME) ** 2, axis=1))
         self._levels.extend(levels.tolist())
         floor = float(np.percentile(self._levels, 20))
         loud = np.flatnonzero(levels >= max(GATE_RATIO * floor, GATE_MIN_RMS))
         if len(loud):
             self._quiet_for = (frames - 1 - loud[-1]) / 10
-            return False
-        self._quiet_for += frames / 10
-        return self._quiet_for >= GATE_AFTER_SECONDS
+        else:
+            self._quiet_for += frames / 10
 
     def _decode(self, samples: np.ndarray) -> None:
         recognizer, stream = self._recognizer, self._stream
         stream.accept_waveform(MODEL_SAMPLE_RATE, samples)
         while not self.stopping and recognizer.is_ready(stream):  # a chunk at a time: stopping waits for one
             recognizer.decode_stream(stream)
-        self._current = [w for w in self._words(recognizer.get_result_all(stream)) if w.start >= self._keep_from]
+        self._current = self._kept(self._words(recognizer.get_result_all(stream)))
 
     def _finish_stream(self) -> None:
         """Have the stream read the sound it still holds, less than a chunk, for the words in it. Once."""
@@ -246,7 +333,7 @@ class StreamingTrack:
         stream.input_finished()
         while recognizer.is_ready(stream):
             recognizer.decode_stream(stream)
-        self._current = [w for w in self._words(recognizer.get_result_all(stream)) if w.start >= self._keep_from]
+        self._current = self._kept(self._words(recognizer.get_result_all(stream)))
 
     def _new_stream(self, warm: np.ndarray) -> None:
         """Begin a stream again from here, first given `warm`, the sound just before, whose words the stream
@@ -257,9 +344,33 @@ class StreamingTrack:
         self._stream = self._recognizer.create_stream()
         self._finished = False
         self._offset = (self._fed - len(warm)) / MODEL_SAMPLE_RATE
-        self._keep_from = self._fed / MODEL_SAMPLE_RATE - 0.1
+        # The new stream's words count from where the old one's ended, not from here: a model can hold its
+        # newest words back two seconds and more, and the old stream may end without giving them.
+        self._before = [w for w in self._done[-OVERLAP_WORDS:] if w.end >= self._offset - 0.5]
+        self._keep_from = max(self._offset, self._before[-1].end - 0.04) if self._before else self._offset
         if len(warm):
             self._decode(warm)
+
+    def _kept(self, words: list[Word]) -> list[Word]:
+        """The stream's words from where the stream before it left off.
+
+        Both streams heard the last seconds before this one began. Where this one's first words repeat the
+        end of what that one gave, they are told by the words themselves: a word's time is when the model
+        gave it, which can differ by a second between two streams. Otherwise, by the time."""
+        before = self._before
+        if not before:
+            return words
+        old = [_plain(w.text) for w in before]
+        new = [_plain(w.text) for w in words[: len(before) + OVERLAP_WORDS]]
+        for drop in (0, 1):  # the old stream's very last word can be one it got wrong as its sound ran out
+            ending = old[: len(old) - drop]
+            for size in range(len(ending), 0, -1):
+                for at in range(len(new) - size + 1):
+                    if new[at : at + size] != ending[-size:]:
+                        continue
+                    if size > 1 or abs(words[at].start - before[len(ending) - 1].start) < 1.0:  # one word: nearby
+                        return words[at + size :]
+        return [w for w in words if w.start >= self._keep_from]
 
     def _words(self, result) -> list[Word]:
         words: list[Word] = []
@@ -277,6 +388,34 @@ class StreamingTrack:
         pass
 
     def words_from(self, seconds: float) -> list[Word]:
-        """The words said from `seconds` on, as fresh copies."""
+        """The words said from `seconds` on, as fresh copies, with the sentence ends the stream left out."""
         words = self._done + self._current
-        return [Word(w.text, w.start, w.end, w.conf) for w in words if (w.start + w.end) / 2 >= seconds]
+        chosen = [Word(w.text, w.start, w.end, w.conf) for w in words if (w.start + w.end) / 2 >= seconds]
+        if self._punctuator is not None and chosen:
+            try:
+                self._end_sentences(chosen, words)
+            except Exception:  # noqa: BLE001 - the words go as the stream gave them
+                self._punctuator = None
+        return chosen
+
+    def _end_sentences(self, chosen: list[Word], words: list[Word]) -> None:
+        """Add the punctuation model's sentence ends to `chosen`, the last of the stream's `words`, where
+        they have no mark, and a capital to the word after a sentence end."""
+        earlier = len(words) - len(chosen)
+        back = 1 if earlier else 0  # the word before them too, to know whether it ended a sentence
+        ends = self._punctuator.ends([word.text for word in words], earlier - back)
+        if self._quiet_for < PUNCT_QUIET_SECONDS:
+            # The model ends whatever it is given with a full stop. The newest word gets one only once
+            # nothing has followed it for a moment: otherwise it would come and go with every word.
+            ends[-1] = ""
+        ended = False
+        if back:
+            before = words[earlier - 1].text
+            ended = before.endswith(_ENDS) or bool(ends[0] and before[-1:].isalnum())
+            ends = ends[1:]
+        for word, end in zip(chosen, ends):
+            if end and word.text[-1:].isalnum():
+                word.text += end
+            if ended and word.text[:1].islower():
+                word.text = word.text[:1].upper() + word.text[1:]
+            ended = word.text.endswith(_ENDS)

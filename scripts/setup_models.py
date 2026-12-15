@@ -38,7 +38,7 @@ from app.store.paths import (  # noqa: E402
     SILERO_VAD_DIR,
     WHISPER_DIR,
 )
-from app.pipeline.streaming import STREAMING_DIR  # noqa: E402
+from app.pipeline.streaming import PUNCT_DIR, PUNCT_FILES, STREAMING_DIR  # noqa: E402
 
 HASHES_FILE = Path(__file__).with_name("model_hashes.json")
 
@@ -51,7 +51,7 @@ COHERE_REVISION = "e7a14c47621a0b2f905fe22e42f601ac0e218201"
 
 # The folders under models/ whose files are checked. Files made on this computer from a model
 # (app/pipeline/onnx_models.py) and Hugging Face's download notes are not models.
-MODEL_FOLDERS = (PARAKEET_DIR, SILERO_VAD_DIR, NEMOTRON_DIR, DIARIZATION_DIR, WHISPER_DIR, STREAMING_DIR, COHERE_DIR)
+MODEL_FOLDERS = (PARAKEET_DIR, SILERO_VAD_DIR, NEMOTRON_DIR, DIARIZATION_DIR, WHISPER_DIR, STREAMING_DIR, PUNCT_DIR, COHERE_DIR)
 
 # The processing server's speech engine (AFTERWORD_SERVER_ENGINE=cohere). Only the files transformers
 # loads: the repository's fp8 scales are for vLLM, its README and pictures for people.
@@ -78,6 +78,12 @@ STREAMING_URL = (
     "sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25.tar.bz2"
 )
 STREAMING_FILES = ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")
+# The model that adds the live notes' full stops (streaming.Punctuator): sherpa-onnx's English punctuation
+# model, from Edge-Punct-Casing (Apache 2.0). The 8-bit build and its vocabulary are kept.
+PUNCT_URL = (
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/punctuation-models/"
+    "sherpa-onnx-online-punct-en-2024-08-06.tar.bz2"
+)
 
 DIARIZATION_REPO = "pyannote/speaker-diarization-community-1"
 DIARIZATION_FILES = (
@@ -241,25 +247,41 @@ def convert_diarization_model() -> None:
 
 def download_streaming_model() -> bool:
     """The live notes' streaming model (about 440 MB). Optional: without it the live notes use the quick draft."""
+    return _download_archive(
+        STREAMING_URL, STREAMING_DIR, STREAMING_FILES, "Live notes model (Nemotron Speech Streaming, about 440 MB)",
+        "the live notes will use the quick draft",
+    )  # fmt: skip
+
+
+def download_punctuation_model() -> bool:
+    """The model that adds the live notes' full stops (about 30 MB to download, 8 MB kept). Optional."""
+    return _download_archive(
+        PUNCT_URL, PUNCT_DIR, PUNCT_FILES, "Live notes punctuation model (about 30 MB)",
+        "the live notes will show fewer full stops",
+    )  # fmt: skip
+
+
+def _download_archive(url: str, folder: str, files: tuple[str, ...], what: str, without: str) -> bool:
+    """Download a .tar.bz2 and keep the named files from it in models/`folder`. False if it could not be done."""
     import tarfile
     import urllib.request
 
-    target = MODELS_DIR / STREAMING_DIR
-    if all((target / name).is_file() for name in STREAMING_FILES):
+    target = MODELS_DIR / folder
+    if all((target / name).is_file() for name in files):
         return True
-    print(f"Live notes model (Nemotron Speech Streaming, about 440 MB) -> {target}", flush=True)
+    print(f"{what} -> {target}", flush=True)
     target.mkdir(parents=True, exist_ok=True)
     archive = target / "download.partial"
     try:
-        urllib.request.urlretrieve(STREAMING_URL, archive)
+        urllib.request.urlretrieve(url, archive)
         with tarfile.open(archive, "r:bz2") as tar:
             for member in tar.getmembers():
                 name = Path(member.name).name
-                if member.isfile() and name in STREAMING_FILES:  # only these, by name: nothing else is written
+                if member.isfile() and name in files:  # only these, by name: nothing else is written
                     with tar.extractfile(member) as source, open(target / name, "wb") as out:
                         shutil.copyfileobj(source, out)
     except (OSError, tarfile.TarError) as error:
-        print(f"  Could not download it ({error}); the live notes will use the quick draft.", file=sys.stderr)
+        print(f"  Could not download it ({error}); {without}.", file=sys.stderr)
         return False
     finally:
         archive.unlink(missing_ok=True)
@@ -312,6 +334,7 @@ def main() -> int:
     if args.cohere:
         speech_ok &= fetched(download_cohere_model, COHERE_DIR)
     fetched(download_streaming_model, STREAMING_DIR)  # optional: without it, the live notes use the quick draft
+    fetched(download_punctuation_model, PUNCT_DIR)  # optional: without it, the live notes show fewer full stops
     fetched(download_nemotron_model, NEMOTRON_DIR)  # optional: without it, speaker separation runs after the meeting
     ok = fetched(download_diarization_model, DIARIZATION_DIR, made_here=True)
     if ok:
