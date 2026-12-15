@@ -7,15 +7,15 @@ This guide is for Windows 10 or 11. A Mac version exists but has not been tested
 ## What you need
 
 - A Windows laptop with about 7 GB of free disk space.
-- Internet for the setup only. It downloads about 4.5 GB once. After that, the app goes online only when you ask it to check for a new version (and then to download it), or for the optional features you switch on: Microsoft 365, summaries and word corrections by AI, and your organisation's processing server.
+- Internet for the setup only. It downloads about 4.5 GB once. After that, the app goes online only for the optional features you switch on: Microsoft 365, summaries and word corrections by AI, and your organisation's processing server.
 - For Teams calls: a wired or USB headset. A Bluetooth headset works but sounds worse, because it switches to phone-call quality while its microphone is on.
 - For the board room: a table microphone or conference speakerphone in the middle of the table. A laptop's own microphone struggles with five people around a room.
 
 ## Set it up (once)
 
-1. Download the newest `Afterword-<version>.zip` from the [Releases page](https://github.com/jonathon-lee-dev/afterword/releases/latest), unless someone has given you the zip. Unzip it to a folder you will keep inside your own user folder, for example `Documents\Afterword`. Do not run it from inside the zip, and do not put it straight on `C:\` or in a shared folder: other people who use the computer could change the app's files there.
+1. Get the newest `Afterword-<version>.zip` from whoever supports Afterword. Unzip it to a folder you will keep inside your own user folder, for example `Documents\Afterword`. Do not run it from inside the zip, and do not put it straight on `C:\` or in a shared folder: other people who use the computer could change the app's files there.
 
-   A zip passed on to you can be checked against the one on the Releases page: beside each zip there is a `.sha256` file holding its fingerprint. In PowerShell, `Get-FileHash Afterword-<version>.zip` must show the same letters and numbers (upper or lower case does not matter).
+   The zip can be checked against its `.sha256` file, if you were sent one, which holds its fingerprint. In PowerShell, `Get-FileHash Afterword-<version>.zip` must show the same letters and numbers (upper or lower case does not matter).
 2. Open the `Afterword` folder, then the `scripts` folder, and double-click `install`.
 3. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**.
 4. A black window shows the progress. It takes 10 to 30 minutes, depending on your connection. Leave it open until it says **Setup is finished**, then press any key to close it. Setup also puts an **Afterword** shortcut on your desktop and in the Start menu.
@@ -247,30 +247,31 @@ Click **Settings** at the bottom of the bar down the left edge.
 - **Starting up.** Tick the box to start Afterword in the notification area each time you log in.
 - **Vocabulary.** If the app keeps writing a name or project name wrongly, add the wrong and right spellings here. It applies to the next meeting you process.
 - **Automatic naming.** How sure the app must be before it names a voice by itself: Stricter, Normal or Looser. To make the app forget someone's voice, use the **People** page.
-- **Updates.** Shows which version you have. **Check for updates** asks GitHub whether there is a newer one, and downloads it if there is (see below).
+- **Updates.** Shows which version you have. **Install update from file…** installs a newer version from the zip file you were sent (see below).
 
 ## Update Afterword
 
-Afterword looks for a new version only when you ask. Open **Settings**, and on the **General** page click **Check for updates**. It asks GitHub for the latest version number. Nothing about you or your meetings is sent.
+A new version comes as a file from whoever supports Afterword: usually `Afterword-<version>-update.zip` (about 2 MB), or the full `Afterword-<version>.zip` (about 32 MB). Either works. The update file leaves out the speaker-separation model and keeps the one already installed. Afterword never looks for new versions online.
 
-If a newer version is available, Afterword downloads it straight away (about 35 MB) and checks that it arrived intact. Then:
-
-1. Click **Restart to update**. Any changes you made in Settings are saved first.
-2. Afterword closes, and a small **Updating Afterword** window shows what it is doing. Leave it to finish. It usually takes a minute or two, longer if the new version needs a new speech model.
-3. Afterword opens again by itself and says it is updated.
+1. Save the zip somewhere on your computer, such as `Downloads`. If you were also sent its `.sha256` file, save it beside the zip: Afterword then checks the zip against it. Do not unzip it.
+2. Open **Settings**, and on the **General** page click **Install update from file…**. Choose the zip.
+3. Afterword checks that the file is a newer version of Afterword, then says it is ready to install. Click **Restart to update**. Any changes you made in Settings are saved first.
+4. Afterword closes, and a small **Updating Afterword** window shows what it is doing. Leave it to finish. It usually takes a minute or two, longer if the new version needs a new speech model.
+5. Afterword opens again by itself and says it is updated. You can then delete the zip.
 
 Your recordings, transcripts, saved voices and settings are kept, because they are stored apart from the app (see [Where your files are](#where-your-files-are)). The first time the new version starts, it may update how they are stored. It saves a copy of the old data first, as `app-layout-1.db` (the number varies) in the same folder. The copy is deleted after 30 days, or as soon as you delete someone's voice, since it holds the voiceprints too.
 
 - **Restart to update** waits while a meeting is being recorded or processed: click it again once that has finished.
-- If closing Settings stops a download part-way, **Check for updates** starts it again.
+- Afterword refuses a file that is not an Afterword update, is the version you already have or an older one, or does not match its `.sha256` file. It refuses an update file when the new version needs a different speaker-separation model: then ask for the full zip. The message says which.
+- For a first install, use the full zip. The update file has no model to install.
 - If anything goes wrong during the update, Afterword puts the version you had back and opens it, with a message saying what happened. The details are in `update\update.log` in [your data folder](#where-your-files-are).
 
 ### Updating by hand
 
-Afterword updates itself only on Windows, and only in a folder set up with `install`. If it cannot, it says why and offers **Open download page** instead. Older versions do the same. Then:
+Afterword updates itself only on Windows, and only in a folder set up with `install`. If it cannot, **Install update from file…** says why. Older versions, which have **Check for updates** instead, are also updated this way. Then:
 
 1. Quit Afterword: right-click its icon by the clock and choose **Quit Afterword**. Closing the window is not enough, because the app keeps running there. If a meeting is being processed, let it finish first.
-2. Download the `Afterword-<version>.zip` on that page. Open it, then open the `Afterword-<version>` folder inside it.
+2. Open the zip you were sent (the full one or the update file), then open the `Afterword-<version>` folder inside it.
 3. Select everything in that folder (Ctrl+A) and drag it into your existing `Afterword` folder. When Windows asks, choose **Replace the files in the destination**.
 4. In your `Afterword` folder, open `scripts` and double-click `install`. It takes a minute or two, longer if the new version needs a new download.
 5. Start Afterword as usual.
@@ -304,7 +305,7 @@ Each meeting has its own folder under `meetings`. To delete a meeting, use **Del
 | Remote people's words also appear under your name | The microphone is picking up the laptop speakers. The app removes most of this, but a headset avoids it. |
 | One person shows up as two or three voices | Click **Accept all suggestions** if the extra voices are flagged "Sounds like …?". Otherwise click **Same person as…** on one of them, or click **Process again** and enter the number of speakers. |
 | "Processing failed" | The recording is kept. Click the meeting in the list to try again. |
-| **Check for updates** says it could not reach GitHub, or the download stopped | Check the internet connection. On an office network, ask IT to allow `api.github.com`, `github.com` and `release-assets.githubusercontent.com`. You can also update by hand from the [Releases page](https://github.com/jonathon-lee-dev/afterword/releases/latest) (see [Updating by hand](#updating-by-hand)). |
+| **Install update from file…** says the file is not an Afterword update, or does not match its checksum file | Ask for the zip again: it may have been cut short or changed on the way. Choose the `Afterword-<version>.zip` file itself, not a folder unzipped from it. |
 | An update did not work | Afterword put the version you had back, so it works as before. The message names a log file; send it to whoever supports the app. To update anyway, follow [Updating by hand](#updating-by-hand). |
 | A summary or word check says it could not reach the service | Check the internet connection. On an office network, ask IT to allow the service's address: `api.anthropic.com`, `api.openai.com` or `api.x.ai`. A meeting waiting for automatic work is tried again by itself. |
 | The service did not accept the key, or the credit balance is too low | Ask whoever manages your organisation's account with that service for a new key, or to add credit. Paste the new key in **Settings**. |
