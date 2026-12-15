@@ -47,7 +47,7 @@ CLIP_TOLERANCE_SECONDS = 0.1
 
 # During the meeting, a stretch is transcribed once this much has been scored
 # past the pause that closes it: later audio can then no longer extend it.
-_SETTLE_SECONDS = TURN_GAP_SECONDS + 0.5
+SETTLE_SECONDS = _SETTLE_SECONDS = TURN_GAP_SECONDS + 0.5
 
 # One-speaker tracks: a cut is looked for every this many seconds of audio...
 # (5 rather than 30 lets the live notes keep closer to the meeting, with the same

@@ -166,6 +166,11 @@ class SpeechPass:
             self._frames += 1
         self._scores.append(scores)
 
+    def speech_so_far(self) -> list[tuple[float, float]]:
+        """The stretches of speech in what has been scored so far, in seconds. The last may still grow."""
+        scores = np.concatenate(self._scores) if self._scores else np.zeros(0, dtype=np.float32)
+        return self._detector._stretches(scores, self._frames * SPEECH_HOP)
+
     def finish(self, samples: np.ndarray) -> list[tuple[float, float]]:
         """Score the rest of the track, given all of it, and return its stretches of speech in seconds."""
         if len(samples) < SPEECH_CONTEXT + SPEECH_HOP or self._frames * SPEECH_HOP > len(samples):

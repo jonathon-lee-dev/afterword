@@ -173,16 +173,33 @@ class SpeakerPrint:
     seconds: float  # how much audio it was made from
 
 
-def speaker_print(embedder, samples: np.ndarray, intervals: list[tuple[float, float]]) -> SpeakerPrint | None:
-    """One voiceprint from the chosen intervals of a track."""
-    chosen = choose_audio(intervals)
+def print_audio(intervals: list[tuple[float, float]]) -> tuple[tuple[int, int], ...]:
+    """The samples a speaker's voiceprint is made from (choose_audio), as (first, last) sample pairs: what
+    `speaker_print` cuts out of the track, and the key a print made earlier is kept under."""
+    return tuple((int(start * _SAMPLE_RATE), int(end * _SAMPLE_RATE)) for start, end in choose_audio(intervals))
+
+
+def speaker_print(
+    embedder, samples: np.ndarray, intervals: list[tuple[float, float]], made: dict | None = None
+) -> SpeakerPrint | None:
+    """One voiceprint from the chosen intervals of a track.
+
+    `made` holds voiceprints already made from exactly these samples of this track by this model, by
+    `print_audio`: the live worker makes them during the meeting (live.py). One found there is used as it is."""
+    chosen = print_audio(intervals)
     if not chosen:
         return None
-    audio = np.concatenate([samples[int(start * _SAMPLE_RATE) : int(end * _SAMPLE_RATE)] for start, end in chosen])
-    embedding = embedder.embed(audio)
+    inside = all(0 <= first <= last <= len(samples) for first, last in chosen)
+    embedding = made.get(chosen) if made is not None and inside else None
+    if embedding is not None:
+        length = sum(last - first for first, last in chosen)
+    else:
+        audio = np.concatenate([samples[first:last] for first, last in chosen])
+        length = len(audio)
+        embedding = embedder.embed(audio)
     if embedding is None:
         return None
-    return SpeakerPrint(embedding, round(len(audio) / _SAMPLE_RATE, 1))
+    return SpeakerPrint(embedding, round(length / _SAMPLE_RATE, 1))
 
 
 def check_segments(

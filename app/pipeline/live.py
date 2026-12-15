@@ -36,11 +36,11 @@ import numpy as np
 from app.store.paths import MODELS_DIR
 
 from . import live_wire, pieces
-from .align import assign_speakers, build_turns, coalesce_turns
+from .align import assign_speakers, build_turns, coalesce_turns, spoken_segments
 from .audio import MODEL_SAMPLE_RATE, RecordedTrack
 from .offline import block_network
 from .pieces import STRETCH_PADDING_SECONDS as STRETCH_PADDING
-from .voiceprints import MIN_CHECK_SECONDS
+from .voiceprints import MIN_CHECK_SECONDS, clean_intervals, print_audio
 from .transcribe import DEFAULT_ENGINE, PARAKEET_ENGINES
 from .types import Word
 from .run import _OWNER, MODES, Loaded, PipelineError, diarized_tracks, run
@@ -68,6 +68,15 @@ SECOND_PASS_AFTER_SECONDS = 0.0
 # For the second pass the sound is kept from the start of the meeting until it has caught up.
 # It is not started, or given up, when that would mean keeping more than this (about 115 MB).
 SECOND_PASS_KEEP_SECONDS = 1800.0
+
+# Each speaker's voiceprint is made during the meeting from the audio the pipeline would choose for it as things
+# stand (voiceprints.print_audio), looked at again each time this much more has been scored. Chosen a minute
+# before Stop, it was the same audio for all five speakers of the hour's test meeting (print_hits.py).
+PRINTS_EVERY_SECONDS = 30.0
+
+# Each speaker's voiceprint is made during the meeting from the audio the pipeline would choose for it as
+# things stand (voiceprints.print_audio), looked at again each time this much more has been scored. Chosen a
+# minute before Stop, it was the same audio for all five speakers of the hour's test meeting (print_hits.py). = 30.0
 
 # After the recording stops, the worker keeps its models in memory this long for
 # the app to say "finish the meeting". The app says it at once, or closes the
@@ -181,6 +190,10 @@ class SpeakersTrack:
         self._printed: set[tuple[float, float]] = set()
         self._speech = detector.new_pass() if detector is not None else None
         self._speech_changed = False
+        self.recorded = None  # the track as the file holds it (audio.RecordedTrack), set by follow
+        self.made_prints: dict = {}  # each speaker's voiceprint, by the samples it was made from (run.Loaded.made_prints)
+        self._prints_looked_at = 0.0
+        self._prints_to_make: list = []
 
     def receive(self, samples: np.ndarray) -> None:
         if self._speech is not None:
@@ -243,7 +256,37 @@ class SpeakersTrack:
                 else:
                     self._drop_unneeded()
                 return True
+        return self._make_a_print()
+
+    def _make_a_print(self) -> bool:
+        """Make one speaker's voiceprint from the audio the pipeline would choose for it now, when nothing else is
+        waiting. The pipeline uses it only if it chooses exactly the same samples, from this same copy of the
+        track, so the print is the one it would make itself (voiceprints.speaker_print)."""
+        if self.recorded is None or self._embedder is None or self._speech is None:
+            return False
+        if not self._prints_to_make and self._pass.scored_seconds - self._prints_looked_at >= PRINTS_EVERY_SECONDS:
+            self._prints_looked_at = self._pass.scored_seconds
+            self._prints_to_make = self._print_audio()
+        while self._prints_to_make:
+            chosen = self._prints_to_make.pop(0)
+            if chosen in self.made_prints:
+                continue
+            parts = [self.recorded.samples_between(first, last) for first, last in chosen]
+            if any(part is None for part in parts):
+                continue
+            vector = self._embedder.embed(np.concatenate(parts))
+            if vector is not None:
+                self.made_prints[chosen] = vector
+            return True
         return False
+
+    def _print_audio(self) -> list:
+        """The audio each speaker's voiceprint would be made from now, among the segments that can no longer change."""
+        settled = min(self._pass.scored_seconds, self._speech.scored_seconds) - pieces.SETTLE_SECONDS
+        segments = [s for s in self._segments_from_logits(self._view()).full if s.end <= settled]
+        usable = spoken_segments(segments, self._speech.speech_so_far())
+        wanted = [print_audio(clean_intervals(usable, label)) for label in sorted({s.speaker for s in usable})]
+        return [chosen for chosen in wanted if chosen and chosen not in self.made_prints]
 
     @property
     def _keeps_the_start(self) -> bool:
@@ -453,6 +496,12 @@ def follow(
     }
     # Every track as the file holds it, so the pipeline need not read the files again after Stop.
     loaded.recorded = {name: RecordedTrack(rates[name]) for name in names}
+    # A track that separates speakers makes their voiceprints during the meeting from this copy.
+    loaded.made_prints = {}
+    for name, track in tracks.items():
+        if hasattr(track, "made_prints"):
+            track.recorded = loaded.recorded[name]
+            loaded.made_prints[name] = track.made_prints
     report(
         stage="ready",
         tracks={name: type(track).__name__ for name, track in tracks.items()},

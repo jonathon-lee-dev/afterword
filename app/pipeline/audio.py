@@ -1,6 +1,7 @@
 """Read one recorded track as 16 kHz mono, the form both models expect."""
 
 import os
+from bisect import bisect_right
 import tempfile
 import threading
 from collections import deque
@@ -201,6 +202,8 @@ class RecordedTrack:
         self.frames = 0  # at the track's own rate
         self._resampler = soxr.ResampleStream(rate, MODEL_SAMPLE_RATE, 1, dtype="float32", quality="VHQ")
         self._parts: list = []  # arrays of samples, or a number of zeros
+        self._starts: list[int] = []  # where each part begins in the track, in samples
+        self.size = 0  # samples given out by the resampler so far
         self._kept = 0  # samples kept in arrays
         self._max_kept = int(max_seconds * MODEL_SAMPLE_RATE)
         self._peak = 0.0
@@ -227,14 +230,39 @@ class RecordedTrack:
         if not len(out):
             return
         if out.any():
+            self._starts.append(self.size)
             self._parts.append(out)
             self._kept += len(out)
             if self._kept > self._max_kept:
-                self.too_long, self._parts = True, []
+                self.too_long, self._parts, self._starts = True, [], []
         elif self._parts and isinstance(self._parts[-1], int):
             self._parts[-1] += len(out)
         else:
+            self._starts.append(self.size)
             self._parts.append(len(out))
+        self.size += len(out)
+
+    def samples_between(self, first: int, last: int) -> np.ndarray | None:
+        """Samples `first` to `last` of the track so far (as `track()` will hold them), or None if they are not
+        all here yet (the resampler holds back the last few) or the copy grew too long to keep."""
+        if self.too_long or first < 0 or last > self.size or last < first:
+            return None
+        if not self._heard:
+            return np.zeros(last - first, dtype=np.float32)
+        out = []
+        index = max(bisect_right(self._starts, first) - 1, 0)
+        position = first
+        while position < last:
+            start, part = self._starts[index], self._parts[index]
+            length = part if isinstance(part, int) else len(part)
+            end = min(start + length, last)
+            if isinstance(part, int):
+                out.append(np.zeros(end - position, dtype=np.float32))
+            else:
+                out.append(part[position - start : end - start])
+            position = end
+            index += 1
+        return np.concatenate(out) if out else np.zeros(0, dtype=np.float32)
 
     def track(self, name: str) -> Track | None:
         """The finished track, or None if it grew too long to keep. Call once, after the last block."""
