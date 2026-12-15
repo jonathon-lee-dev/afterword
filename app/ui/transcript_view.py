@@ -609,6 +609,7 @@ class ClipPlayer:
 class TranscriptView(QWidget):
     reprocess_requested = Signal(str)  # meeting folder
     teams_names_requested = Signal(str)  # meeting folder: ask Teams' transcript who the remote voices are
+    flags_changed = Signal(int)  # how many lines are flagged for checking, each time the transcript is drawn
 
     def __init__(self, db: Database, parent: QWidget | None = None, ai_service: AIService | None = None):
         super().__init__(parent)
@@ -681,6 +682,7 @@ class TranscriptView(QWidget):
         # Kept apart, each fits on one row at the window's usual size, with nothing left over on a row of its own.
         # None is a thin dividing line; "push" sends what follows to the right-hand edge.
         self._buttons: dict[str, QPushButton] = {}
+        self._window_heading = False  # set by use_window_heading()
         self._title = QLabel()
         self._title.setProperty("role", "title")
         self._kind = QLabel()
@@ -691,6 +693,7 @@ class TranscriptView(QWidget):
         heading_row.setSpacing(10)
         heading_row.addWidget(self._title)
         heading_row.addWidget(self._kind)
+        self._heading = heading
         meeting_tools = (
             "push",
             ("undo", "Undo", self.undo, None),
@@ -965,6 +968,20 @@ class TranscriptView(QWidget):
 
     # Loading and drawing
 
+    def use_window_heading(self) -> QWidget:
+        """In the main window the meeting's name and its Summary tab are in the heading over the view
+        (meeting_header.py): drop this view's own name and its Summary button, which would repeat them.
+        Returns the bar of what acts on the whole meeting (Undo, Process again, Check words, Copy or
+        export), for the heading's row of tabs, where it saves the transcript a bar's height."""
+        self._window_heading = True
+        self._heading.hide()
+        self._buttons["summary"].hide()
+        bar = self._bars[0]
+        self._bars = self._bars[1:]  # no longer this view's to fit (_fit_stack)
+        bar.setObjectName("meeting_tools")
+        bar.layout().setContentsMargins(0, 0, 0, 6)
+        return bar
+
     @property
     def transcript(self) -> MeetingTranscript | None:
         return self._transcript
@@ -1090,6 +1107,7 @@ class TranscriptView(QWidget):
         )
         self._draw_naming(names, colours)
         self._update_buttons()
+        self.flags_changed.emit(flagged)
         # Longer names or times may need more width beside the naming panel, and the bars may wrap differently
         # with their buttons shown or hidden.
         self._arrange()
@@ -1221,7 +1239,7 @@ class TranscriptView(QWidget):
         self._buttons["split"].setEnabled(has_row and len(transcript.turns[row]["text"].split()) > 1)
         for key in ("again", "summary", "export"):
             self._buttons[key].setEnabled(transcript is not None)
-        self._buttons["summary"].setVisible(self._ai is not None and summary.is_on(self._db))
+        self._buttons["summary"].setVisible(self._ai is not None and summary.is_on(self._db) and not self._window_heading)
         words = self._buttons["words"]
         words.setVisible(self._ai is not None and corrections.is_on(self._db))
         checking = transcript is not None and self._ai is not None and self._ai.busy(WORDS, str(transcript.folder))
