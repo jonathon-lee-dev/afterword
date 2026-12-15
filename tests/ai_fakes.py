@@ -25,9 +25,12 @@ class _Stream:
 class FakeClaude:
     """Stands in for anthropic.Anthropic: records each request and answers with `answer`, or raises `error`."""
 
-    def __init__(self, answer="An answer.", stop_reason="end_turn", error=None, models=("claude-sonnet-5-5", "claude-haiku-5-5")):
+    def __init__(self, answer="An answer.", stop_reason="end_turn", error=None, models=("claude-sonnet-5-5", "claude-haiku-5-5"),
+                 usage=(1200, 300, 0, 0)):
+        """`usage`: (input, output, cache written, cache read) tokens, as Claude counts them; None for no count."""
         self.requests = []
         self.answer, self.stop_reason, self.error, self._models = answer, stop_reason, error, models
+        self.usage = usage
         self.beta = SimpleNamespace(messages=SimpleNamespace(stream=lambda **request: _Stream(self, request)))
         self.models = SimpleNamespace(retrieve=self._retrieve, list=self._list)
 
@@ -36,7 +39,11 @@ class FakeClaude:
         if self.error:
             raise self.error
         content = [SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=self.answer)]
-        message = SimpleNamespace(stop_reason=self.stop_reason, content=content)
+        usage = None
+        if self.usage is not None:
+            names = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+            usage = SimpleNamespace(**dict(zip(names, self.usage)))
+        message = SimpleNamespace(stop_reason=self.stop_reason, content=content, usage=usage)
         return SimpleNamespace(get_final_message=lambda: message)
 
     def _retrieve(self, model):
@@ -54,9 +61,11 @@ class FakeOpenAI:
     """Stands in for openai.OpenAI (any OpenAI-compatible service)."""
 
     def __init__(self, answer="An answer.", finish_reason="stop", error=None, refusal=None,
-                 models=("gpt-6.1-terra", "text-embedding-3-large", "gpt-6-luna", "whisper-1")):
+                 models=("gpt-6.1-terra", "text-embedding-3-large", "gpt-6-luna", "whisper-1"), usage=(1500, 400)):
+        """`usage`: (prompt, completion) tokens, as OpenAI counts them; None for a service that gives no count."""
         self.requests = []
         self.answer, self.finish_reason, self.error, self.refusal, self._models = answer, finish_reason, error, refusal, models
+        self.usage = usage
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
         self.models = SimpleNamespace(retrieve=self._retrieve, list=self._list)
 
@@ -65,7 +74,8 @@ class FakeOpenAI:
         if self.error:
             raise self.error
         message = SimpleNamespace(content=self.answer, refusal=self.refusal)
-        return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=self.finish_reason)])
+        usage = None if self.usage is None else SimpleNamespace(prompt_tokens=self.usage[0], completion_tokens=self.usage[1])
+        return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=self.finish_reason)], usage=usage)
 
     def _retrieve(self, model):
         self.requests.append({"retrieve": model})
