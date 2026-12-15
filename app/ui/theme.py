@@ -19,6 +19,7 @@ from app.store.paths import FONTS_DIR
 
 THEME_SETTING = "theme"
 DARK, LIGHT = "dark", "light"
+SYSTEM = "system"  # stored in THEME_SETTING: the look follows Windows' own setting, as it does until one is picked
 FONT_FAMILY = "Inter"  # the files are in app/assets/fonts, under the SIL Open Font License
 MONO_FAMILY = "JetBrains Mono"  # likewise; for the clock and the times
 FONT_POINTS = 9.75  # 13 pixels on a screen at normal scaling
@@ -242,6 +243,11 @@ def system_theme() -> str:
     """What the computer itself is set to; dark when it does not say."""
     scheme = QGuiApplication.styleHints().colorScheme()
     return LIGHT if scheme == Qt.ColorScheme.Light else DARK
+
+
+def chosen_look(setting: str | None) -> str:
+    """The look to use for what is stored in THEME_SETTING: LIGHT or DARK, or Windows' own for SYSTEM or nothing."""
+    return setting if setting in (LIGHT, DARK) else system_theme()
 
 
 def mono(points: float, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:

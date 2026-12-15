@@ -16,16 +16,26 @@ import json
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QPen
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QTextBrowser, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QTextBrowser,
+    QVBoxLayout,
+    QWidget,
+)
 
 from app.pipeline.pieces import DRAFT_FILE, load_draft
 from app.store.paths import LIVE_DIR, MEETING_JSON
 
 from . import theme
 from .process_dialog import length_text
-from .processing import STEPS, TRACK_NAMES, Steps, draft_lines, estimate_text, recording_seconds
+from .processing import STEPS, TRACK_NAMES, Steps, draft_lines, estimate_text, last_error, recording_seconds
 from .transcript_view import meeting_title
 from .widgets import BusyBar, FlowLayout
 
@@ -42,7 +52,7 @@ STATES = {
     "server-wait": (
         "Waiting for the processing server",
         "The processing server cannot be reached just now. The recording is kept on this laptop, and is sent "
-        "as soon as the server answers again. Click the meeting in the list to try now.",
+        "as soon as the server answers again.",
     ),
     "waiting": (
         "Waiting to be processed",
@@ -51,8 +61,27 @@ STATES = {
     ),
     "failed": (
         "Processing failed",
-        "The recording is kept. Click the meeting in the list to try again.",
+        "The recording is kept, so you can try again.",
     ),
+    "recorded": (
+        "Not processed yet",
+        "This recording has no transcript yet. The recording is kept until you process it.",
+    ),
+    "interrupted": (
+        "Interrupted",
+        "Afterword closed before this meeting was finished. The recording is kept, so you can process it now.",
+    ),
+}
+
+# The page's button in each state: its words. Clicking it emits `action` with the state, and the
+# main window does what the words say (asking first before it stops a meeting being processed).
+ACTIONS = {
+    "processing": "Stop processing",
+    "waiting": "Remove from the queue",
+    "server-wait": "Try now",
+    "failed": "Try again",
+    "recorded": "Process…",
+    "interrupted": "Process…",
 }
 
 
@@ -195,7 +224,10 @@ class StepList(QWidget):
 
 
 class PendingView(QWidget):
-    """A meeting still on its way to a transcript: its title, where it has got to, and how long it may take."""
+    """A meeting still on its way to a transcript: its title, where it has got to, and how long it may take.
+    `action` carries the meeting's folder and the page's state when its button is clicked (ACTIONS)."""
+
+    action = Signal(str, str)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -223,23 +255,32 @@ class PendingView(QWidget):
         self.heading = QLabel()
         self.heading.setProperty("role", "strong")
         self.explanation = QLabel()
+        # Why processing failed, in the words kept with the meeting (processing.last_error).
+        self.reason = QLabel()
+        self.reason.setProperty("role", "warn")
+        self.reason.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.reason.hide()
         self.steps = StepList()
         self._steps: Steps | None = None
         self.timing = QLabel()
         self.timing.setProperty("role", "small")
+        self.button = QPushButton()
+        self.button.clicked.connect(self._act)
         card = QFrame()
         card.setObjectName("card")
         card.setMaximumWidth(_CARD_WIDTH)
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(18, 16, 18, 16)
         card_layout.setSpacing(10)
-        for label in (self.heading, self.explanation, self.timing):
+        for label in (self.heading, self.explanation, self.reason, self.timing):
             label.setWordWrap(True)
         card_layout.addWidget(self.heading)
         card_layout.addWidget(self.explanation)
+        card_layout.addWidget(self.reason)
         card_layout.addSpacing(4)
         card_layout.addWidget(self.steps)
         card_layout.addWidget(self.timing)
+        card_layout.addWidget(self.button, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.draft_heading = QLabel("So far")
         self.draft_heading.setProperty("role", "strong")
@@ -276,8 +317,12 @@ class PendingView(QWidget):
     def folder(self) -> str | None:
         return self._folder
 
+    @property
+    def state(self) -> str:
+        return self._state
+
     def open(self, folder: str, state: str, began: float | None = None, steps: Steps | None = None) -> None:
-        """Show this meeting. `state` is "processing", "waiting" or "failed"; `began` is when processing started
+        """Show this meeting. `state` is one of STATES; `began` is when processing started
         (time.monotonic()), and `steps` how far it has got (processing.Steps), both only while it is processing."""
         self._folder = folder
         path = Path(folder)
@@ -302,6 +347,13 @@ class PendingView(QWidget):
         heading, explanation = STATES.get(state, STATES["waiting"])
         self.heading.setText(heading)
         self.explanation.setText(explanation)
+        reason = last_error(self._folder) if state == "failed" and self._folder else ""
+        self.reason.setText(reason)
+        self.reason.setVisible(bool(reason))
+        words = ACTIONS.get(state, "")
+        self.button.setText(words)
+        self.button.setVisible(bool(words))
+        theme.restyle(self.button, kind="primary" if state in ("failed", "server-wait", "recorded", "interrupted") else "")
         self.steps.setVisible(self._steps is not None)
         self.show_steps()
         if self._began is not None:
@@ -309,6 +361,10 @@ class PendingView(QWidget):
         else:
             self._timer.stop()
         self._tick()
+
+    def _act(self) -> None:
+        if self._folder:
+            self.action.emit(self._folder, self._state)
 
     def show_steps(self) -> None:
         """Bring the checklist up to date with the processing's latest report."""
@@ -343,7 +399,7 @@ class PendingView(QWidget):
         if self._began is not None:
             seconds = int(time.monotonic() - self._began)
             text = f"{length}Working for {seconds // 60} min {seconds % 60:02d} s; expect {estimate_text(self._seconds)} in total."
-        elif self._state == "failed":
+        elif self._state in ("failed", "recorded", "interrupted"):
             text = length.strip()
         else:
             text = f"{length}Processing it takes {estimate_text(self._seconds)}."

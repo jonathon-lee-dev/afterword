@@ -244,6 +244,85 @@ def test_a_processed_meeting_has_no_badge_and_the_list_draws_in_both_looks(windo
     window.hide()
 
 
+def test_the_kind_filters_say_so_even_with_the_calendar_hidden_and_clear_with_a_click(window, tmp_path, qapp):
+    _add(window, tmp_path, "2026-12-11T14:33:00+11:00")
+    window.refresh_meetings()
+    window.resize(900, 600)  # too narrow for the calendar's column, which holds the boxes
+    window.show()
+    qapp.processEvents()
+    assert window._calendar_pane.isHidden() and window._filtered.isHidden()
+    window._calendar_pane.kinds["board-room"].setChecked(False)
+    assert _rows(window) == [] and not window._no_match.isHidden()
+    assert not window._filtered.isHidden()  # something on screen says why, and clears it
+    window._filtered.click()
+    assert not window._calendar_pane.filtering() and window._filtered.isHidden()
+    assert len(_rows(window)) == 2
+    window._calendar_pane.attention.setChecked(True)
+    assert not window._filtered.isHidden()
+    window._filtered.click()
+    assert not window._calendar_pane.attention.isChecked()
+    window.hide()
+
+
+def test_the_list_keeps_its_place_when_it_is_built_again_and_a_month_opened(window, tmp_path, qapp):
+    for month in range(1, 12):
+        for day in (3, 10, 17):
+            _add(window, tmp_path, f"2026-{month:02d}-{day:02d}T10:00:00+11:00")
+    window.refresh_meetings()
+    window.resize(900, 500)
+    window.show()
+    qapp.processEvents()
+    bar = window._list.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    place = bar.value()
+    assert place > 0
+    window.refresh_meetings()  # as a background refresh does
+    assert bar.value() == place
+
+    # Opening a folded month low in the list leaves the list where it was, with the month in view.
+    heading = next(i for i in range(window._list.count()) if (window._list.item(i).data(_HEADING) or ("",))[0] == "January 2026")
+    window._meeting_clicked(window._list.item(heading))
+    opened = next(i for i in range(window._list.count()) if (window._list.item(i).data(_HEADING) or ("",))[0] == "January 2026")
+    assert window._list.item(opened).data(_HEADING)[2]  # open now
+    assert bar.value() >= place  # not back at the top
+    assert window._list.viewport().rect().intersects(window._list.visualItemRect(window._list.item(opened)))
+    window.hide()
+
+
+def test_the_arrow_keys_show_a_meeting_and_enter_opens_it(window, tmp_path, qapp, monkeypatch):
+    from PySide6.QtTest import QTest
+
+    first = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", status="recorded")
+    second = _add(window, tmp_path, "2026-12-10T14:33:00+11:00")
+    (tmp_path / "data" / "meetings" / "2026-12-10T143300" / "transcript.json").write_text(
+        json.dumps({"turns": [], "speakers": []}), encoding="utf-8")
+    window.refresh_meetings()
+    monkeypatch.setattr(main_module, "ask_to_process", lambda *a, **k: pytest.fail("the arrow keys ask nothing"))
+    window.resize(900, 600)
+    window.show()
+    window._list.setFocus()
+    qapp.processEvents()
+
+    window._list.setCurrentRow(0)  # the group's heading
+    QTest.keyClick(window._list, Qt.Key.Key_Down)  # the meeting not processed yet: its own page
+    assert window._stack.currentWidget() is window.pending_view and window._selected_id == first
+    assert window.pending_view.heading.text() == "Not processed yet" and window.pending_view.button.text() == "Process…"
+    QTest.keyClick(window._list, Qt.Key.Key_Down)  # a processed one: its preview
+    assert window._stack.currentWidget() is window.meeting_preview and window._selected_id == second
+
+    window._open_current()  # Enter (a shortcut on the list)
+    assert window._stack.currentWidget() is window.transcript_view
+
+    asked = []
+    monkeypatch.setattr(main_module, "ask_to_process", lambda *a, **k: (asked.append(k), (False, ""))[1])
+    window.show_record()
+    window._list.setCurrentItem(next(window._list.item(i) for i in range(window._list.count())
+                                     if window._list.item(i).data(Qt.ItemDataRole.UserRole) == first))
+    window._open_current()  # Enter, as a click: asks whether to process it
+    assert len(asked) == 1
+    window.hide()
+
+
 def test_a_heading_cannot_be_deleted_or_given_a_menu(window, tmp_path, monkeypatch):
     _add(window, tmp_path, "2026-12-11T14:33:00+11:00")
     window.refresh_meetings()

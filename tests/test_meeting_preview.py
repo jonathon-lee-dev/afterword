@@ -309,13 +309,54 @@ def test_meetings_goes_to_new_recording_when_the_meeting_has_gone(window, tmp_pa
     assert window._stack.currentWidget() is window.record_view
 
 
-def test_the_rails_look_button_switches_the_look(window, qapp):
+def test_the_rails_look_button_offers_light_dark_and_matching_windows(window, qapp, monkeypatch):
+    from app.ui import main_window as main_module
     from app.ui import theme
 
     window.set_theme(theme.DARK)
-    window._rail.look.click()
+    offered = []
 
-    assert window.db.get_setting(theme.THEME_SETTING) == theme.LIGHT and window._rail.look.text() == "Dark"
+    def pick(words):
+        def choose(menu, position):
+            offered.append([(action.text(), action.isChecked()) for action in menu.actions()])
+            next(action for action in menu.actions() if action.text() == words).trigger()
+        return choose
+
+    monkeypatch.setattr(main_module, "show_menu", pick("Light"))
+    window._rail.look.click()
+    assert offered[-1] == [("Match Windows", False), ("Light", False), ("Dark", True)]
+    assert window.db.get_setting(theme.THEME_SETTING) == theme.LIGHT and theme.current() == theme.LIGHT
+    assert window._rail.look.accessibleName() == "Look: light"
+
+    # Matching Windows again: the look follows it, also when Windows is switched while the app runs.
+    monkeypatch.setattr(theme, "system_theme", lambda: theme.DARK)
+    monkeypatch.setattr(main_module, "show_menu", pick("Match Windows"))
+    window._rail.look.click()
+    assert window.db.get_setting(theme.THEME_SETTING) == theme.SYSTEM and theme.current() == theme.DARK
+    assert window._rail.look.accessibleName() == "Look: dark, matching Windows"
+    monkeypatch.setattr(theme, "system_theme", lambda: theme.LIGHT)
+    window._windows_look_changed()
+    assert theme.current() == theme.LIGHT
+
+    window.set_theme(theme.DARK)  # picked here: a change in Windows no longer moves it
+    window._windows_look_changed()
+    assert theme.current() == theme.DARK
+
+
+def test_a_meeting_whose_processing_again_failed_says_why_with_try_again(window, tmp_path, monkeypatch):
+    meeting_id, folder = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", status="failed", last_error="No recording found.")
+    window._meeting_clicked(_item(window, meeting_id))
+    preview = window.meeting_preview
+    assert window._stack.currentWidget() is preview and not preview._failure_box.isHidden()
+    assert preview.failure.text() == "Processing it again failed. No recording found."
+    sent = []
+    monkeypatch.setattr(window, "process", sent.append)
+    preview.try_again_button.click()
+    assert sent == [folder]
+
+    done_id, _ = _add(window, tmp_path, "2026-12-10T14:33:00+11:00")
+    window._meeting_clicked(_item(window, done_id))
+    assert preview._failure_box.isHidden()
 
 
 def test_the_preview_draws_in_both_looks(window, tmp_path, qapp):

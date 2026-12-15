@@ -41,7 +41,9 @@ def _message(icon: QMessageBox.Icon, default_buttons: QMessageBox.StandardButton
         if defaultButton != QMessageBox.StandardButton.NoButton:
             box.setDefaultButton(defaultButton)
         box.exec()
-        return box.standardButton(box.clickedButton()) if box.clickedButton() else QMessageBox.StandardButton.NoButton
+        answer = box.standardButton(box.clickedButton()) if box.clickedButton() else QMessageBox.StandardButton.NoButton
+        box.deleteLater()  # one is made for each message: none is kept with the window it belongs to
+        return answer
 
     return staticmethod(show)
 

@@ -68,7 +68,7 @@ class Tray(QObject):
         self.icon = QSystemTrayIcon(self._icons[IDLE], self)
         self.menu = QMenu()
         self.menu.addAction("Open Afterword").triggered.connect(self.open_requested)
-        self.record_action = self.menu.addAction("Start recording…")
+        self.record_action = self.menu.addAction("Start recording")  # it starts at once: nothing more is asked
         self.record_action.triggered.connect(self.record_requested)
         self.menu.addSeparator()
         self.menu.addAction("Quit Afterword").triggered.connect(self.quit_requested)
@@ -105,7 +105,7 @@ class Tray(QObject):
         self.state = state
         self.icon.setIcon(self._icons[state])
         self.icon.setToolTip(TOOLTIPS[state])
-        self.record_action.setText("Stop recording" if state == RECORDING else "Start recording…")
+        self.record_action.setText("Stop recording" if state == RECORDING else "Start recording")
 
     def notify(self, title: str, text: str) -> None:
         self.icon.showMessage(title, text, self._icons[IDLE], NOTICE_MS)

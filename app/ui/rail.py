@@ -48,7 +48,7 @@ class Rail(QFrame):
             button.setCheckable(True)
             pages.addButton(button)
         self.meetings.setChecked(True)
-        self.look = self._button("Dark", "")  # named after the look it switches to: see restyle()
+        self.look = self._button("Look", "")  # opens Match Windows, Light and Dark: see restyle()
         self.settings = self._button("Settings", "Microphones, the AI service, Microsoft 365 and updates")
 
         layout.addWidget(self.mark, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -92,17 +92,18 @@ class Rail(QFrame):
     def compact(self) -> bool:
         return self._compact
 
-    def restyle(self) -> None:
-        """Pictures in the look's colours; the look button offers the other look."""
+    def restyle(self, choice: str | None = None) -> None:
+        """Pictures in the look's colours. The look button shows the look in use, and says what was
+        chosen: theme.LIGHT, theme.DARK, or theme.SYSTEM (or None) to match Windows."""
         self.setStyleSheet(_QSS.substitute(theme.tokens()))
         self.meetings.setIcon(theme.icon("calendar", "ink_2", checked="accent_ink", size=18))
         self.people.setIcon(theme.icon("user", "ink_2", checked="accent_ink", size=18))
         self.settings.setIcon(theme.icon("settings", "ink_2", size=18))
-        other = theme.LIGHT if theme.current() == theme.DARK else theme.DARK
-        words = "Light" if other == theme.LIGHT else "Dark"
-        self.look.setText(words)
-        self.look.setAccessibleName(f"Use the {words.lower()} look")
-        self.look.setToolTip(f"Use the {words.lower()} look")
-        self.look.setIcon(theme.icon("sun" if other == theme.LIGHT else "moon", "ink_2", size=18))
+        now = "light" if theme.current() == theme.LIGHT else "dark"
+        said = f"Look: {now}" + ("" if choice in (theme.LIGHT, theme.DARK) else ", matching Windows")
+        self.look.setText("Look")
+        self.look.setAccessibleName(said)
+        self.look.setToolTip(f"{said}. Click to choose light, dark, or to match Windows.")
+        self.look.setIcon(theme.icon("sun" if now == "light" else "moon", "ink_2", size=18))
         for button in self._buttons():
             button.setIconSize(QSize(18, 18))
