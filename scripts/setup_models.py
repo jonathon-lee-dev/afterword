@@ -1,6 +1,6 @@
 """Download the models into models/. This is the only step that needs internet.
 
-    python scripts/setup_models.py [--whisper]
+    python scripts/setup_models.py [--whisper] [--cohere]
 
 The speech models and the Nemotron speaker-separation model download freely.
 The pyannote speaker-separation model, which also makes the voiceprints, is gated on
@@ -29,6 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.store.paths import (  # noqa: E402
+    COHERE_DIR,
     DIARIZATION_DIR,
     MODELS_DIR,
     NEMOTRON_DIR,
@@ -44,10 +45,25 @@ HASHES_FILE = Path(__file__).with_name("model_hashes.json")
 NEMOTRON_REVISION = "52a432672732425e4c19765b9fec9b5810e6f4ba"
 DIARIZATION_REVISION = "3533c8cf8e369892e6b79ff1bf80f7b0286a54ee"
 WHISPER_REVISION = "edaa852ec7e145841d8ffdb056a99866b5f0a478"
+COHERE_REVISION = "e7a14c47621a0b2f905fe22e42f601ac0e218201"
 
 # The folders under models/ whose files are checked. Files made on this computer from a model
 # (app/pipeline/onnx_models.py) and Hugging Face's download notes are not models.
-MODEL_FOLDERS = (PARAKEET_DIR, SILERO_VAD_DIR, NEMOTRON_DIR, DIARIZATION_DIR, WHISPER_DIR)
+MODEL_FOLDERS = (PARAKEET_DIR, SILERO_VAD_DIR, NEMOTRON_DIR, DIARIZATION_DIR, WHISPER_DIR, COHERE_DIR)
+
+# The processing server's speech engine (AFTERWORD_SERVER_ENGINE=cohere). Only the files transformers
+# loads: the repository's fp8 scales are for vLLM, its README and pictures for people.
+COHERE_REPO = "CohereLabs/cohere-transcribe-2.0"
+COHERE_FILES = (
+    "chat_template.jinja",
+    "config.json",
+    "generation_config.json",
+    "model.safetensors",
+    "processor_config.json",
+    "special_tokens_map.json",
+    "tokenizer.json",
+    "tokenizer_config.json",
+)
 MADE_HERE = ("segmentation/model.onnx", "embedding/backbone.onnx", "embedding/head.npz")
 
 NEMOTRON_REPO = "nvidia/Nemotron-3-Diarization"
@@ -221,10 +237,22 @@ def download_whisper_model() -> None:
     download_model("large-v3", output_dir=str(target), revision=WHISPER_REVISION)
 
 
+def download_cohere_model() -> None:
+    """The processing server's speech engine. Free to download (Apache 2.0), no account needed."""
+    from huggingface_hub import snapshot_download
+
+    target = MODELS_DIR / COHERE_DIR
+    print(f"Server speech model (Cohere Transcribe 2, about 4.3 GB) -> {target}", flush=True)
+    snapshot_download(COHERE_REPO, revision=COHERE_REVISION, local_dir=target, allow_patterns=list(COHERE_FILES))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Download the models into models/.")
     parser.add_argument(
         "--whisper", action="store_true", help="also download Whisper large-v3, the comparison speech engine"
+    )
+    parser.add_argument(
+        "--cohere", action="store_true", help="also download Cohere Transcribe 2, the processing server's speech engine"
     )
     parser.add_argument(
         "--record-hashes", action="store_true", help="write model_hashes.json from the models here (after updating a model on purpose)"
@@ -244,6 +272,8 @@ def main() -> int:
     speech_ok = fetched(download_speech_models, PARAKEET_DIR, SILERO_VAD_DIR)
     if args.whisper:
         speech_ok &= fetched(download_whisper_model, WHISPER_DIR)
+    if args.cohere:
+        speech_ok &= fetched(download_cohere_model, COHERE_DIR)
     fetched(download_nemotron_model, NEMOTRON_DIR)  # optional: without it, speaker separation runs after the meeting
     ok = fetched(download_diarization_model, DIARIZATION_DIR, made_here=True)
     if ok:

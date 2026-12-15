@@ -313,6 +313,8 @@ class JobStore:
             "--models",
             str(self.config.models_dir),
         ]
+        if self.config.engine:
+            command += ["--engine", self.config.engine]
         environment = dict(os.environ, PYTHONUTF8="1", HF_HUB_OFFLINE="1")
         started = time.monotonic()
         with open(folder / "stderr.txt", "wb") as stderr:

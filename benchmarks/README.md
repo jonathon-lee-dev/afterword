@@ -112,6 +112,8 @@ Synthetic Teams call, 2.1 minutes (123.2 s), two tracks: Alex on the microphone,
 | 2026-12-14 | The same live work, draft included, finished by a new program | 0.2.18 | `draft-transcript-at-stop` | Parakeet v2 | 25.8 | 0.209 | 14.3 | 1.8 | 9.0 |  | 3.95 | 0.0 | 0.0 | 1.76 | `2026-12-14-01-teams-call-the-same-live-work-draft-included-finished-by-a-new-program` |
 | 2026-12-14 | Meeting finished by its live worker, second speaker pass made during the meeting | 0.2.18 | `second-pass-during-meeting` | Parakeet v2 | 3.8 | 0.031 | 0.6 | 1.5 | 0.8 | 3.62 | 3.95 | 0.0 | 0.0 | 1.83 | `2026-12-14-01-teams-call-meeting-finished-by-its-live-worker-second-speaker-pass-made-during-the-meeting` |
 | 2026-12-14 | The same live work, second pass included, finished by a new program | 0.2.18 | `second-pass-during-meeting` | Parakeet v2 | 13.3 | 0.108 | 7.7 | 1.2 | 3.7 |  | 3.95 | 0.0 | 0.0 | 1.83 | `2026-12-14-01-teams-call-the-same-live-work-second-pass-included-finished-by-a-new-program` |
+| 2026-12-15 | Whole pipeline with parakeet as the speech engine, nothing done during the meeting (server engine check) | 0.2.40 | nvidia/Nemotron-3-Diarization | Parakeet v2 | 66.3 | 0.538 | 46.1 | 2.5 | 17.2 | 3.26 | 3.95 | 0.0 | 0.0 | 1.76 | `2026-12-15-01-teams-call-whole-pipeline-with-parakeet-as-the-speech-engine-nothing-done-during-the-meeting-server-engine-check` |
+| 2026-12-15 | Whole pipeline with cohere as the speech engine, nothing done during the meeting (server engine check) | 0.2.40 | nvidia/Nemotron-3-Diarization | cohere-transcribe-2.0 | 128.0 | 1.039 | 39.9 | 2.4 | 85.2 | 9.14 | 2.13 | 0.0 | 0.0 | 1.76 | `2026-12-15-01-teams-call-whole-pipeline-with-cohere-as-the-speech-engine-nothing-done-during-the-meeting-server-engine-check` |
 
 ### 01-teams-call-bleed-12db
 
@@ -184,6 +186,8 @@ Synthetic board-room meeting, 1.9 minutes (112.1 s), five voices on one micropho
 | 2026-12-14 | The same live work, draft included, finished by a new program | 0.2.18 | `draft-transcript-at-stop` | Parakeet v2 | 28.0 | 0.25 | 13.4 | 2.4 | 12.0 |  | 3.79 | 0.0 | 0.0 | 4.27 | `2026-12-14-02-board-room-the-same-live-work-draft-included-finished-by-a-new-program` |
 | 2026-12-14 | Meeting finished by its live worker, second speaker pass made during the meeting | 0.2.18 | `second-pass-during-meeting` | Parakeet v2 | 7.7 | 0.069 | 1.1 | 2.6 | 3.8 | 3.42 | 3.79 | 0.0 | 0.0 | 4.45 | `2026-12-14-02-board-room-meeting-finished-by-its-live-worker-second-speaker-pass-made-during-the-meeting` |
 | 2026-12-14 | The same live work, second pass included, finished by a new program | 0.2.18 | `second-pass-during-meeting` | Parakeet v2 | 16.8 | 0.15 | 8.0 | 2.1 | 6.5 |  | 3.79 | 0.0 | 0.0 | 4.45 | `2026-12-14-02-board-room-the-same-live-work-second-pass-included-finished-by-a-new-program` |
+| 2026-12-15 | Whole pipeline with parakeet as the speech engine, nothing done during the meeting (server engine check) | 0.2.40 | nvidia/Nemotron-3-Diarization | Parakeet v2 | 31.7 | 0.283 | 15.5 | 3.4 | 12.7 | 3.23 | 3.15 | 0.0 | 0.0 | 4.27 | `2026-12-15-02-board-room-whole-pipeline-with-parakeet-as-the-speech-engine-nothing-done-during-the-meeting-server-engine-check` |
+| 2026-12-15 | Whole pipeline with cohere as the speech engine, nothing done during the meeting (server engine check) | 0.2.40 | nvidia/Nemotron-3-Diarization | cohere-transcribe-2.0 | 180.0 | 1.605 | 25.2 | 4.9 | 149.8 | 9.09 | 2.84 | 0.0 | 0.0 | 4.27 | `2026-12-15-02-board-room-whole-pipeline-with-cohere-as-the-speech-engine-nothing-done-during-the-meeting-server-engine-check` |
 
 ### 02-board-room-count
 
@@ -1913,6 +1917,39 @@ print_hits.py: each speaker's voiceprint audio chosen from the segments known so
 - Note: Led to pull request 108 (worth it on long meetings); short meetings gain little, as every new turn changes each speaker's best audio.
 - Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
 
+### Live notes: quick phrase text against a rolling re-read, replayed before building either
+
+`2026-12-15-live-notes-quick-phrase-text-against-a-rolling-re-read-replayed-before-building-either` · 2026-12-15 · 01-teams-call, 02-board-room, real recording 15 Dec 2026
+
+live_sim.py (test-data/benchmark-runs/2026-12-15-real-recording-engines/scripts) plays each meeting in 0.1 s blocks through the app's SpeechPass and charges each engine call its real time on 3 threads (live.default_threads), one worker for both tracks. Quick: each phrase transcribed once after 0.25 s of silence, capped at 10 or 5 s, with or without 4 s of earlier audio. Rolling: the last up to 10 s read again every 1 or 2 s, a word fixed when two reads agree (LocalAgreement-2).
+
+- measure: per word: seconds from the end of the word to when it was first shown (median / p90 / max, worst track); engine work in seconds per second of audio on 3 threads; word errors of the live text
+- app final transcript word errors percent: 01-teams-call 4.3; 02-board-room 3.8; real recording 11.8
+- quick, Parakeet v2, phrases capped at 10 s: first shown seconds {"01-teams-call": [2.58, 6.88, 11.21], "02-board-room": [2.35, 6.67, 10.65], "real recording": [1.92, 5.14, 8.98]}; engine work {"01-teams-call": 0.129, "02-board-room": 0.113, "real recording": 0.099}; word errors percent {"01-teams-call": 5.5, "02-board-room": 13.2, "real recording": 20.0}
+- quick, Parakeet v2, phrases capped at 5 s: first shown seconds {"01-teams-call": [2.21, 4.52, 5.57], "02-board-room": [2.09, 4.18, 5.6], "real recording": [1.66, 3.81, 5.33]}; engine work {"01-teams-call": 0.14, "02-board-room": 0.108, "real recording": 0.098}; word errors percent {"01-teams-call": 6.7, "02-board-room": 5.7, "real recording": 21.4}
+- quick, Parakeet v2, 5 s cap, 4 s of earlier audio as context: first shown seconds {"01-teams-call": [2.61, 4.88, 5.88], "02-board-room": [2.36, 4.51, 5.95], "real recording": [1.96, 4.1, 5.71]}; engine work {"01-teams-call": 0.271, "02-board-room": 0.198, "real recording": 0.239}; word errors percent {"01-teams-call": 11.9, "02-board-room": 5.4, "real recording": 20.5}
+- quick, Parakeet v2 8-bit, 5 s cap, 4 s context: first shown seconds {"01-teams-call": [2.49, 4.68, 5.63], "02-board-room": [2.37, 4.48, 5.77], "real recording": [1.91, 4.28, 5.8]}; engine work {"01-teams-call": 0.224, "02-board-room": 0.187, "real recording": 0.222}; word errors percent {"01-teams-call": 8.5, "02-board-room": 4.7, "real recording": 20.9}
+- rolling, Parakeet v2, re-read every 1 s, up to 10 s: first shown seconds {"01-teams-call": [1.08, 2.21, 5.15], "02-board-room": [1.01, 1.89, 3.02], "real recording": [0.97, 1.74, 10.03]}; fixed seconds {"01-teams-call": [2.28, 4.49, 7.23], "02-board-room": [2.11, 3.38, 4.9], "real recording": [2.15, 3.88, 11.15]}; engine work {"01-teams-call": 0.699, "02-board-room": 0.57, "real recording": 0.624}; word errors percent {"01-teams-call": 4.9, "02-board-room": 6.0, "real recording": 17.3}
+- rolling, Parakeet v2, re-read every 2 s: first shown seconds {"01-teams-call": [1.94, 3.03, 4.16], "02-board-room": [1.79, 2.72, 10.55], "real recording": [1.49, 2.49, 9.71]}; fixed seconds {"01-teams-call": [4.04, 6.1, 10.66], "02-board-room": [4.29, 8.43, 10.55], "real recording": [4.02, 7.54, 10.18]}; engine work {"01-teams-call": 0.618, "02-board-room": 0.419, "real recording": 0.358}; word errors percent {"01-teams-call": 9.1, "02-board-room": 5.7, "real recording": 14.1}
+- rolling, Parakeet v2 8-bit, re-read every 1 s: first shown seconds {"01-teams-call": [0.91, 1.8, 5.14], "02-board-room": [0.71, 1.45, 4.25], "real recording": [0.78, 1.57, 8.32]}; fixed seconds {"01-teams-call": [1.98, 3.6, 6.19], "02-board-room": [1.89, 4.58, 9.66], "real recording": [1.98, 4.06, 9.47]}; engine work {"01-teams-call": 0.608, "02-board-room": 0.349, "real recording": 0.434}; word errors percent {"01-teams-call": 6.1, "02-board-room": 6.0, "real recording": 17.3}
+- Note: Quick with a 5 s cap: a word shows a median 1.7-2.2 s after it is said (worst 5.6 s), for 0.10-0.14 s of engine work per second of audio. Rolling every 1 s: 0.7-1.1 s, but 0.57-0.70 s of work per second (5-6x), which would starve the speaker pass on 3 threads.
+- Note: Live text is about twice as error-prone as the final transcript on real speech (17-21% against 11.8%), so it must be replaced when the stretch settles. Earlier audio as context did not help. Shared with the sessions working on branch live-words-first.
+
+### Whole pipeline on the real recording: Parakeet against Cohere Transcribe 2 (server engine)
+
+`2026-12-15-whole-pipeline-on-the-real-recording-parakeet-against-cohere-transcribe-2-server-engine` · 2026-12-15 · real recording 15 Dec 2026 (130 s, one speaker reading technical text, Jabra microphone, board-room mode)
+
+scripts/bench.py --no-live from the cohere-engine branch on fresh copies of the recording, one engine after the other; transcript.raw.json scored against the best-guess references, plus 18 hard terms
+
+- reference: best-guess references, not yet checked by the speaker (reference-draft.txt word for word, reference-clean.txt without stumbles)
+- word errors percent word for word: parakeet 14.1; cohere 10.5
+- word errors percent clean: parakeet 19.8; cohere 10.4
+- hard terms right of 18: parakeet 6; cohere 13
+- total x recording length: parakeet 0.38; cohere 0.57
+- speech to text minutes: parakeet 0.3; cohere 0.8
+- peak memory gb: parakeet 3.3; cohere 9.0
+- Note: Cohere: about half Parakeet's word errors and 13/18 hard terms against 6, at 0.57 x the recording length against 0.38 and 9.0 GB peak memory against 3.3. No vocabulary list in either run. References not yet checked by the speaker.
+
 ## Notes on runs
 
 - `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).
@@ -2038,6 +2075,10 @@ print_hits.py: each speaker's voiceprint audio chosen from the segments known so
 - `2026-12-14-02-board-room-the-same-live-work-second-pass-included-finished-by-a-new-program`: Code: local branch second-pass-during-meeting (worktree i1, on 17d8cb6), not committed. Processor cores busy with other programs: 3.5 before the recording, 0.6 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.17 that morning: 10.4 s after Stop. Here the second pass had reached 81.6 s of 108.8 at Stop; it could go no further during the meeting, as the first pass had not scored the end yet. The comparison for the kept worker: a copy of the recording and of the live work that worker saved, processed by `python -m app.pipeline`. From start to exit it took 18.0 s.
 - `2026-12-14-01-teams-call-meeting-finished-by-its-live-worker-second-speaker-pass-made-during-the-meeting`: Code: local branch second-pass-during-meeting (worktree i1, on 17d8cb6), not committed. Processor cores busy with other programs: 0.7 before the recording, 0.7 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.17 that morning: 5.6 s after Stop. The second pass had caught up at Stop. Recording played to the live worker at 1.0 x meeting speed. At Stop the worker was told, then asked to finish the meeting; it reported done 4.0 s after Stop and was gone 1.0 s later. Its speech-to-text and voiceprint models stay on the 3 processor threads they were loaded with.
 - `2026-12-14-01-teams-call-the-same-live-work-second-pass-included-finished-by-a-new-program`: Code: local branch second-pass-during-meeting (worktree i1, on 17d8cb6), not committed. Processor cores busy with other programs: 0.7 before the recording, 0.7 before the new program's run. transformers 5.27.0, PyTorch on the processor. Baseline, 0.2.17 that morning: 5.6 s after Stop. The second pass had caught up at Stop. The comparison for the kept worker: a copy of the recording and of the live work that worker saved, processed by `python -m app.pipeline`. From start to exit it took 14.7 s.
+- `2026-12-15-01-teams-call-whole-pipeline-with-parakeet-as-the-speech-engine-nothing-done-during-the-meeting-server-engine-check`: Run from the cohere-engine branch, one engine after the other on fresh copies, 15 Dec 2026. Cohere uses every core (the pipeline sets no thread limit).
+- `2026-12-15-02-board-room-whole-pipeline-with-parakeet-as-the-speech-engine-nothing-done-during-the-meeting-server-engine-check`: Run from the cohere-engine branch, one engine after the other on fresh copies, 15 Dec 2026. Cohere uses every core (the pipeline sets no thread limit).
+- `2026-12-15-01-teams-call-whole-pipeline-with-cohere-as-the-speech-engine-nothing-done-during-the-meeting-server-engine-check`: Run from the cohere-engine branch, one engine after the other on fresh copies, 15 Dec 2026. Cohere uses every core (the pipeline sets no thread limit).
+- `2026-12-15-02-board-room-whole-pipeline-with-cohere-as-the-speech-engine-nothing-done-during-the-meeting-server-engine-check`: Run from the cohere-engine branch, one engine after the other on fresh copies, 15 Dec 2026. Cohere uses every core (the pipeline sets no thread limit).
 
 ## Computers
 

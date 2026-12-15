@@ -35,6 +35,9 @@ def check_models(config: Config) -> bool:
     good = (config.models_dir / VOICEPRINT_MODEL_FILE).is_file()
     if not good:
         print(f"The voiceprint model is missing: {config.models_dir / VOICEPRINT_MODEL_FILE}", file=sys.stderr)
+    if config.engine == "cohere" and not (config.models_dir / setup_models.COHERE_DIR / "model.safetensors").is_file():
+        print("AFTERWORD_SERVER_ENGINE is cohere, but its model is missing. Run scripts/setup_models.py --cohere.", file=sys.stderr)
+        good = False
     for folder in setup_models.MODEL_FOLDERS:
         good = setup_models.verify(folder, delete=False) and good
     return good

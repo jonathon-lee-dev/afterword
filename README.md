@@ -41,7 +41,7 @@ You need [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and the libra
 
 ```
 uv sync
-uv run python scripts/setup_models.py           # add --whisper for the optional Whisper engine
+uv run python scripts/setup_models.py           # add --whisper for the optional Whisper engine, --cohere for the server's
 uv run python -m app.main                       # start the app
 uv run python scripts/run_tests.py              # run the tests, several files at once (two or three minutes)
 ```
