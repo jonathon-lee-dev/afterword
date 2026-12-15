@@ -63,6 +63,7 @@ Every test worth comparing against later goes in here, whatever it measured.
 | `owner-print-early` | A track holding one person (the owner's microphone in an online meeting) gets its voiceprint from that person's longest turns, after speech to text and bleed removal. It is now made as soon as the track's words are known (finished beside the speaker step), beside the rest, and used after bleed removal when the turns choose exactly the same audio; otherwise it is made again as before. | Tested 15 Dec 2026; merged into main. Teams call: wait after Stop 2.55 -> 2.15 s (medians of 4). Transcripts and voiceprints identical. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: when_quiet.ps1 / abprof.ps1 with CONVERT24, TRY_RECORDED and TRY_MADE_PRINTS, then sumprof.py. |
 | `segment-checks-at-once` | The voiceprint check embeds the segments the live worker did not print during the meeting (mostly those near the end) four at once on the one model, instead of one after another; the flags are the same. | Tested 15 Dec 2026; merged into main. 30-minute board room: wait after Stop 6.4 -> 5.7 s (medians of 4). Transcripts and voiceprints identical. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: when_quiet.ps1 / abprof.ps1 with CONVERT24, TRY_RECORDED and TRY_MADE_PRINTS, then sumprof.py. |
 | `ai-check-and-summary-at-once` | When a meeting is checked and summarised automatically, the word check and the summary are asked for at once (one of each kind at a time) instead of the summary waiting for the check. The summary is written from the transcript as it is then; names added afterwards make it stale and Summarise again includes them (the user's choice, 15 Dec 2026). | Tested 15 Dec 2026; merged into main. On the 30-minute test meeting with the user's service (OpenAI): check 35-40 s, summary 24-28 s; one after the other 59-67 s, at once 35-44 s. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: when_quiet.ps1 / abprof.ps1 with CONVERT24, TRY_RECORDED and TRY_MADE_PRINTS, then sumprof.py. |
+| `words-first-live-notes` | Live notes show words first and speakers later (option A): each track also runs a quick transcript on a thread of its own (live.QuickNotes: looks every 2 s, cuts at a 0.4 s pause, at most 8 s), shown as 'Speaker ?' until the speaker pass settles that stretch; the draft is written every second when it changes and the screen looks every 0.5 s. The quick transcript skips ahead when more than 30 s behind and gives way while the track's own work is more than 40 s (several speakers) or 30 s (one speaker) behind. | Trial on branch live-words-first (4961045), 15 Dec 2026, not merged. Quiet PC, real-time playback, against main: words on screen a median 3.2-4.5 s after they are said instead of 14-34 s; over 30 minutes 3.5 s (9 in 10 within 5.3 s) instead of 27 s; speaker numbers as soon as before (30 minutes: 26 s); every turn shown before Stop; transcripts and speakers unchanged; Stop to done the same; the worker uses about 0.5 core more (1.6 instead of 1.1 over 30 minutes). On a busy PC an earlier version starved the speaker pass; the give-way rule was added for that and is not yet tested on a busy PC. |  |
 
 ## Whole pipeline
 
@@ -1941,6 +1942,28 @@ Whole recording (16 kHz mono) sent to the official Hugging Face demos; scored as
 - demo seconds including queue: cohere transcribe 03-2026 9.8; ibm granite speech 141.5
 - Note: Cohere Transcribe is best by a wide margin: 5.7% word errors on the clean reference against 14.6% for Parakeet v2, and 14/18 hard terms with no vocabulary list or AI check (Parakeet 9/18). It writes clean text, leaving out stumbles. Apache 2.0, open weights (4.1 GB; a 2.0 release and a 0.9 GB 2.0-nano exist). Its speed on this PC's processor is not yet measured.
 - Note: IBM Granite Speech was no better than Parakeet (14.6% clean, 10/18 terms) and took 141 s including the queue. References still unchecked by the speaker.
+
+### Words first, speakers later: live notes delay on a quiet PC
+
+`2026-12-15-words-first-speakers-later-live-notes-delay-on-a-quiet-pc` · 2026-12-15 · 01-teams-call, 02-board-room, 03-board-room-5min, 03-board-room-30min · `words-first-live-notes`
+
+lag_words.py plays each meeting into the live worker in real time and reads the draft every 0.5 s, once with main (7a5f3df) and once with the live-words-first branch (4961045); for each turn of the reference it notes when its words first appear on screen and when they first carry a speaker number. run_overnight.ps1 started each run only once the PC had been under 2.5 busy cores for 30 s.
+
+- playbacks:
+
+| recording | code | cores busy before | first words shown at s | words shown after median s | words shown after p90 s | words shown after max s | speaker known after median s | speaker known after p90 s | speaker known after max s | turns never shown before stop | turns | worker cores | worker peak mb | stop to done s | sound dropped | word errors percent | wrong speaker percent |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 03-board-room-5min | main 7a5f3df | 2.8 | 37.0 | 34.4 | 46.4 | 51.8 | 34.4 | 46.4 | 51.8 | 10 | 39 | 0.99 | 3939 | 97.8 | False | 2.25 | 6.93 |
+| 03-board-room-5min | live-words-first 4961045 | 0.5 | 40.0 | 3.6 | 12.8 | 29.8 | 27.6 | 34.9 | 39.9 | 0 | 39 | 1.478 | 4322 | 4.64 | False | 2.25 | 6.93 |
+| 02-board-room | main 7a5f3df | 1.1 | 36.5 | 25.2 | 34.3 | 34.9 | 25.2 | 34.3 | 34.9 | 8 | 27 | 0.812 | 3775 | 7.06 | False | 3.79 | 0.0 |
+| 02-board-room | live-words-first 4961045 | 0.3 | 19.5 | 4.5 | 12.2 | 23.6 | 23.6 | 33.3 | 33.9 | 2 | 27 | 1.269 | 3816 | 6.88 | False | 3.79 | 0.0 |
+| 01-teams-call | main 7a5f3df | 0.4 | 15.1 | 13.8 | 29.8 | 36.4 | 13.8 | 29.8 | 36.4 | 3 | 32 | 1.039 | 3680 | 3.15 | False | 3.95 | 0.0 |
+| 01-teams-call | live-words-first 4961045 | 0.4 | 11.6 | 3.2 | 6.3 | 8.1 | 12.0 | 29.9 | 31.9 | 2 | 32 | 1.519 | 3707 | 3.03 | False | 3.95 | 0.0 |
+| 03-board-room-30min | main 7a5f3df | 0.8 | 36.5 | 27.1 | 36.0 | 45.5 | 27.1 | 36.0 | 45.5 | 5 | 260 | 1.099 | 4780 | 6.91 | False | 2.55 | 0.34 |
+| 03-board-room-30min | live-words-first 4961045 | 0.5 | 24.0 | 3.5 | 5.3 | 32.7 | 26.3 | 33.7 | 45.4 | 0 | 260 | 1.632 | 4909 | 6.08 | False | 2.55 | 0.34 |
+
+- Note: Main's 5-minute run started with 2.8 cores busy and 4.1 after, and its Stop to done (98 s) is likely from that load; the branch's run of the same meeting started at 0.5.
+- Note: Main 7a5f3df is the branch's base, 119 commits behind current main; main has since changed live.py, pieces.py and record_view.py (storage, safety and robustness fixes), so the branch needs rebasing and these runs repeating on it before a PR.
 
 ## Notes on runs
 
