@@ -17,11 +17,11 @@
 # Settings, "Install update from file" checks the zip (against the .sha256 file, if it
 # is beside it) and installs it (app/updates.py).
 #
-# -Publish also puts both on the GitHub repository's Releases page, as release
-# v<version>, with the steps for updating. Older versions' "Check for updates" looks
-# there while the repository is public, so the zip must stay the release's file,
-# named Afterword-<version>.zip. It needs the GitHub CLI (gh), signed in, and the
-# commit being packaged must already be on origin/main.
+# -Publish also puts all four files on the private repository's Releases page, as release
+# v<version>, with the steps for updating, so whoever supports Afterword can fetch them
+# there to send on. (Versions 0.2.25 to 0.2.37 looked there with "Check for updates"; since
+# the repository became private they cannot, and are updated once by hand.) It needs the
+# GitHub CLI (gh), signed in, and the commit being packaged must already be on origin/main.
 
 param(
     [switch]$Publish,
@@ -138,23 +138,21 @@ $updateChecksum = "$updateZip.sha256"
 
 if (-not $Publish) { return }
 
-# The release page is what older versions open after "Check for updates", so it says how to update.
+# The release page says which file to send and how each copy is updated.
 $repository = "https://github.com/jonathon-lee-dev/afterword"
 $body = @"
 $Notes
 
-## Update from an earlier version
+## Update a copy of Afterword
 
-Your recordings, transcripts, saved voices and settings are kept: they are stored apart from the app.
+Recordings, transcripts, saved voices and settings are kept: they are stored apart from the app.
 
-In Afterword, open **Settings**. If it has **Install update from file…**, click it, choose **$name-update.zip** (or the full **$name.zip**) and click **Restart to update**: Afterword closes, installs the new version and opens again. Nothing else is needed.
+**If its Settings has Install update from file…**, send **$name-update.zip** and its .sha256 file (or the full **$name.zip**). In Afterword: Settings, **Install update from file…**, choose the zip, then **Restart to update**. Afterword closes, installs the new version and opens again.
 
-If it has **Check for updates** instead, click that. If it downloads $version and offers **Restart to update**, click that. Nothing else is needed.
+**If it has Check for updates instead** (0.2.37 and earlier), that no longer finds anything, as the repository is private. Update it once by hand with the full **$name.zip**, signed in as the person who uses Afterword: run **scripts\silent_install.cmd** from the unzipped folder, or:
 
-Earlier versions offer **Open download page** instead, which leads here. Then:
-
-1. Quit Afterword. If a meeting is being processed, let it finish first. From version 0.2.8, closing the window leaves Afterword running by the clock: right-click its icon there and choose **Quit Afterword**. In earlier versions, closing the window quits it.
-2. Download **$name.zip** below. Open it, then open the **$name** folder inside it.
+1. Quit Afterword: right-click its icon by the clock and choose **Quit Afterword**. If a meeting is being processed, let it finish first.
+2. Open **$name.zip**, then the **$name** folder inside it.
 3. Select everything in that folder (Ctrl+A) and drag it into your existing **Afterword** folder. When Windows asks, choose **Replace the files in the destination**.
 4. In your Afterword folder, open **scripts** and double-click **install**. It takes a minute or two.
 5. Start Afterword as usual.
