@@ -137,6 +137,38 @@ def test_when_even_the_old_libraries_cannot_be_installed_it_says_what_to_do(setu
     assert _contents(root) == before  # the files are back all the same
 
 
+MODEL = "models/speaker-diarization-community-1/config.yaml"
+
+
+def _update_only_zip(plan) -> None:
+    """An update-only zip, as scripts/package.ps1 makes it: no model, but its list of files names it."""
+    files = {name: text for name, text in NEW_FILES.items() if name != MODEL}
+    plan["zip"] = str(_zip(Path(plan["zip"]).with_name("Afterword-0.2.7-update.zip"), {**files, runner.FILES: "\n".join(NEW_FILES)}))
+
+
+def test_an_update_only_zip_keeps_the_installed_model(setup):
+    root, plan = setup
+    _folder(root, {MODEL: "installed model\n"})
+    runner.write_list(root / runner.FILES, [*OLD_FILES, MODEL, runner.FILES])
+    _update_only_zip(plan)
+    result, _ = _update(plan, Steps())
+    assert result["ok"]
+    files = _contents(root)
+    assert files[MODEL] == "installed model\n" and files["app/kept.py"] == "new kept\n"
+    assert "app/dropped.py" not in files
+    assert MODEL in runner.read_list(root / runner.FILES)  # so the next update keeps it too
+
+
+def test_an_update_only_zip_needs_the_files_it_leaves_out(setup):
+    root, plan = setup
+    _update_only_zip(plan)
+    before = _contents(root)
+    steps = Steps()
+    result, _ = _update(plan, steps)
+    assert not result["ok"] and "leaves out " + MODEL in result["message"] and "full Afterword-0.2.7.zip" in result["message"]
+    assert steps.ran == [] and _contents(root) == before
+
+
 @pytest.mark.parametrize(
     "files, version, prefix, message",
     [
