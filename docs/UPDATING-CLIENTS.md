@@ -1,14 +1,14 @@
 # Updating Afterword on a client computer
 
-Last updated 15 December 2026, for Afterword 0.2.38.
+Last updated 15 December 2026. Afterword 0.2.39 was the newest version then.
 
-Every client needs one update by hand to Afterword 0.2.38. After that, each update is a 2 MB file the client installs from Settings with **Install update from file…**.
+Every client on Afterword 0.2.37 or earlier needs one update by hand, to the newest version. After that, each update is a 2 MB file the client installs from Settings with **Install update from file…**.
 
 Open Afterword's **Settings**, page **General**, section **Updates**, to see which applies:
 
 | What the Updates section shows | Version | What to do |
 | --- | --- | --- |
-| A **Check for updates** button | 0.2.37 or earlier | The first update to 0.2.38, by hand (below) |
+| A **Check for updates** button | 0.2.37 or earlier | The first update, by hand (below) |
 | An **Install update from file…** button | 0.2.38 or later | Later updates (below) |
 
 **Check for updates** no longer finds anything, because the code is now private. On those copies it says "No version of Afterword has been published yet." That is expected.
@@ -21,7 +21,7 @@ Have the right file, sign in as the person who uses Afterword, and make sure Aft
 
   | File | Size | Use it for |
   | --- | --- | --- |
-  | `Afterword-0.2.38.zip` | 32 MB | The first update by hand, and any first install |
+  | `Afterword-<version>.zip`, the newest | 32 MB | The first update by hand, and any first install |
   | `Afterword-<version>-update.zip` | about 2.4 MB | Later updates of a copy that is already installed |
 
 - **Sign in as the person who uses Afterword.** Each person has their own copy in their own Windows account. Signed in as yourself or as an admin, you would update a different copy, or none.
@@ -40,14 +40,14 @@ Put the zip and its `.sha256` file in the client's `Downloads` folder, side by s
 | Teams chat | Drag both files into a chat with the person. | Either zip |
 | Email | Attach both files. | The update zip only: the full zip is too big for most email |
 
-## First update to 0.2.38 (once per client)
+## First update (once per client)
 
-Run the silent install from the 0.2.38 zip, pointed at the client's Afterword folder. It takes about a minute, and up to a few minutes if libraries need downloading.
+Run the silent install from the newest full zip, `Afterword-<version>.zip`, pointed at the client's Afterword folder. It takes about a minute, and up to a few minutes if libraries need downloading.
 
 1. **Find the client's Afterword folder.** Right-click the **Afterword** shortcut on the desktop or in the Start menu, choose **Properties**, and read the **Start in** box. Copy that folder path.
    - Installed by the silent install or IT, it is `C:\Users\<name>\AppData\Local\Programs\Afterword`.
    - Set up by hand, it is wherever the zip was unzipped, often `Documents\Afterword`.
-2. **Unzip the new version.** In `Downloads`, right-click `Afterword-0.2.38.zip`, choose **Extract All…** and click **Extract**. Inside the folder it makes, open `Afterword-0.2.38`, then `scripts`.
+2. **Unzip the new version.** In `Downloads`, right-click `Afterword-<version>.zip`, choose **Extract All…** and click **Extract**. Inside the folder it makes, open `Afterword-<version>`, then `scripts`.
 3. **Quit Afterword:** right-click its icon by the clock, **Quit Afterword**.
 4. **Run the silent install.**
    - If the folder from step 1 is `AppData\Local\Programs\Afterword`: double-click `silent_install.cmd`.
@@ -58,12 +58,12 @@ Run the silent install from the 0.2.38 zip, pointed at the client's Afterword fo
      ```
 
    A black window may flash up and close. It closes when the install is finished.
-5. **Check it worked.** Start Afterword. In **Settings**, **General**, **Updates**, it should say "This is Afterword 0.2.38." with an **Install update from file…** button.
+5. **Check it worked.** Start Afterword. In **Settings**, **General**, **Updates**, it should say "This is Afterword *version*." with the new version number and an **Install update from file…** button.
 6. **Tidy up.** Delete the zip and the unzipped folder from `Downloads`.
 
-The install writes a log at `%LOCALAPPDATA%\Afterword\install.log`. Its last line reads "Afterword 0.2.38 is installed." when all went well.
+The install writes a log at `%LOCALAPPDATA%\Afterword\install.log`. Its last line reads "Afterword *version* is installed." when all went well.
 
-## Later updates (0.2.38 onwards)
+## Later updates (0.2.38 and later)
 
 From 0.2.38 on, the client or you install each new version from Afterword's Settings, in about two minutes. You or the person can click through these steps.
 
@@ -82,7 +82,7 @@ Afterword says what went wrong in plain words. Find the message below.
 
 | Message or problem | What to do |
 | --- | --- |
-| "No version of Afterword has been published yet" (after **Check for updates**) | Expected on 0.2.37 and earlier. Do the first update to 0.2.38 by hand. |
+| "No version of Afterword has been published yet" (after **Check for updates**) | Expected on 0.2.37 and earlier. Do the first update by hand. |
 | "This file is not an Afterword update" | Choose the `.zip` file itself, not a folder unzipped from it. If it still appears, send the zip again. |
 | "…does not match its checksum file…" | The zip was damaged or changed on the way. Send it again. |
 | "…the version already installed" or "…older than this one…" | Nothing to do, or send the newer zip. |
