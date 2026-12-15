@@ -2,8 +2,10 @@
 
     serve --certificate cert.pem --key key.pem    run the server (HTTPS, port 8443)
     add-device "Reception laptop"                 give a laptop a key; shown once
+    add-device "Board laptop" --library Board     ... in a library of its own (default: Everyone)
     list-devices
     remove-device "Reception laptop"              its key stops working at once
+    list-libraries                                what each shared library holds, and its laptops
 
 Settings come from environment variables; see server/README.md.
 """
@@ -17,7 +19,7 @@ from app.job_context import VOICEPRINT_MODEL_FILE
 from app.store.paths import REPO_ROOT
 
 from .config import Config
-from .devices import Devices
+from .devices import DEFAULT_LIBRARY, Devices
 
 
 def check_models(config: Config) -> bool:
@@ -66,7 +68,14 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--skip-model-check", action="store_true", help="for testing only: start without checking the models")
     add = commands.add_parser("add-device", help="give a laptop a key")
     add.add_argument("name")
+    add.add_argument(
+        "--library",
+        default=DEFAULT_LIBRARY,
+        help=f"the shared library the laptop belongs to (default: {DEFAULT_LIBRARY}). Laptops in one library share "
+        "its meetings, people and voiceprints, and see nothing of another's",
+    )
     commands.add_parser("list-devices", help="list the laptops that have keys")
+    commands.add_parser("list-libraries", help="what each shared library holds, and the laptops in it")
     remove = commands.add_parser("remove-device", help="take a laptop's key away")
     remove.add_argument("name", help="its name or id")
     args = parser.parse_args(argv)
@@ -76,18 +85,34 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "add-device":
         try:
-            device, token = devices.add(args.name)
+            device, token = devices.add(args.name, args.library)
         except ValueError as error:
             print(error, file=sys.stderr)
             return 1
-        print(f"Added {device.name} ({device.id}).")
+        print(f"Added {device.name} ({device.id}) to the library {device.library}.")
         print("Its key, shown only now. Paste it into Afterword's Settings on that laptop, under Processing server:")
         print()
         print(f"    {token}")
         return 0
     if args.command == "list-devices":
         for device in devices.all():
-            print(f"{device.id}  {device.created}  {device.name}")
+            print(f"{device.id}  {device.created}  {device.library}  {device.name}")
+        return 0
+    if args.command == "list-libraries":
+        from .library import sizes
+
+        held = sizes(config)
+        laptops: dict[str, list[str]] = {}
+        for device in devices.all():
+            laptops.setdefault(device.library, []).append(device.name)
+        if not config.library:
+            print("This server keeps no shared library (AFTERWORD_SERVER_LIBRARY is off).")
+        for name in sorted(set(held) | set(laptops), key=str.lower):
+            has = held.get(name, {})
+            print(
+                f"{name}: {has.get('meetings', 0)} meetings ({has.get('bytes', 0) / 1024**2:,.0f} MB), {has.get('people', 0)} people, "
+                f"{has.get('voiceprints', 0)} voiceprints. Laptops: {', '.join(sorted(laptops.get(name, []), key=str.lower)) or 'none'}."
+            )
         return 0
     if args.command == "remove-device":
         device = devices.remove(args.name)

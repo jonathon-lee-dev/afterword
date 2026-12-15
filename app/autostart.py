@@ -1,7 +1,9 @@
 """Starting Afterword when the user logs in to Windows, with its window hidden.
 
 It sits in the notification area from the start of the day, so it is ready to notice a
-Teams meeting. Switched on and off in Settings.
+Teams meeting. On by default: setup switches it on, and so does the first start of a copy
+installed before it was the default (switch_on_once). After that it is the switch in
+Settings, and a later "off" there or in Task Manager is kept.
 
 The switch is a shortcut in the user's Startup folder, which Windows opens at every
 login. A shortcut, and not a Run entry in the registry, because only a shortcut can say
@@ -21,6 +23,7 @@ from app.store.paths import APP_EXE, ICON_FILE, PROCESSING_EXE, REPO_ROOT
 SHORTCUT = "Afterword.lnk"
 TRAY_ARGUMENT = "--tray"  # start with the window hidden
 COMMAND_SETTING = "start_at_login_command"  # what the shortcut runs, to notice the folder being moved
+SWITCHED_ON_ONCE_SETTING = "start_at_login_default_done"  # "1": switched on by default once; never again
 
 # Task Manager's on/off note for each shortcut in the Startup folder. The first byte is
 # even when the shortcut is allowed to run and odd when it was turned off.
@@ -150,3 +153,44 @@ def keep_current(db) -> None:
     date. One turned off in Task Manager is left alone, so remaking it cannot turn it back on."""
     if is_on() and db.get_setting(COMMAND_SETTING) != _command_text():
         turn_on(db)
+
+
+def installed_copy(root: Path = REPO_ROOT) -> bool:
+    """An installed Afterword, not a developer's git checkout, which would start at every login otherwise."""
+    return not (root / ".git").exists()
+
+
+def switch_on_once(db, root: Path = REPO_ROOT) -> bool:
+    """Switch starting at login on, the first time this runs for this person; True when it did.
+
+    Run at setup and at every start. It acts once: a shortcut already there, even one turned off in Task
+    Manager, is left as it is, and once it has run, switching it off in Settings is the person's choice and
+    stays. Raises AutostartError, and tries again next time, when the shortcut cannot be made."""
+    if not available() or not installed_copy(root) or db.get_setting(SWITCHED_ON_ONCE_SETTING) == "1":
+        return False
+    made = not shortcut_path().is_file()
+    if made:
+        turn_on(db)
+    db.set_setting(SWITCHED_ON_ONCE_SETTING, "1")
+    return made
+
+
+def main() -> int:
+    """`python -m app.autostart`: what setup runs, after making the shortcuts, so Afterword starts at the next
+    login without having been opened first."""
+    from app.store.db import Database
+    from app.store.paths import DB_FILE, app_data_dir
+
+    db = Database(app_data_dir() / DB_FILE)
+    try:
+        switch_on_once(db)
+    except AutostartError as error:
+        print(error, file=sys.stderr)
+        return 1
+    finally:
+        db.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

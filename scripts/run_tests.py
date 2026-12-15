@@ -102,9 +102,25 @@ def _pytest(args: list[str], basetemp: Path | None = None) -> subprocess.Complet
     return subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
+def start_from(targets: list[str]) -> list[str]:
+    """For files outside the repo, where pytest is to start collecting: the folder they are in.
+
+    Run from the repo on a file elsewhere (its own tests give it files in the temporary folder), pytest
+    collects from the folder the two share, here the user's own, down through every folder between. It
+    looks at each thing in those folders as it goes, and in the temporary folder other test runs make and
+    delete folders all the time: one gone between being listed and being looked at stopped the run with
+    FileNotFoundError (5 runs in 6, with folders being made and deleted there; measured 15 Dec 2026).
+    Files in the repo need nothing: pytest starts from the repo. A mix of the two, which nothing runs, is
+    left as it is."""
+    files = [Path(target.split("::")[0]).resolve() for target in targets]
+    if not files or any(file.is_relative_to(ROOT) for file in files):
+        return []
+    return [f"--confcutdir={os.path.commonpath([str(file.parent) for file in files])}"]
+
+
 def collect(file: Path) -> list[str]:
     """The tests in a file, as pytest names them ("tests/test_ui.py::test_small_parsers")."""
-    done = _pytest([str(file), "--collect-only"])
+    done = _pytest([str(file), "--collect-only", *start_from([str(file)])])
     return [line.strip() for line in done.stdout.splitlines() if "::" in line and not line.startswith(" ")]
 
 
@@ -125,7 +141,7 @@ def plan(files: list[Path], split: dict[str, int], tests_in=collect) -> list[Job
 def run(job: Job, extra: list[str], temp: Path) -> Result:
     started = time.monotonic()
     folder = temp / re.sub(r"\W+", "_", job.name)  # a temporary folder of its own: no two jobs share one
-    done = _pytest([*job.targets, *extra], folder)
+    done = _pytest([*job.targets, *start_from(job.targets), *extra], folder)  # the user's own options last
     lines = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
     summary = next((line.strip("= ") for line in reversed(done.stdout.splitlines()) if _COUNT.search(line)), "no result")
     return Result(job.name, done.returncode, time.monotonic() - started, summary, summary_counts(summary), "\n".join(lines[-25:]))

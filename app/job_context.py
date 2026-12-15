@@ -107,7 +107,8 @@ def _text(value, what: str, optional: bool = False) -> str | None:
     return value
 
 
-def _embedding(value) -> np.ndarray:
+def embedding_from_text(value) -> np.ndarray:
+    """A voiceprint as it is sent (base64 of its numbers), checked. Raises ContextError when it cannot be used."""
     if not isinstance(value, str) or len(value) > MAX_EMBEDDING * 8:
         raise ContextError("a voiceprint's embedding must be base64 text")
     try:
@@ -166,7 +167,7 @@ def check(context) -> dict:
     for voice in prints:
         if not isinstance(voice, dict) or voice.get("person_id") not in ids:
             raise ContextError("each voiceprint must belong to one of the people sent")
-        embedding = _embedding(voice.get("embedding"))
+        embedding = embedding_from_text(voice.get("embedding"))
         if size is not None and len(embedding) != size:
             raise ContextError("the voiceprints are not all the same size")
         size = len(embedding)

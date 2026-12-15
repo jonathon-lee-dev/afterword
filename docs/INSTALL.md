@@ -43,7 +43,7 @@ Windows 11 puts a new icon in the hidden area behind the **^** arrow by the cloc
 
 ### Start Afterword when you log in
 
-Open **Settings** and tick **Start Afterword when I log in to Windows** under **Starting up**. From then on, it starts in the notification area each time you log in, without opening its window, so it is ready for your first Teams meeting of the day. Untick it to stop.
+This is on from the start. Setup switches it on (and a copy installed before it was the default switches it on the first time it starts after the update), so Afterword starts in the notification area each time you log in, without opening its window, ready for your first Teams meeting of the day. To stop it, open **Settings** and untick **Start Afterword when I log in to Windows** under **Starting up**; it stays off from then on.
 
 It also appears as **Afterword** in Task Manager's **Startup apps** list, where it can be turned off as well.
 
@@ -158,7 +158,7 @@ The **Check** column shows the lines worth a second look.
 Afterword can ask an AI service to do two things with a transcript:
 
 - **Summarise it:** an overview, the key points, decisions, action items with who will do them, and open questions.
-- **Suggest corrections** to names and words the speech engine misheard, such as "Pria" for "Priya". Nothing changes until you accept a suggestion.
+- **Correct names and words** the speech engine misheard, such as "Pria" for "Priya". The corrections are made without asking, and each stays marked so you can put the old words back.
 
 Both are off until you switch them on, because they send the transcript's text, names included, over the internet to the service you choose. The recordings and saved voices stay on the laptop.
 
@@ -166,7 +166,7 @@ Both are off until you switch them on, because they send the transcript's text, 
 
 Open **Settings**. Under **AI summaries and corrections (optional)**:
 
-1. Tick **Use an AI service to summarise transcripts and suggest corrections**.
+1. Tick **Use an AI service to summarise transcripts and correct misheard words**.
 2. Pick the **Service** from the drop-down:
    - **Claude (Anthropic)**: a key from [platform.claude.com](https://platform.claude.com), under **API keys**.
    - **OpenAI**: a key from [platform.openai.com](https://platform.openai.com).
@@ -174,8 +174,8 @@ Open **Settings**. Under **AI summaries and corrections (optional)**:
    - **Other OpenAI-compatible service**: any service that accepts OpenAI's request format. Enter its **Web address** too. It must start with `https://`, so the transcript and key are encrypted on the way; `http://` is accepted only for a service on this computer. For Ollama running on this computer, that is `http://localhost:11434/v1`, and no key is needed. Ollama reads only as much as fits its context length, and quietly drops the start of anything longer. An hour's meeting needs about 20,000 tokens, more than Ollama's default, so set the environment variable `OLLAMA_CONTEXT_LENGTH` to `32768` (or more for longer meetings) and restart Ollama. If Ollama reads only part of a transcript, Afterword says so rather than show a summary of the end alone. A key saved for this service is only ever sent to the web address it was saved with: after changing the address, paste the key for the new one.
 3. The **Model** starts with a suggestion for each service. **Load models** fills the drop-down with the models your key can use, so you can pick another.
 4. Paste the API key. **Test key** checks the key and the model without spending anything. Each service's key is saved separately, encrypted for your Windows account, and never shown again; **Remove key** deletes the key of the service shown.
-5. **Suggest corrections to misheard names and words** is ticked when you switch the service on. Untick it if you don't want them.
-6. **Do this automatically for each new transcript, as soon as the computer is online** is ticked too, so each new meeting is checked and summarised without asking. Untick it to do this only when you press **Summarise** or **Check words**.
+5. **Correct misheard names and words** is ticked when you switch the service on. Untick it if you don't want them.
+6. **Do this automatically for each new transcript, as soon as the computer is online** is ticked too, so each new meeting is checked and summarised without asking: the words are corrected first, and the summary is written from the corrected transcript. Untick it to do this only when you press **Summarise** or **Check words**.
 7. Change the summary prompt if you like (see below), and click **Save**.
 
 Anthropic, OpenAI and xAI each say they do not train their models on what is sent through their APIs unless the account allows it. For another service, check its own terms. Each request is charged to the key's account: a few US cents for a one-hour meeting on a mid-sized model.
@@ -190,9 +190,11 @@ Each meeting's **Summary** tab shows its summary, or **Summarise** to make one. 
 
 **Check words** above the transcript asks the service to look for misheard words. It is given the attendees, the names of the voices, the meeting's subject and your vocabulary list, and is told which words the speech engine was unsure of.
 
-Each suggestion appears on its line with a blue badge, such as *Pria → Priya?*, and the words are underlined. Under the line, **Use “Priya”** makes the change and **Keep “Pria”** drops the suggestion. Hover over either to see the reason given. **Accept all corrections** makes every one at once, so read them first.
+Afterword makes the corrections itself, without asking. Each one is marked on its line with a green badge showing the change, such as *Pria → Priya*, and the new words are underlined. Corrected lines get no stripe and do not count as flagged for checking. Under the line, **Put back “Pria”** undoes the correction; hover over it to see the reason the service gave. **Undo** (Ctrl+Z) takes back a Put back.
 
-To keep the record safe, Afterword throws out any suggestion that:
+Transcripts checked before version 0.2.40 may still hold suggestions from that time, with a blue badge such as *Pria → Priya?*: **Use “Priya”** makes the change, **Keep “Pria”** drops it, and **Accept all corrections** makes every one at once.
+
+To keep the record safe, Afterword throws out any correction that:
 
 - would change more than a few words, so a sentence is never rewritten;
 - is for words you, or the vocabulary list, already spelled;
@@ -201,9 +203,9 @@ To keep the record safe, Afterword throws out any suggestion that:
 - would change a word the speech engine was sure of into a different word, such as "approved" into "rejected". Such a word may only become a close spelling of itself ("Kaleido" to "Caledo"), or a name Afterword knows: an attendee, a named voice, someone on the **People** page, or a word in your vocabulary list;
 - is for words that are not actually in the line.
 
-What was said in the meeting is what the service reads, so someone in the meeting could try to steer its suggestions. These rules are applied by Afterword itself, whatever the service answers.
+What was said in the meeting is what the service reads, so someone in the meeting could try to steer its corrections. These rules are applied by Afterword itself, whatever the service answers, and they matter more now that nobody approves a correction before it is made.
 
-An accepted correction keeps the timing of the line, so **Play line** still works. If a name keeps being misheard, add it to the vocabulary list (Settings) so later meetings get it right on the laptop.
+A correction keeps the timing of the line, so **Play line** still works. If a name keeps being misheard, add it to the vocabulary list (Settings) so later meetings get it right on the laptop.
 
 ### How "as soon as the computer is online" works
 
@@ -249,8 +251,8 @@ Click **Settings** at the bottom of the bar down the left edge.
   - **Use the smaller speech model (8-bit).** It needs less memory. Its words differ from the full model's in a few places.
   - **Use the faster voiceprint check.** Untick it to make every voiceprint after the meeting, the earlier way.
 - **Processing server (optional).** Off to begin with. If your organisation runs an Afterword processing server, choose **On my organisation's processing server** and enter the address and key your IT team gives you. Each meeting is then sent there when it ends, which leaves the laptop free: its recording, the attendees' names, the vocabulary list and the saved voiceprints, encrypted on the way. The recording is still kept on the laptop, and the server deletes its copy once the transcript is back. **If it cannot be reached** chooses whether the laptop then processes the meeting itself, or waits and sends it when the server answers. **Test connection** checks the settings.
-- **AI summaries and corrections (optional).** Choose the AI service from the drop-down, its model and key, whether to suggest word corrections, whether new meetings are done automatically, and edit or reset the summary prompt (see [Summaries and word corrections by AI](#summaries-and-word-corrections-by-ai-optional)).
-- **Starting up.** Tick the box to start Afterword in the notification area each time you log in.
+- **AI summaries and corrections (optional).** Choose the AI service from the drop-down, its model and key, whether to correct misheard words, whether new meetings are done automatically, and edit or reset the summary prompt (see [Summaries and word corrections by AI](#summaries-and-word-corrections-by-ai-optional)).
+- **Starting up.** Afterword starts in the notification area each time you log in; untick the box to stop it.
 - **Vocabulary.** If the app keeps writing a name or project name wrongly, add the wrong and right spellings here. It applies to the next meeting you process.
 - **Automatic naming.** How sure the app must be before it names a voice by itself: Stricter, Normal or Looser. To make the app forget someone's voice, use the **People** page.
 - **Updates.** Shows which version you have. **Install update from file…** installs a newer version from the zip file you were sent (see below).

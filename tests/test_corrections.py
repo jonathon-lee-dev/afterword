@@ -1,5 +1,6 @@
-"""Suggested corrections to misheard words: what is sent, the rules that throw proposals out, applying one,
-and accepting or keeping them on the transcript. The AI client is a stand-in: nothing goes online."""
+"""Corrections to misheard words: what is sent, the rules that throw proposals out, making them on the
+transcript and putting them back, and the suggestions left from checks before 0.2.40. The AI client is a
+stand-in: nothing goes online."""
 
 import json
 import os
@@ -12,11 +13,11 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ai_fakes import CLAUDE, GROK, FakeClaude, FakeOpenAI, make_meeting, switch_on
 from app import corrections
-from app.pipeline.flags import LOW_CONFIDENCE, SUGGESTED_WORDS
+from app.pipeline.flags import CORRECTED_WORDS, LOW_CONFIDENCE, SUGGESTED_WORDS
 from app.store.db import Database
 from app.store.transcript import MeetingTranscript
 from app.ui.ai_service import WORDS, AIService
-from app.ui.transcript_view import TranscriptView, check_badges, turn_html
+from app.ui.transcript_view import STRIPE_ROLE, TranscriptView, check_badges, turn_html
 
 
 def proposals(*items):
@@ -200,7 +201,103 @@ def test_check_asks_and_returns_what_passes(tmp_path):
 # ---------------------------------------------------------------- on the transcript
 
 
+def test_the_check_makes_its_corrections_and_marks_them(tmp_path):
+    folder = make_meeting(tmp_path)
+    transcript = MeetingTranscript(folder)
+    found = {1: [{"wrong": "Pria", "right": "Priya", "reason": "An attendee."}]}
+    assert transcript.correct_words(found, "claude-sonnet-5-5") == 1
+    again = MeetingTranscript(folder)  # saved straight away
+    turn = again.turns[1]
+    assert turn["text"] == "Yes, Priya will send the figures by Friday."
+    assert CORRECTED_WORDS in turn["flags"] and LOW_CONFIDENCE not in turn["flags"]  # Pria was the only unsure word
+    made = again.word_corrections(1)
+    assert [(item["wrong"], item["right"], item["reason"]) for item in made] == [("Pria", "Priya", "An attendee.")]
+    assert made[0]["was"] == [{"w": "Pria", "start": 1, "end": 2, "conf": 0.3}]  # what Put back restores
+    assert again.data["meta"]["words_checked"]["corrected"] == 1
+    assert again.flagged() == []  # a correction made calls for no check: nothing is flagged
+    assert not (folder / "transcript.raw.json").exists()
+
+
+def test_a_correction_is_put_back_exactly_as_the_words_were(tmp_path):
+    folder = make_meeting(tmp_path)
+    transcript = MeetingTranscript(folder)
+    before = json.loads(json.dumps(transcript.turns[1]))
+    transcript.correct_words({1: [{"wrong": "Pria", "right": "Priya", "reason": ""}]}, "m")
+    assert transcript.put_back_words(1, 0)
+    again = MeetingTranscript(folder)
+    assert again.turns[1] == before  # words, times, confidence, text and the unsure-words flag
+    assert again.word_corrections(1) == [] and again.flagged() == [1]
+
+
+def test_two_corrections_in_a_line_are_put_back_one_at_a_time(tmp_path):
+    transcript = MeetingTranscript(make_meeting(tmp_path))
+    found = {1: [{"wrong": "Pria", "right": "Priya", "reason": ""}, {"wrong": "figures", "right": "figure sheets", "reason": ""}]}
+    assert transcript.correct_words(found, "m") == 2
+    assert transcript.turns[1]["text"] == "Yes, Priya will send the figure sheets by Friday."
+    assert transcript.put_back_words(1, 1)  # the second: the first stays
+    assert transcript.turns[1]["text"] == "Yes, Priya will send the figures by Friday."
+    assert [item["right"] for item in transcript.word_corrections(1)] == ["Priya"]
+    assert CORRECTED_WORDS in transcript.turns[1]["flags"]
+
+
+def test_the_same_word_said_again_is_not_the_one_put_back(tmp_path):
+    def words(text, unsure=()):
+        return [{"w": w, "start": i, "end": i + 1, "conf": 0.3 if w in unsure else 0.95} for i, w in enumerate(text.split())]
+
+    turns = [{"start": 0, "end": 6, "speaker": "S1", "track": "mic", "text": "Ask Priya, then Pria", "flags": ["low-confidence"],
+              "words": words("Ask Priya, then Pria", unsure=("Pria",))}]
+    transcript = MeetingTranscript(make_meeting(tmp_path, turns=turns))
+    transcript.turns[0]["words"][1]["conf"] = None  # "Priya," as the vocabulary list spelled it: no confidence either
+    transcript.correct_words({0: [{"wrong": "Pria", "right": "Priya", "reason": ""}]}, "m")
+    assert transcript.turns[0]["text"] == "Ask Priya, then Priya"
+    assert transcript.put_back_words(0, 0)
+    assert transcript.turns[0]["text"] == "Ask Priya, then Pria"  # the later word, where the correction was made
+
+
+def test_words_changed_since_leave_nothing_to_put_back(tmp_path):
+    transcript = MeetingTranscript(make_meeting(tmp_path))
+    transcript.correct_words({1: [{"wrong": "Pria", "right": "Priya", "reason": ""}]}, "m")
+    transcript.turns[1]["words"][1]["w"] = "Maria"  # changed some other way since
+    assert not transcript.put_back_words(1, 0)
+    assert transcript.word_corrections(1) == [] and CORRECTED_WORDS not in transcript.turns[1]["flags"]
+
+
+def test_editing_a_line_by_hand_drops_its_corrections(tmp_path):
+    transcript = MeetingTranscript(make_meeting(tmp_path))
+    transcript.correct_words({1: [{"wrong": "Pria", "right": "Priya", "reason": ""}]}, "m")
+    transcript.set_text(1, "Yes, Priya will send them.")
+    assert transcript.word_corrections(1) == [] and CORRECTED_WORDS not in transcript.turns[1]["flags"]
+
+
+def test_a_split_line_keeps_each_correction_with_its_words(tmp_path):
+    transcript = MeetingTranscript(make_meeting(tmp_path))
+    transcript.correct_words({1: [{"wrong": "Pria", "right": "Priya", "reason": ""}]}, "m")
+    transcript.split(1, 3)  # "Yes, Priya will" | "send the figures by Friday."
+    assert [item["right"] for item in transcript.word_corrections(1)] == ["Priya"]
+    assert transcript.word_corrections(2) == [] and CORRECTED_WORDS not in transcript.turns[2]["flags"]
+    assert transcript.put_back_words(1, 0) and transcript.turns[1]["text"] == "Yes, Pria will"
+
+
+def test_a_check_replaces_suggestions_left_from_before(tmp_path):
+    transcript = MeetingTranscript(make_meeting(tmp_path))
+    transcript.set_word_suggestions({0: [{"wrong": "budget?", "right": "budget, Tom?", "reason": ""}]}, "m")
+    transcript.correct_words({1: [{"wrong": "Pria", "right": "Priya", "reason": ""}]}, "m")
+    assert not transcript.has_word_suggestions() and SUGGESTED_WORDS not in transcript.turns[0]["flags"]
+    assert transcript.turns[0]["text"] == "Shall we agree the budget?"
+
+
+def test_the_correction_badge_and_underline():
+    turn = {"text": "Yes, Priya will", "flags": [LOW_CONFIDENCE, CORRECTED_WORDS],
+            "words": [{"w": "Yes,", "start": 0, "conf": 0.9}, {"w": "Priya", "start": 1, "conf": None}, {"w": "will", "start": 2, "conf": 0.3}],
+            "corrected_words": [{"wrong": "Pria", "right": "Priya", "reason": "", "was": [{"w": "Pria", "start": 1, "end": 2, "conf": 0.3}]}]}
+    assert check_badges(turn, {}) == [("Unsure words", "unsure_ink"), ("Pria → Priya", "ok_ink")]  # the correction last
+    html = turn_html(turn, 0.6, "#ff0", "#00f")
+    assert '<span style="text-decoration: underline">Priya</span>' in html
+    assert 'background-color:#ff0">will</span>' in html
+
+
 def test_suggestions_are_kept_on_their_lines_and_accepted_or_kept(tmp_path):
+    """Suggestions from a check before 0.2.40 still work as they did."""
     folder = make_meeting(tmp_path)
     transcript = MeetingTranscript(folder)
     found = {1: [{"wrong": "Pria", "right": "Priya", "reason": "a"}, {"wrong": "Friday.", "right": "Thursday.", "reason": "b"}]}
@@ -252,18 +349,20 @@ def service_for(db, data, client):
     return service
 
 
-def test_checking_words_saves_the_suggestions_on_the_transcript(qapp, db, data, tmp_path):
+def test_checking_words_makes_the_corrections_on_the_transcript(qapp, db, data, tmp_path):
     switch_on(db, data, words=True)
     folder = make_meeting(tmp_path)
     service = service_for(db, data, FakeClaude(answer=proposals((2, "Pria", "Priya", "An attendee."))))
     results = []
     service.finished.connect(lambda *args: results.append(args))
     service.request(WORDS, str(folder))
-    assert results == [(WORDS, str(folder), True, "1 suggested correction.")]
-    assert MeetingTranscript(folder).word_suggestions(1)[0]["right"] == "Priya"
+    assert results == [(WORDS, str(folder), True, "1 correction made.")]
+    transcript = MeetingTranscript(folder)
+    assert transcript.turns[1]["text"] == "Yes, Priya will send the figures by Friday."
+    assert transcript.word_corrections(1)[0]["wrong"] == "Pria" and not transcript.has_word_suggestions()
 
 
-def test_a_line_changed_while_waiting_gets_no_suggestion(qapp, db, data, tmp_path):
+def test_a_line_changed_while_waiting_is_not_corrected(qapp, db, data, tmp_path):
     switch_on(db, data, words=True)
     folder = make_meeting(tmp_path)
     service = service_for(db, data, FakeClaude(answer=proposals((2, "Pria", "Priya", ""))))
@@ -272,33 +371,65 @@ def test_a_line_changed_while_waiting_gets_no_suggestion(qapp, db, data, tmp_pat
     service.request(WORDS, str(folder))
     MeetingTranscript(folder).set_text(1, "Yes, Pria sends the figures.")  # edited before the answer came
     held[0]()
-    assert not MeetingTranscript(folder).has_word_suggestions()
+    transcript = MeetingTranscript(folder)
+    assert transcript.turns[1]["text"] == "Yes, Pria sends the figures." and transcript.word_corrections(1) == []
 
 
-def test_automatic_work_checks_words_and_summarises_at_once(qapp, db, data, tmp_path):
-    """Both are asked for together (the summary can be made again once names are added); another meeting's
-    check and summary wait until one of the same kind has finished."""
+def test_automatic_work_checks_words_then_summarises_the_corrected_words(qapp, db, data, tmp_path):
+    """The check changes the words, so the summary waits for it, and is written from the corrected words. Another
+    meeting's check can run beside this one's summary."""
+    from app import summary
     from app.ui.ai_service import SUMMARY
 
     switch_on(db, data, automatic=True, words=True)
     folder, other = make_meeting(tmp_path, "a"), make_meeting(tmp_path, "b")
-    service = service_for(db, data, FakeClaude(answer=proposals()))
+    client = FakeClaude(answer=proposals((2, "Pria", "Priya", "")))
+    service = service_for(db, data, client)
     order = []
     service.started.connect(lambda kind, where: order.append((kind, where)))
     held = []
     service.start_thread = lambda work: held.append(work)
     db.add_meeting(folder, None, "own-laptop", "done")
     service.transcript_ready(str(folder))
-    assert sorted(order) == sorted([(WORDS, str(folder)), (SUMMARY, str(folder))])
-    assert sorted(service.running_jobs) == sorted(order) and (folder / corrections.PENDING_FILE).is_file()
+    assert order == [(WORDS, str(folder))] and summary.is_pending(folder)  # the summary waits for the check
     db.add_meeting(other, None, "own-laptop", "done")
     service.transcript_ready(str(other))
-    assert len(order) == 2 and service.waiting_behind(WORDS, str(other)) and service.waiting_behind(SUMMARY, str(other))
-    held.pop(0)()  # the first meeting's check answers: the second meeting's check starts, its summary still waits
-    assert order[2] == (WORDS, str(other)) and service.waiting_behind(SUMMARY, str(other))
+    assert service.waiting_behind(WORDS, str(other)) and not service.busy(SUMMARY, str(other))
+
+    held.pop(0)()  # the first meeting's check answers: its summary starts, and the second meeting's check beside it
+    assert sorted(order[1:]) == sorted([(SUMMARY, str(folder)), (WORDS, str(other))])
+    assert MeetingTranscript(folder).turns[1]["text"] == "Yes, Priya will send the figures by Friday."
+    summary_job = held[[kind for kind, _ in order[1:]].index(SUMMARY)]
+    client.answer = "The summary."
+    summary_job()
+    sent = client.requests[-1]["messages"][0]["content"]
+    assert "Priya will send" in str(sent) and "Pria will" not in str(sent)  # written from the corrected words
+    assert not summary.is_stale(summary.saved(folder), summary.transcript_text(MeetingTranscript(folder)))
 
 
-def test_the_screen_shows_the_suggestion_with_its_two_answers(qapp, db, data, tmp_path, monkeypatch):
+def test_a_check_that_fails_lets_the_summary_go_ahead_and_is_not_asked_again_at_once(qapp, db, data, tmp_path):
+    import anthropic
+
+    from ai_fakes import connection_error
+    from app.ui.ai_service import SUMMARY
+
+    switch_on(db, data, automatic=True, words=True)
+    folder = make_meeting(tmp_path)
+    client = FakeClaude(error=connection_error(anthropic))
+    service = service_for(db, data, client)
+    order = []
+    service.started.connect(lambda kind, where: order.append(kind))
+    db.add_meeting(folder, None, "own-laptop", "done")
+    service.transcript_ready(str(folder))
+    assert order == [WORDS, SUMMARY]  # the check failed, so the summary went ahead from the words as they are
+    assert (folder / corrections.PENDING_FILE).is_file()  # the check waits to be tried again later, not straight away
+
+
+def _line_buttons(view, row):
+    return [button.text() for button in view._table.cellWidget(row, 2).findChildren(type(view._buttons["words"]))]
+
+
+def test_the_screen_shows_the_correction_made_and_puts_it_back(qapp, db, data, tmp_path, monkeypatch):
     switch_on(db, data, words=True)
     folder = make_meeting(tmp_path)
     service = service_for(db, data, FakeClaude(answer=proposals((2, "Pria", "Priya", "An attendee's name."))))
@@ -308,11 +439,29 @@ def test_the_screen_shows_the_suggestion_with_its_two_answers(qapp, db, data, tm
     told = []
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *args: told.append(args[2])))
     view._buttons["words"].click()
-    assert told and "1 suggested correction" in told[0]
-    assert not view._buttons["accept_words"].isHidden()
-    answers = [button.text() for button in view._table.cellWidget(1, 2).findChildren(type(view._buttons["words"]))]
-    assert answers == ["Use “Priya”", "Keep “Pria”"]
+    assert told and told[0].startswith("1 correction made.") and "Put back" in told[0]
+    assert view.transcript.turns[1]["text"] == "Yes, Priya will send the figures by Friday."
+    assert view._buttons["accept_words"].isHidden()  # nothing left to accept
+    assert _line_buttons(view, 1) == ["Put back “Pria”"]
+    assert view._table.item(1, 0).data(STRIPE_ROLE) is None  # no stripe: nothing to check
+    assert view._flag_count.text() == "0 flagged for checking"
 
+    view.select_row(1)
+    view.put_back_words(0)
+    assert view.transcript.turns[1]["text"] == "Yes, Pria will send the figures by Friday."
+    assert view._table.cellWidget(1, 2) is None
+    view.undo()  # Undo takes back a Put back
+    assert view.transcript.turns[1]["text"] == "Yes, Priya will send the figures by Friday."
+
+
+def test_the_screen_still_offers_suggestions_left_from_before(qapp, db, data, tmp_path):
+    switch_on(db, data, words=True)
+    folder = make_meeting(tmp_path)
+    MeetingTranscript(folder).set_word_suggestions({1: [{"wrong": "Pria", "right": "Priya", "reason": ""}]}, "m")
+    view = TranscriptView(db, ai_service=service_for(db, data, FakeClaude()))
+    view.open(str(folder))
+    assert not view._buttons["accept_words"].isHidden()
+    assert _line_buttons(view, 1) == ["Use “Priya”", "Keep “Pria”"]
     view.select_row(1)
     view.accept_word_suggestion(0)
     assert view.transcript.turns[1]["text"] == "Yes, Priya will send the figures by Friday."

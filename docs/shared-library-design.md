@@ -1,6 +1,6 @@
 # Shared library on the server: design
 
-15 December 2026. A proposal: only step 1 of section 11 is built, which changes nothing a person sees. It extends the processing server (docs/server-design.md) and reverses two of its rules, so the questions in section 12 need answers before it is switched on for a client.
+15 December 2026. A proposal: steps 1 and 2 of section 11 are built, which change nothing a person sees: the computers have permanent ids, and the server can keep a library that no computer uses yet. It extends the processing server (docs/server-design.md) and reverses two of its rules, so the questions in section 12 need answers before it is switched on for a client.
 
 ## 1. Summary
 
@@ -89,6 +89,7 @@ A computer that joins may already have its own meetings and people.
 
 - Its meetings are uploaded. The user is asked once, with the count and size, and can choose to keep some private by not joining. (No per-meeting choice in the first version.)
 - Its people are matched with the library's: by email first; by name only when their voiceprints also match, or one side has none. Two people with the same name and different voices stay two people, shown on the People page to be merged or renamed by hand. This keeps the rule that the app never guesses between two similar people.
+- As built on the server: within a library no two people have the same name or the same email, as on each computer today. A computer that offers a second one is refused and told who has it, and then makes the choice above. A second person of the same name is given a different one, such as "Priya (2)", before being sent.
 
 ### 5.5 Deleting and forgetting
 
@@ -126,19 +127,27 @@ All under `/v1/library`, with the device key, HTTPS only. A key reaches only its
 | `PUT /people/{id}` | Add or change a person. |
 | `DELETE /people/{id}` | Forget a person everywhere. |
 | `PUT /voiceprints/{id}`, `DELETE /voiceprints/{id}` | Add or delete one voiceprint, with its clip. |
+| `GET /voiceprints/{id}/clip` | The clip kept with a voiceprint. The list of changes carries each voiceprint's numbers but not its clip, which is about a hundred times larger. |
 | `PUT /meetings/{id}` | Add a meeting, or change its details. |
-| `PUT /meetings/{id}/files/{name}` | Upload one file, with its SHA-256 and the version it replaces. Refused (409) if the server has a newer one. |
+| `PUT /meetings/{id}/files/{name}?replaces=V` | Upload one file, with its SHA-256 and the version it replaces. Refused (409) if the server has another version. The same bytes sent twice are accepted once. |
 | `GET /meetings/{id}/files/{name}` | Download one file. |
-| `DELETE /meetings/{id}` | Delete a meeting everywhere. |
+| `DELETE /meetings/{id}` | Delete a meeting everywhere. With `forget_voices=1`, the voiceprints learned from it go too. |
 
 `GET /v1/health` gains whether the library is switched on, and how much disk is free.
 
+As built (`server/library.py`, `server/library_api.py`, `tests/test_library.py`):
+
+- The server keeps a library only when `AFTERWORD_SERVER_LIBRARY=on`. Otherwise every call above answers 404 and the server keeps nothing, as before.
+- A long list of changes comes 500 at a time; the computer asks again from where the last answer ended.
+- Saving to an id that was deleted is refused (410), so a computer that was away cannot put the data back. An id that belongs to another library is refused too, and never shown.
+- The files accepted for a meeting are `meeting.json`, `mic.flac`, `system.flac`, `transcript.json`, `transcript.raw.json`, `summary.json` and `embeddings.npz`. A transcript sent to the library carries each named speaker's permanent id as `person_uid`, which is how the server finds a forgotten person's voice in a meeting.
+
 ### 8.2 Inside
 
-- One SQLite database for the library's records, opened by the server process alone, and one folder per meeting for its files. Both on the data volume.
-- Uploads are checked as tracks are today: size limit, SHA-256, FLAC only for sound, and JSON files must parse and stay under a size limit.
+- One SQLite database for the library's records, written by the server process alone, and one folder per meeting for its files. Both on the data volume.
+- Uploads are checked as tracks are today: size limit, SHA-256, FLAC only for sound, and JSON files must parse and stay under a size limit. A file is refused when keeping it would leave the disk with less than 2 GB free (`AFTERWORD_SERVER_MIN_FREE_MB`).
 - Server logs hold ids, sizes and times, never names or words, as now.
-- New commands: `list-libraries`, `library-size`, and `remove-device` as now.
+- Commands: `add-device NAME --library NAME`, and `list-libraries`, which shows what each library holds, its size and its laptops. `remove-device` as now.
 
 ### 8.3 Disk and backup
 
@@ -167,7 +176,7 @@ All under `/v1/library`, with the device key, HTTPS only. A key reaches only its
 Each step is its own pull request and leaves the app working.
 
 1. **Permanent ids on the computer.** Database layout 4 and `meeting.json`. No change in behaviour. **Built** (section 5.1).
-2. **The library on the server.** Storage, the change list, the calls in section 8.1, libraries on device keys, tests.
+2. **The library on the server.** Storage, the change list, the calls in section 8.1, libraries on device keys, tests. **Built** (section 8.1).
 3. **People and voiceprints in step,** with forgetting everywhere. Small, and the most useful part: every computer recognises everyone.
 4. **Meetings in step:** transcripts and summaries first, then sound on demand, with deleting everywhere. The list and status changes.
 5. **Jobs filed in the library** (section 7), and voiceprints for a job taken from it.
