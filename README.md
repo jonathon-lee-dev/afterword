@@ -43,7 +43,7 @@ You need [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and the libra
 uv sync
 uv run python scripts/setup_models.py           # add --whisper for the optional Whisper engine
 uv run python -m app.main                       # start the app
-uv run pytest                                   # run the tests
+uv run python scripts/run_tests.py              # run the tests, several files at once (two or three minutes)
 ```
 
 The two typefaces the app is set in, Inter and JetBrains Mono, are in `app/assets/fonts` and are loaded from there, so nothing needs installing on the computer.
@@ -62,6 +62,7 @@ Other scripts:
 | Script | What it does |
 |---|---|
 | `scripts/score.py` | Scores a transcript against a hand-checked reference: word error rate and wrong-speaker share. |
+| `scripts/run_tests.py` | Runs the tests several files at once, each in a Python of its own, and reports every file's result and exit code. Name files to run only those; `--whole` cuts no file into parts; `--times 5` runs everything five times over, for a crash that only comes in some runs; what follows `--` goes to pytest. `uv run pytest` still works, one test after another: about twenty minutes. |
 | `scripts/bench.py` | Times each stage of the pipeline on a meeting folder. |
 | `scripts/silent_install.cmd` | Installs, updates, repairs (or with `-Uninstall` removes) Afterword for the signed-in person without asking anything, for IT tools: [docs/IT-INSTALL.md](docs/IT-INSTALL.md). Run from an unzipped release; `scripts/silent_install.ps1` does the work. |
 | `scripts/package.ps1` | Builds the zip to hand to someone installing Afterword. With `-Publish -Notes "..."` it also publishes the zip on the Releases page as `v<version>`, which is where **Check for updates** looks. Publish only from a commit already merged into `main`. |
