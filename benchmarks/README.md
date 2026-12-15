@@ -1840,6 +1840,79 @@ ai_timing.py with the user's own settings (a copy): app.corrections.check and ap
 
 - Note: Sent the synthetic test transcript to the AI service the user chose; the time is mostly the service's.
 
+### Speaker prints several at once, alone (tried and folded into a larger change)
+
+`2026-12-15-speaker-prints-several-at-once-alone-tried-and-folded-into-a-larger-change` · 2026-12-15 · 03-board-room-hour
+
+profile_kept.py stand-in, main and the change in turns.
+
+- hour main s: 9.6
+- hour change s: 9.5
+- five prints microbench s: one by one 3.3; five at once 1.55
+- Note: Not kept on its own: the voiceprints finished sooner but speech to text of the meeting's last 30 s, running beside them, then finished later; together with pieces several at once it became pull request 91.
+- Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
+
+### Faster lookups of words found during the meeting (ClipCache.find)
+
+`2026-12-15-faster-lookups-of-words-found-during-the-meeting-clipcache.find` · 2026-12-15 · 03-board-room-hour
+
+find_bench.py: every stretch and gap of the hour looked up in the 1082 pieces the live worker transcribed.
+
+- lookups: 1093
+- pieces: 1082
+- hits: 1077
+- all lookups s: 0.041
+- loading the pieces s: 0.027
+- Note: Rejected before building: 0.04 s in all, too little to gain.
+- Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
+
+### Importing the large non-Qt libraries before PySide6
+
+`2026-12-15-importing-the-large-non-qt-libraries-before-pyside6` · 2026-12-15
+
+import_order.py: `import app.main` in fresh programs, 7 rounds each, as it is and with numpy, soundfile, sounddevice, soxr, rapidfuzz, urllib and others imported first.
+
+- as is median s: 0.74
+- others first median s: 0.82
+- modules PySide checks on import: 269
+- Note: Rejected: no gain. PySide6 reads each later-imported module's source to see whether it uses PySide (2.7 s under cProfile), but without the profiler the whole import takes 0.74 s.
+- Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
+
+### The app's processor use while it sits open
+
+`2026-12-15-the-app-s-processor-use-while-it-sits-open` · 2026-12-15
+
+idle_cpu.py and idle_profile.py: the window open on a copy of the user's data for a minute, on the meetings page and on the record page.
+
+- meetings page cpu s per minute: [1.53, 0.47]
+- record page cpu s per minute: 0.3
+- python part s per 30s: 0.12
+- Note: Not worth changing: under 1 % of one core. The Python part is mostly the Teams check, about nine times a second (a setting and two registry reads).
+- Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
+
+### Fitting a transcript's rows only once the page is shown
+
+`2026-12-15-fitting-a-transcript-s-rows-only-once-the-page-is-shown` · 2026-12-15
+
+row_passes.py: each full row fit when opening the hour's transcript (533 lines), with the fit skipped while the page is hidden.
+
+- full row passes first open: main 2; change 2
+- pass widths px: [305, 313]
+- Note: Rejected: the page still lays out at two widths after it is shown, so a pass was not saved; reverted. Remembering each line's height (pull request 107) was kept instead.
+- Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
+
+### Speaker voiceprints made during the meeting: how often the audio chosen early is the audio chosen after Stop
+
+`2026-12-15-speaker-voiceprints-made-during-the-meeting-how-often-the-audio-chosen-early-is-the-audio-chosen-after-stop` · 2026-12-15 · 03-board-room-hour, 02-board-room, 01-teams-call
+
+print_hits.py: each speaker's voiceprint audio chosen from the segments known some seconds before Stop, compared with the choice after it.
+
+- hour same of 5: 60 s before 5; 120 s before 4; 600 s before 3
+- 2min board room same of 5 30 s before: 0
+- teams call same of 3 30 s before: 1
+- Note: Led to pull request 108 (worth it on long meetings); short meetings gain little, as every new turn changes each speaker's best audio.
+- Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
+
 ## Notes on runs
 
 - `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).
