@@ -1913,6 +1913,35 @@ print_hits.py: each speaker's voiceprint audio chosen from the segments known so
 - Note: Led to pull request 108 (worth it on long meetings); short meetings gain little, as every new turn changes each speaker's best audio.
 - Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
 
+### Speech engines on a real recording: Parakeet v2 (app), v2 8-bit, v3, Canary 1B v2, Whisper large-v3
+
+`2026-12-15-speech-engines-on-a-real-recording-parakeet-v2-app-v2-8-bit-v3-canary-1b-v2-whisper-large-v3` · 2026-12-15 · real recording 15 Dec 2026 (130 s, one speaker reading technical text, Jabra microphone, board-room mode)
+
+Each engine given the app's own speaker stretches (0.1 s padding) except Whisper (whole track with its VAD) and a whole-track Parakeet run; scored with the app's normaliser against a best-guess reference, plus 18 hard terms (Kaldi, cepstral, Fbank, 25 ms...)
+
+- reference: best-guess reference written from the engines' agreement and the source text (reference-draft.txt), not yet checked by the speaker
+- hard terms: 18
+- word errors percent: app as recorded, final (vocabulary list + accepted AI word check) 7.7; parakeet v2, app's pieces, rerun 9.1; parakeet v2 int8, app's pieces 10.9; app as recorded, raw (vocabulary list applied) 11.8; parakeet v3, app's pieces 12.3; whisper large-v3, whole track with VAD 12.7; canary 1b v2, app's pieces 13.6; parakeet v2, whole track, onnx-asr default VAD cuts 19.5; parakeet v2 int8, whole track, onnx-asr default VAD cuts 20.5
+- hard terms right: app as recorded, final 14; whisper large-v3 11; parakeet v2 int8, app's pieces 10; parakeet v2, app's pieces 9; app as recorded, raw 9; canary 1b v2 8; parakeet v3 7; parakeet v2, whole track 4; parakeet v2 int8, whole track 3
+- run seconds for 130 s of audio: parakeet v2, app's pieces 27.4; parakeet v2 int8, app's pieces 9.2; parakeet v3, app's pieces 32.2; canary 1b v2, app's pieces 147.3; whisper large-v3 (int8, CPU) 621.9
+- Note: First accuracy test on real speech. Reference not yet checked by the speaker, so treat word errors as estimates; differences under ~2 points are within run-to-run noise (Parakeet v2 on the same pieces gave 11.8% live and 9.1% rerun).
+- Note: No local engine beats Parakeet v2 overall. The app's speaker-stretch pieces halve Parakeet's errors against onnx-asr's default cuts. The AI word check brought terms from 9/18 to 14/18. Cloud services not yet tested (no keys). Outputs in test-data/benchmark-runs/2026-12-15-real-recording-engines/.
+
+### Open speech models online on the same real recording: Cohere Transcribe 03-2026 and IBM Granite Speech (Hugging Face demos)
+
+`2026-12-15-open-speech-models-online-on-the-same-real-recording-cohere-transcribe-03-2026-and-ibm-granite-speech-hugging-face-demos` · 2026-12-15 · real recording 15 Dec 2026 (130 s, one speaker reading technical text, Jabra microphone, board-room mode)
+
+Whole recording (16 kHz mono) sent to the official Hugging Face demos; scored as the local engines, against the word-for-word reference and a clean one without stumbles and repeats
+
+- reference: best-guess references, not yet checked by the speaker: reference-draft.txt (word for word, stumbles count) and reference-clean.txt (stumbles and repeats left out)
+- hard terms: 18
+- word errors percent word for word: cohere transcribe 03-2026 (HF demo) 10.9; ibm granite speech (HF demo, timestamps stripped) 17.3; app as recorded, final 7.7; parakeet v2, app's pieces 9.1; whisper large-v3 12.7; canary 1b v2 13.6
+- word errors percent clean: cohere transcribe 03-2026 (HF demo) 5.7; canary 1b v2 8.5; whisper large-v3 8.5; app as recorded, final 13.7; parakeet v2, app's pieces 14.6; ibm granite speech (HF demo) 14.6; parakeet v3 17.0; app as recorded, raw 17.9
+- hard terms right: cohere transcribe 03-2026 (no vocabulary list, no AI check) 14; ibm granite speech 10; app as recorded, final (vocabulary list + AI check) 14; parakeet v2, app's pieces 9
+- demo seconds including queue: cohere transcribe 03-2026 9.8; ibm granite speech 141.5
+- Note: Cohere Transcribe is best by a wide margin: 5.7% word errors on the clean reference against 14.6% for Parakeet v2, and 14/18 hard terms with no vocabulary list or AI check (Parakeet 9/18). It writes clean text, leaving out stumbles. Apache 2.0, open weights (4.1 GB; a 2.0 release and a 0.9 GB 2.0-nano exist). Its speed on this PC's processor is not yet measured.
+- Note: IBM Granite Speech was no better than Parakeet (14.6% clean, 10/18 terms) and took 141 s including the queue. References still unchecked by the speaker.
+
 ## Notes on runs
 
 - `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).
