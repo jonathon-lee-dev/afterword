@@ -217,6 +217,7 @@ class RecordView(QWidget):
         self._started_at: str | None = None
         self._check_worker: _MicCheckWorker | None = None
         self._warning: str | None = None
+        self._calendar_note = ""  # what the calendar look-up had to say, kept in the status while recording
         self._detected = False
         self._stacked: bool | None = None
 
@@ -529,6 +530,7 @@ class RecordView(QWidget):
         if system is not None:
             self._db.set_setting("output_device", system.device_name)
         self._calendar_meeting = None
+        self._calendar_note = ""
         # Written now as well as at Stop, so a recording survives a crash and can still be processed.
         self._write_meeting(speaker_count=None, duration=None)
         self._write_hints()
@@ -618,7 +620,8 @@ class RecordView(QWidget):
         if self._recorder is None:
             return  # the recording has already stopped
         if isinstance(result, CalendarError):
-            self._status.setText(f"{self._status.text()} Calendar: {result}".strip())
+            self._calendar_note = f"Calendar: {result}"
+            self._tick()  # the status is rewritten ten times a second: the note is part of it from now on
             return
         meeting, self._me = result
         if meeting is None:
@@ -627,7 +630,8 @@ class RecordView(QWidget):
         names = meeting.names(self._me)
         if names and not parse_names(self._names.toPlainText()):
             self._names.setPlainText("\n".join(names))
-            self._status.setText(f"{self._status.text()} Attendees from the calendar: {meeting.subject}.".strip())
+            self._calendar_note = f"Attendees from the calendar: {meeting.subject}."
+            self._tick()
         self._write_meeting(speaker_count=None, duration=None)
         self._write_hints()
 
@@ -712,4 +716,6 @@ class RecordView(QWidget):
                 "No computer sound for a while. If people are talking in the call, check that "
                 "\"Computer sound from\" is the device Teams plays through."
             )
+        if self._calendar_note:
+            notes.append(self._calendar_note)
         self._status.setText("\n".join(notes) or "Recording.")
