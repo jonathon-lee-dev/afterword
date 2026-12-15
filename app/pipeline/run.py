@@ -48,7 +48,7 @@ from .nemotron import available as nemotron_available
 from .offline import blocked as network_attempts
 from .pieces import STRETCH_PADDING_SECONDS
 from .transcribe import ENGINES, PARAKEET_ENGINES, SpeechDetector, Transcriber, create_transcriber, usable_engine
-from .types import SpeakerSegment, Turn
+from .types import SpeakerSegment, Turn, Word
 from .vocabulary import Correction, apply_corrections, prompt_terms
 from .voiceprints import (
     FAST_SETTING,
@@ -61,6 +61,7 @@ from .voiceprints import (
     clean_intervals,
     invited_ids,
     match_people,
+    print_audio,
     speaker_print,
 )
 
@@ -369,6 +370,8 @@ def _run(
     early = loaded.transcriber if loaded.transcriber is not None and loaded.engine == engine else None
     engine_said: dict[str, dict] = {}
     finished_early: dict = {}
+    early_prints: dict = {}  # one-speaker tracks' voiceprints made ahead (_one_speaker_print), by track
+    owner_print_pool = ThreadPoolExecutor(1, thread_name_prefix="owner-print")
     beside = ThreadPoolExecutor(1, thread_name_prefix="transcribe-early") if early is not None else None
     if beside is not None:
         pools.append(beside)
@@ -432,6 +435,16 @@ def _run(
         progress(stage="voiceprints", status="loading model")
         # The worker's voiceprint model is the fast one, so it stands in only when that is what was chosen.
         embedder = (loaded.embedder if fast_voiceprints else None) or Embedder(models_dir, fast=fast_voiceprints)
+        # A track holding one person gets its voiceprint from that person's longest turns, after speech to text
+        # and bleed removal (below). Its words are often known long before that (finished early), so the print
+        # is made from them now, beside the rest, and used below if the turns choose exactly the same audio.
+        for name, done_early in finished_early.items():
+            label = _OWNER if mode == "own-laptop" and name == "mic" else "SPEAKER_00"
+            done_early.add_done_callback(
+                lambda future, name=name, label=label: future.exception() is None and early_prints.update(
+                    {name: owner_print_pool.submit(_one_speaker_print, embedder, tracks[name], _copies(future.result()[1]), label)}
+                )
+            )
         detector = (loaded.detector or SpeechDetector(models_dir)) if to_diarize else None
         for name in to_diarize:
             progress(stage="voiceprints", track=name)
@@ -522,9 +535,14 @@ def _run(
 
     # A track that was not separated has one speaker; their voiceprint comes from
     # their longest turns.
+    owner_print_pool.shutdown(wait=True)
     for name, track_turns in turns_by_track.items():
         if not prints[name]:
-            prints[name].update(_one_voice_print(embedder, tracks[name].samples, track_turns))
+            ahead = early_prints.get(name)
+            ahead = ahead.result() if ahead is not None and ahead.exception() is None else (None, None)
+            prints[name].update(_one_voice_print(embedder, tracks[name].samples, track_turns, ahead))
+            if any(found.embedding is not None and found is ahead[1] for found in prints[name].values()):
+                track_meta[name]["speaker_print_made_early"] = True
     del embedder
     loaded.embedder = None
 
@@ -647,14 +665,22 @@ def _speaker_prints(embedder, samples: np.ndarray, usable: list[SpeakerSegment],
     return {label: found for label, found in zip(labels, results, strict=True) if found}
 
 
-def _one_voice_print(embedder, samples: np.ndarray, track_turns: list[Turn]) -> dict[str, SpeakerPrint]:
+def _one_voice_print(embedder, samples: np.ndarray, track_turns: list[Turn], ahead=(None, None)) -> dict[str, SpeakerPrint]:
     """The voiceprint of the one speaker of a track that was not separated, from their longest turns, by their label.
 
     Nothing for a track whose turns are under more than one label: a separated track none of whose
-    speakers got a print of their own. A print of all its turns would mix their voices."""
+    speakers got a print of their own. A print of all its turns would mix their voices.
+
+    `ahead` is (the audio it was made from, the print) for a print made before bleed removal
+    (_one_speaker_print): used when these turns choose exactly the same audio."""
     if not track_turns or len({turn.speaker for turn in track_turns}) != 1:
         return {}
-    found = speaker_print(embedder, samples, [(turn.start, turn.end) for turn in track_turns])
+    intervals = [(turn.start, turn.end) for turn in track_turns]
+    chosen, made = ahead
+    if chosen is not None and made is not None and chosen == print_audio(intervals):
+        found = made
+    else:
+        found = speaker_print(embedder, samples, intervals)
     return {track_turns[0].speaker: found} if found else {}
 
 
@@ -664,6 +690,20 @@ def made_count(made: dict | None, prints: dict[str, SpeakerPrint]) -> int:
         return 0
     kept = {id(vector) for vector in made.values()}
     return sum(id(found.embedding) in kept for found in prints.values())
+
+
+def _copies(words: list[Word]) -> list[Word]:
+    return [Word(w.text, w.start, w.end, w.conf) for w in words]
+
+
+def _one_speaker_print(embedder, track: Track, words: list[Word], label: str):
+    """The voiceprint of a track holding one person, from the turns these words make, and the audio it was made
+    from (voiceprints.print_audio), so it can stand in for the one made after bleed removal if that is the same."""
+    turns = build_turns(words, [label] * len(words), track.name)
+    if not turns:
+        return None, None
+    intervals = [(t.start, t.end) for t in turns]
+    return print_audio(intervals), speaker_print(embedder, track.samples, intervals)
 
 
 def _finish_one_speaker(folder: Path, name: str, samples: np.ndarray, transcriber, detector, reuse: bool):

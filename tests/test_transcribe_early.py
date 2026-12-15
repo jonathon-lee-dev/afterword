@@ -146,3 +146,29 @@ def test_the_owner_s_track_is_finished_while_the_speakers_are_separated(tmp_path
     owner = [thread for thread, size, speech in early.calls if not speech and size > 20 * MODEL_SAMPLE_RATE]
     assert owner and all(thread.startswith("transcribe-early") for thread in owner)
     assert len(early.calls) == len(later.calls) + 1
+
+def test_the_owner_s_voiceprint_is_made_beside_the_rest_and_is_the_same(tmp_path, monkeypatch):
+    """Made from the owner's turns as soon as their words are known, and used when bleed removal leaves the
+    same audio to choose (run._one_speaker_print)."""
+    monkeypatch.setattr(pieces, "CHECK_SECONDS", 30.0)
+    without = _run(_meeting(tmp_path / "later", "own-laptop"), monkeypatch, _Transcriber(), early=False)
+    beside = _run(_meeting(tmp_path / "early", "own-laptop"), monkeypatch, _Transcriber(), early=True)
+
+    assert beside["meta"]["tracks"]["mic"].get("speaker_print_made_early") is True
+    assert "speaker_print_made_early" not in without["meta"]["tracks"]["mic"]
+    a, b = (np.load(tmp_path / name / "embeddings.npz") for name in ("later", "early"))
+    assert sorted(a.files) == sorted(b.files) and all(np.array_equal(a[k], b[k]) for k in a.files)
+
+
+def test_an_owner_s_voiceprint_made_ahead_is_not_used_for_other_audio(monkeypatch):
+    """When the turns after bleed removal choose other audio, the print is made again from that."""
+    from app.pipeline.audio import Track
+    from app.pipeline.types import Turn
+    from app.pipeline.voiceprints import print_audio
+
+    samples = np.concatenate([np.full(10 * MODEL_SAMPLE_RATE, 0.1, dtype=np.float32), np.full(10 * MODEL_SAMPLE_RATE, 0.3, dtype=np.float32)])
+    track = Track("mic", samples, 20.0, -10.0)
+    words = [Word("a", 1.0, 4.0, 0.9), Word("b", 12.0, 18.0, 0.9)]
+    chosen, made = run_module._one_speaker_print(_Embedder(), track, words, "OWNER")
+    assert chosen == print_audio([(1.0, 4.0), (12.0, 18.0)]) and made is not None
+    assert chosen != print_audio([(1.0, 4.0)])  # what is left if bleed removal drops the second turn
