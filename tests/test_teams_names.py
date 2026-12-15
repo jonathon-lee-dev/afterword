@@ -148,3 +148,12 @@ def test_the_synthetic_teams_call_is_named_from_a_transcript_built_from_its_refe
     remote = {speaker["id"] for speaker in transcript["speakers"] if speaker["track"] == "system"}
     assert {found.speaker_id for found in result.names} <= remote
     assert {found.name for found in result.names} == {"Priya", "Tom", "Mei"}
+
+
+def test_a_long_teams_line_still_counts_where_it_ends():
+    from app.teams_names import _overlap
+
+    # Someone talked for two minutes without a break: Teams wrote one cue from 10 s to 130 s.
+    cues = [Cue(10.0, 130.0, "Priya Shah"), Cue(130.5, 135.0, "Tom Reid")]
+    heard = _overlap([(100.0, 120.0), (131.0, 134.0)], cues)
+    assert heard == {"Priya Shah": 20.0, "Tom Reid": 3.0}

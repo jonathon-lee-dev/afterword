@@ -270,3 +270,62 @@ def test_deleted_rows_are_overwritten_in_the_file(db):
     db.delete_person(priya.id)
     db._db.execute("PRAGMA wal_checkpoint")
     assert b"VOICE-MARK-1234!" not in db._path.read_bytes()
+
+
+def test_forgetting_a_person_also_removes_a_voice_of_theirs_merged_into_another(db, tmp_path):
+    priya, tom = db.get_or_add_person("Priya"), db.get_or_add_person("Tom")
+    folder, meeting_id = _meeting_with_voices(db, tmp_path, "a", {"S1": priya.id, "S2": tom.id})
+    # S4 was named Priya, which kept its voiceprint, and then merged into S1: the transcript no longer lists it.
+    np.savez(folder / "embeddings.npz", S1=_print(1), S2=_print(2), S4=_print(4))
+    db.save_voiceprint(priya.id, _print(4), "system", meeting_id)
+
+    db.delete_voiceprints(priya.id)
+
+    assert _kept(folder) == ["S2"]
+    assert not (folder / "live" / "system.prints.npz").exists()
+
+
+def test_a_merged_away_voice_goes_when_the_person_is_deleted_too(db, tmp_path):
+    priya = db.get_or_add_person("Priya")
+    folder, meeting_id = _meeting_with_voices(db, tmp_path, "a", {"S2": None})
+    np.savez(folder / "embeddings.npz", S2=_print(2), S4=_print(4))  # nobody in the transcript is Priya any more
+    db.save_voiceprint(priya.id, _print(4), "system", meeting_id)
+
+    db.delete_person(priya.id)
+
+    assert _kept(folder) == ["S2"]
+
+
+def test_deleting_a_meeting_with_its_voices_forgotten_empties_its_voice_files(db, tmp_path):
+    from app.store.forget import forget_meeting
+
+    tom = db.get_or_add_person("Tom")
+    folder, _ = _meeting_with_voices(db, tmp_path, "a", {"S1": tom.id, "S2": None})
+
+    forget_meeting(folder)
+
+    assert _kept(folder) == []
+    assert not (folder / "live" / "system.prints.npz").exists() and (folder / "live" / "hints.json").exists()
+    forget_meeting(tmp_path / "gone")  # a folder that is not there: nothing to do
+
+
+def test_names_are_the_same_person_whatever_the_capitals_in_any_alphabet(db):
+    jurgen = db.get_or_add_person("Jürgen")
+    assert db.get_or_add_person("JÜRGEN").id == jurgen.id
+    assert db.person_named(" jürgen ").id == jurgen.id
+    assert not db.rename_person(db.get_or_add_person("Tom").id, "JÜRGEN")  # someone else has that name
+
+
+def test_a_database_another_program_is_writing_is_waited_for(db, tmp_path):
+    import sqlite3
+    import threading
+
+    assert db._db.execute("PRAGMA busy_timeout").fetchone()[0] == 10_000
+    other = sqlite3.connect(tmp_path / "data" / "app.db", check_same_thread=False, isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")  # the pipeline, say, part way through writing
+    threading.Timer(0.5, lambda: other.execute("COMMIT")).start()
+
+    db.set_setting("match_threshold", 0.75)  # waits, rather than failing with "database is locked"
+
+    assert db.get_setting("match_threshold") == "0.75"
+    other.close()

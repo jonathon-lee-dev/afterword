@@ -54,6 +54,13 @@ def test_uncovered_lists_the_audio_no_stretch_covers():
     assert uncovered(stretches, duration=9.0) == [(0.0, 1.0), (6.0, 9.0)]
 
 
+def test_uncovered_leaves_out_the_padding_the_stretches_are_heard_with():
+    stretches = [SpeakerSegment(1.0, 3.0, "A"), SpeakerSegment(3.5, 6.0, "B")]
+    # The gap of half a second between the stretches is all padding: nothing is left of it to hear again.
+    assert uncovered(stretches, duration=9.0, padding=0.25) == [(0.0, 0.75), (6.25, 9.0)]
+    assert uncovered([], duration=9.0, padding=0.25) == [(0.0, 9.0)]  # the ends of the track are not padding
+
+
 def test_coalesce_orders_turns_and_joins_neighbours_by_one_speaker():
     turns = [
         Turn(5.0, 6.0, "A", "mic", [Word("c", 5.0, 6.0)]),

@@ -46,3 +46,12 @@ def test_one_shared_word_is_not_enough():
     mic = [_turn(10.0, "OWNER", "mic", "Okay, next item.")]
     kept, removed = remove_bleed(mic, system)
     assert kept == mic and removed == []
+
+
+def test_a_doubt_about_who_spoke_stays_with_what_is_left_of_the_turn():
+    # Board room: both tracks are separated, and the check after the meeting doubted the microphone turn's speaker.
+    system = [_turn(4.0, "SPEAKER_00", "system", "Yes, loud and clear.")]
+    mic = [_turn(2.0, "SPEAKER_01", "mic", "Can you hear me? Yes loud in clear. Great.")]
+    mic[0].suggested = "SPEAKER_02"
+    kept, removed = remove_bleed(mic, system, gap=5.0)
+    assert [(t.text, t.suggested) for t in kept] == [("Can you hear me? Great.", "SPEAKER_02")]

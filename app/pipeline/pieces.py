@@ -186,7 +186,7 @@ def settled_clips(
     audio before it is needed only for the pieces returned here.
     """
     stretches = speaker_stretches(segments)
-    gaps = uncovered(stretches, scored_seconds)
+    gaps = uncovered(stretches, scored_seconds, padding=STRETCH_PADDING_SECONDS)  # as run.py asks for them
     settled_until = scored_seconds - _SETTLE_SECONDS
     clips = [
         (s.start - STRETCH_PADDING_SECONDS, s.end + STRETCH_PADDING_SECONDS, True)

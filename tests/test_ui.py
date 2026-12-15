@@ -1,5 +1,6 @@
 import json
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -241,7 +242,7 @@ def _watch(window, monkeypatch):
     window._meeting_timer.stop()
     monkeypatch.setattr(window, "_bring_forward", lambda: None)
 
-    def poll(times=10):  # more readings than a change needs to count
+    def poll(times=60):  # more readings than a change needs to count (an end needs 50: five seconds)
         for _ in range(times):
             window._poll_meeting()
 
@@ -279,7 +280,7 @@ def test_a_meeting_stopped_from_the_note_is_not_recorded_again(window, monkeypat
     poll()
     recording_notice._notice.stop_button.click()  # the note's Stop stops the recording
     assert not window.record_view.is_recording and recording_notice._notice is None
-    poll(50)  # the same meeting carries on
+    poll(80)  # the same meeting carries on
     assert not window.record_view.is_recording and len(window.db.meetings()) == 1
 
 

@@ -2,6 +2,7 @@
 
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -32,6 +33,27 @@ def app_data_dir() -> Path:
     else:
         base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
     return base / "Afterword"
+
+
+MEETING_FOLDER_FORMAT = "%Y-%m-%d_%H%M%S"  # a meeting's folder is named for when it started
+
+
+def new_meeting_folder(meetings: Path, started: datetime) -> Path:
+    """Make a new, empty folder for a meeting that started at `started`, inside `meetings`, and return it.
+
+    It is named for that second, such as 2026-12-15_093000. A folder of that name already there (a
+    meeting stopped and another started within the same second) is never used again: the new one
+    is 2026-12-15_093000-2, and so on."""
+    name = started.strftime(MEETING_FOLDER_FORMAT)
+    Path(meetings).mkdir(parents=True, exist_ok=True)
+    folder, number = Path(meetings) / name, 1
+    while True:
+        try:
+            folder.mkdir(exist_ok=False)
+            return folder
+        except FileExistsError:
+            number += 1
+            folder = Path(meetings) / f"{name}-{number}"
 
 
 # Folder names inside models/. scripts/setup_models.py fills them.

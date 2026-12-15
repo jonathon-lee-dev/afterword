@@ -166,17 +166,23 @@ def speaker_stretches(
     return sorted(stretches, key=lambda s: (s.start, s.end))
 
 
-def uncovered(stretches: list[SpeakerSegment], duration: float, min_length: float = 0.5) -> list[tuple[float, float]]:
-    """The parts of a track no stretch covers, at least `min_length` seconds long."""
+def uncovered(
+    stretches: list[SpeakerSegment], duration: float, min_length: float = 0.5, padding: float = 0.0
+) -> list[tuple[float, float]]:
+    """The parts of a track no stretch covers, at least `min_length` seconds long.
+
+    `padding` is the sound each stretch is given on either side when it is transcribed: a gap is made
+    that much shorter at each end it shares with a stretch, so a word at a stretch's edge is not heard
+    again in the gap. A gap that leaves nothing is left out."""
     gaps = []
-    position = 0.0
+    position, after_stretch = 0.0, False
     for stretch in sorted(stretches, key=lambda s: s.start):
         if stretch.start - position >= min_length:
-            gaps.append((position, stretch.start))
-        position = max(position, stretch.end)
+            gaps.append((position + padding if after_stretch else position, stretch.start - padding))
+        position, after_stretch = max(position, stretch.end), True
     if duration - position >= min_length:
-        gaps.append((position, duration))
-    return gaps
+        gaps.append((position + padding if after_stretch else position, duration))
+    return [(start, end) for start, end in gaps if end > start]
 
 
 def coalesce_turns(turns: list[Turn], gap: float = TURN_GAP_SECONDS) -> list[Turn]:

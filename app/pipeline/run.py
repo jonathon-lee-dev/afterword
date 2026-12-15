@@ -152,10 +152,16 @@ def speaker_hints(
     if speaker_count and track == counted_track:
         return {"num_speakers": speaker_count}
     if mode == "own-laptop" and track == "system":
-        expected = len([name for name in attendees if name != owner])
+        # The owner's name as typed in the Attendees box may differ in case or spacing (as voiceprints.invited_ids allows).
+        expected = len([name for name in attendees if _plain_name(name) != _plain_name(owner)])
     else:
         expected = len(attendees)
     return {"max_speakers": expected} if expected else {}
+
+
+def _plain_name(name: str | None) -> str:
+    """A name as names are compared: single spaces, lower case."""
+    return " ".join((name or "").split()).lower()
 
 
 def one_speaker(hints: dict[str, int]) -> bool:
@@ -203,6 +209,36 @@ def run(
     meeting was recorded (pieces.py) and does everything again. `loaded` holds
     models that are already in memory (see Loaded).
     """
+    pools: list[ThreadPoolExecutor] = []
+    try:
+        return _run(
+            pools, folder, mode, speaker_count, engine, models_dir, corrections, db_path, progress, diarizer, use_live,
+            fast_voiceprints, loaded,
+        )
+    except BaseException:
+        # Work queued beside the main steps is dropped, so a run that failed does not go on using the
+        # processor, or keep its program from exiting, until that work is done.
+        for pool in pools:
+            pool.shutdown(wait=False, cancel_futures=True)
+        raise
+
+
+def _run(
+    pools: list,
+    folder: Path,
+    mode: str | None,
+    speaker_count: int | None,
+    engine: str | None,
+    models_dir: Path,
+    corrections: list[Correction] | None,
+    db_path: Path | None,
+    progress: Progress,
+    diarizer: str | None,
+    use_live: bool,
+    fast_voiceprints: bool | None,
+    loaded: Loaded | None,
+) -> dict:
+    """`run`, with each thread pool it starts added to `pools`, for `run` to stop if it fails."""
     loaded = loaded or Loaded()
     if diarizer is not None and diarizer not in DIARIZERS:
         raise PipelineError(f"Speaker separation must be one of {', '.join(DIARIZERS)}; got {diarizer!r}")
@@ -274,7 +310,14 @@ def run(
         if name not in read:
             track_meta[name] = {"status": "missing"}
             continue
-        track, from_worker = read[name].result()
+        try:
+            track, from_worker = read[name].result()
+        except (RuntimeError, OSError, ValueError) as error:
+            # An empty or damaged file (a recording that never got going, a disk that filled up). The
+            # other track is still worth a transcript.
+            track_meta[name] = {"status": "unreadable", "error": str(error)}
+            progress(stage="load", track=name, status="could not be read, skipped")
+            continue
         peak = None if track.peak_dbfs == float("-inf") else round(track.peak_dbfs, 1)
         track_meta[name] = {"status": "processed", "duration": round(track.duration, 2), "peak_dbfs": peak}
         if from_worker:
@@ -286,10 +329,14 @@ def run(
             tracks[name] = track
     if all(meta["status"] == "missing" for meta in track_meta.values()):
         raise PipelineError(f"No recording found in {folder} (expected {' and '.join(TRACK_FILES.values())})")
+    if all(meta["status"] in ("missing", "unreadable") for meta in track_meta.values()):
+        unreadable = [TRACK_FILES[name] for name, meta in track_meta.items() if meta["status"] == "unreadable"]
+        raise PipelineError(f"The recording in {folder} could not be read ({' and '.join(unreadable)} empty or damaged)")
     if meeting.get("duration") is None:
         # Cut short by a crash, so Stop never wrote it down: the tracks, repaired as they were read, know.
         meeting["duration"] = round(max(meta.get("duration", 0.0) for meta in track_meta.values()), 1)
         _write_json(meeting_path, meeting)
+    recorded = loaded.recorded = None  # the worker's copies at the devices' rates: `tracks` has what is needed
     timings["load"] = clock.lap()
 
     # 2. Speaker separation first, so the speech model can be given one speaker at a
@@ -323,6 +370,8 @@ def run(
     engine_said: dict[str, dict] = {}
     finished_early: dict = {}
     beside = ThreadPoolExecutor(1, thread_name_prefix="transcribe-early") if early is not None else None
+    if beside is not None:
+        pools.append(beside)
     if beside is not None and loaded.detector is not None:
         for name in tracks:
             if name not in to_diarize:
@@ -369,6 +418,7 @@ def run(
             result = pyannote.diarize(tracks[name].samples, MODEL_SAMPLE_RATE, **hints[name])
             segments[name], exclusive[name] = result.full, result.exclusive
         del pyannote
+    loaded.nemotron = None  # the live worker's model: `del` alone frees nothing while `loaded` holds it
     timings["diarize"] = clock.lap()
 
     # 3. Voiceprints, and a second look at the diarizer's work. Segments with no
@@ -458,6 +508,9 @@ def run(
                 track_meta[name]["status"] = "no-speech"
             turns_by_track[name] = track_turns
         del transcriber, detector
+    # The live worker's models are let go of as well, and what still refers to them.
+    loaded.transcriber = loaded.detector = early = None
+    finished_early.clear()
     timings["transcribe"] = clock.lap()
 
     # 5. Bleed removal: drop what the microphone heard of the remote attendees.
@@ -470,11 +523,10 @@ def run(
     # A track that was not separated has one speaker; their voiceprint comes from
     # their longest turns.
     for name, track_turns in turns_by_track.items():
-        if not prints[name] and track_turns:
-            found = speaker_print(embedder, tracks[name].samples, [(t.start, t.end) for t in track_turns])
-            if found:
-                prints[name][track_turns[0].speaker] = found
+        if not prints[name]:
+            prints[name].update(_one_voice_print(embedder, tracks[name].samples, track_turns))
     del embedder
+    loaded.embedder = None
 
     # 6-9. Merge the tracks, apply the vocabulary, flag what is doubtful, name the known voices.
     #     The vocabulary comes first: a word it corrects is the user's own spelling, not a doubt.
@@ -595,6 +647,17 @@ def _speaker_prints(embedder, samples: np.ndarray, usable: list[SpeakerSegment],
     return {label: found for label, found in zip(labels, results, strict=True) if found}
 
 
+def _one_voice_print(embedder, samples: np.ndarray, track_turns: list[Turn]) -> dict[str, SpeakerPrint]:
+    """The voiceprint of the one speaker of a track that was not separated, from their longest turns, by their label.
+
+    Nothing for a track whose turns are under more than one label: a separated track none of whose
+    speakers got a print of their own. A print of all its turns would mix their voices."""
+    if not track_turns or len({turn.speaker for turn in track_turns}) != 1:
+        return {}
+    found = speaker_print(embedder, samples, [(turn.start, turn.end) for turn in track_turns])
+    return {track_turns[0].speaker: found} if found else {}
+
+
 def made_count(made: dict | None, prints: dict[str, SpeakerPrint]) -> int:
     """How many of `prints` are ones the live worker made during the meeting (`made`)."""
     if not made:
@@ -632,7 +695,7 @@ def _transcribe_by_speaker(
     """
     samples = track.samples
     turns: list[Turn] = []
-    gaps = list(uncovered(stretches, track.duration))
+    gaps = list(uncovered(stretches, track.duration, padding=STRETCH_PADDING_SECONDS))
     total = len(stretches) + len(gaps)
     count = counted or (lambda done, total: None)
     bounds = [

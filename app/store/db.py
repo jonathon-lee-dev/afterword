@@ -134,6 +134,9 @@ def _person(row) -> "Person | None":
 
 
 COPY_DAYS = 30  # how long the copy saved before an upgrade is kept (see _upgrade)
+# How long a connection waits for another process to finish writing before it gives up (SQLite's busy timeout).
+# The rollback journal is kept, not WAL: the copies, backups and deletions of app.db know nothing of -wal files.
+BUSY_SECONDS = 10.0
 _WIPED = "deleted_data_wiped"  # set once the space left by data deleted before secure_delete was on is cleared
 
 
@@ -141,7 +144,10 @@ class Database:
     def __init__(self, path: Path):
         self._path = Path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(str(path))
+        self._db = sqlite3.connect(str(path), timeout=BUSY_SECONDS)
+        # The app, the pipeline and the live worker each have the database open. One that finds another
+        # writing waits for it, rather than failing at once with "database is locked".
+        self._db.execute(f"PRAGMA busy_timeout = {int(BUSY_SECONDS * 1000)}")
         self._db.execute("PRAGMA foreign_keys = ON")
         # Deleted rows are overwritten, not just marked free, so a forgotten voiceprint cannot be read back
         # from the file.
@@ -185,12 +191,20 @@ class Database:
             rows = self._db.execute("SELECT folder FROM meetings WHERE id = ?", (meeting_id,))
         return [Path(folder) for (folder,) in rows]
 
-    def _forget_voice_files(self, person_id: int | None = None, voice: tuple[np.ndarray, int | None] | None = None) -> None:
-        """After voiceprints are deleted: the same voices go from the meetings' files and the upgrade copies (forget.py)."""
+    def _person_prints(self, person_id: int) -> list[np.ndarray]:
+        """A person's saved voiceprints, read before they are deleted so the same voices can go from the meetings' files."""
+        rows = self._db.execute("SELECT embedding FROM voiceprints WHERE person_id = ?", (person_id,))
+        return [np.frombuffer(blob, dtype=np.float32).copy() for (blob,) in rows]
+
+    def _forget_voice_files(
+        self, person_id: int | None = None, voice: tuple[np.ndarray, int | None] | None = None, prints=()
+    ) -> None:
+        """After voiceprints are deleted: the same voices go from the meetings' files and the upgrade copies (forget.py).
+        `prints` are the person's voiceprints as they were before they were deleted."""
         from . import forget
 
         if person_id is not None:
-            forget.forget_person(self._meeting_folders(), person_id)
+            forget.forget_person(self._meeting_folders(), person_id, prints)
         if voice is not None and voice[1] is not None:
             for folder in self._meeting_folders(voice[1]):
                 forget.forget_print(folder, voice[0])
@@ -216,7 +230,7 @@ class Database:
                 self._db.executescript(f"BEGIN;\n{_UPGRADES[number - 1]}\nPRAGMA user_version = {number + 1};\nCOMMIT;")
             return
         # A copy first, so the data can be got back if an upgrade goes wrong: app-layout-1.db and so on.
-        copy = sqlite3.connect(str(path.with_name(f"{path.stem}-layout-{layout}{path.suffix}")))
+        copy = sqlite3.connect(str(path.with_name(f"{path.stem}-layout-{layout}{path.suffix}")), timeout=BUSY_SECONDS)
         try:
             self._db.backup(copy)
         finally:
@@ -278,7 +292,11 @@ class Database:
         return max(highest, int(self.get_setting(_LAST_PERSON_ID, "0"))) + 1
 
     def person_named(self, name: str) -> Person | None:
-        return _person(self._db.execute(f"{_PERSON} WHERE name = ? COLLATE NOCASE", (name.strip(),)).fetchone())
+        """The person of this name, whatever its case. Compared in Python: SQLite's NOCASE folds only A to Z,
+        so "Jürgen" and "JÜRGEN" would be two people."""
+        name = name.strip()
+        found = [person for person in self.people() if person.name.casefold() == name.casefold()]
+        return next((person for person in found if person.name == name), found[0] if found else None)
 
     def get_or_add_person(self, name: str, email: str | None = None) -> Person:
         """The person of this email, else of this name, else someone new.
@@ -318,6 +336,7 @@ class Database:
 
         Transcripts already made keep the name; the id is never used again (see _LAST_PERSON_ID).
         """
+        prints = self._person_prints(person_id)
         with self._db:
             last = self._next_person_id() - 1
             self._db.execute(
@@ -326,7 +345,7 @@ class Database:
             )
             forgotten = self._db.execute("DELETE FROM voiceprints WHERE person_id = ?", (person_id,)).rowcount
             self._db.execute("DELETE FROM people WHERE id = ?", (person_id,))
-        self._forget_voice_files(person_id=person_id)
+        self._forget_voice_files(person_id=person_id, prints=prints)
         return forgotten
 
     # Voiceprints
@@ -377,9 +396,10 @@ class Database:
 
     def delete_voiceprints(self, person_id: int) -> int:
         """Forget a person's voice (plan.md section 10), in the meetings' files too. Returns how many were deleted."""
+        prints = self._person_prints(person_id)
         with self._db:
             forgotten = self._db.execute("DELETE FROM voiceprints WHERE person_id = ?", (person_id,)).rowcount
-        self._forget_voice_files(person_id=person_id)
+        self._forget_voice_files(person_id=person_id, prints=prints)
         return forgotten
 
     def person_voices(self, person_id: int) -> list[SavedVoice]:

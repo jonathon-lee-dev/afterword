@@ -74,10 +74,6 @@ SECOND_PASS_KEEP_SECONDS = 1800.0
 # before Stop, it was the same audio for all five speakers of the hour's test meeting (print_hits.py).
 PRINTS_EVERY_SECONDS = 30.0
 
-# Each speaker's voiceprint is made during the meeting from the audio the pipeline would choose for it as
-# things stand (voiceprints.print_audio), looked at again each time this much more has been scored. Chosen a
-# minute before Stop, it was the same audio for all five speakers of the hour's test meeting (print_hits.py). = 30.0
-
 # After the recording stops, the worker keeps its models in memory this long for
 # the app to say "finish the meeting". The app says it at once, or closes the
 # worker when the meeting must wait behind another (record_view.stop); then the
@@ -91,18 +87,36 @@ def default_threads() -> int:
 
 
 class Tail:
-    """The newest part of a track at 16 kHz: sound that has arrived and may still be needed."""
+    """The newest part of a track at 16 kHz: sound that has arrived and may still be needed.
+
+    The sound is kept in a buffer with room to spare, which doubles when it fills, so taking in a block
+    costs the block alone. Copying everything kept for every block, as joining arrays does, took 33 ms a
+    block once half an hour was kept ("Tail.append cost" in benchmarks/README.md). `samples` is a view
+    of the buffer: it stays valid, as the buffer is only ever written past its end, or replaced."""
 
     def __init__(self):
         self.start = 0  # the track sample the kept audio begins at
-        self.samples = np.zeros(0, dtype=np.float32)
+        self._buffer = np.zeros(0, dtype=np.float32)
+        self._first = 0  # where in the buffer the kept audio begins
+        self._length = 0
+
+    @property
+    def samples(self) -> np.ndarray:
+        return self._buffer[self._first : self._first + self._length]
 
     @property
     def end(self) -> int:
-        return self.start + len(self.samples)
+        return self.start + self._length
 
     def append(self, samples: np.ndarray) -> None:
-        self.samples = np.concatenate([self.samples, samples])
+        count = len(samples)
+        if self._first + self._length + count > len(self._buffer):
+            # A new buffer, twice what is needed, with the kept audio moved to its start.
+            buffer = np.zeros(max(2 * (self._length + count), MODEL_SAMPLE_RATE), dtype=np.float32)
+            buffer[: self._length] = self.samples
+            self._buffer, self._first = buffer, 0
+        self._buffer[self._first + self._length : self._first + self._length + count] = samples
+        self._length += count
 
     def skip(self, count: int) -> None:
         """Count `count` samples of silence as received without keeping them. Only while nothing is kept."""
@@ -111,7 +125,9 @@ class Tail:
     def drop_before(self, sample: int) -> None:
         if sample > self.start:
             sample = min(sample, self.end)
-            self.samples, self.start = self.samples[sample - self.start :], sample
+            self._first += sample - self.start
+            self._length -= sample - self.start
+            self.start = sample
 
 
 class SingleTrack:
@@ -535,8 +551,9 @@ def follow(
             name = names[index] if index < len(names) else None
             if name in tracks:
                 tracks[name].receive(resamplers[name].resample_chunk(samples, last=False))
-        # One piece of work, then back to the pipe, so stopping never waits long.
-        idle = not any(track.work() for track in tracks.values())
+        # One piece of work on each track, then back to the pipe, so stopping never waits long. Every track
+        # gets its turn (a list, not any(), which would stop at the first busy one and starve the other).
+        idle = not any([track.work() for track in tracks.values()])
         if time.monotonic() - saved >= SAVE_EVERY_SECONDS:
             for track in tracks.values():
                 track.save(folder)
