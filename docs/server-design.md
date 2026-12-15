@@ -96,7 +96,7 @@ Cases to handle:
 - **Sent to the server:** the two sound tracks, `meeting.json` (mode, start time, attendee names, device names), the vocabulary, and the voiceprints with names and emails. Not sent: voice clips, other meetings, other settings, Microsoft 365 sign-ins, AI keys.
 - **Kept on the server:** only while the job runs, and until the laptop has collected the result or 24 hours have passed, whichever is first. The job folder sits on an encrypted disk.
 - **Server logs:** job number, device, times, sizes and success or failure. No names, words or audio.
-- **Voiceprints are not pooled.** Each laptop's people stay on that laptop, as now. Sharing voices across the organisation would be useful, but plan.md section 10 already says it needs consent and sign-off. It is left for later and not designed here.
+- **Voiceprints are not pooled.** Each laptop's people stay on that laptop, as now. Sharing voices across the organisation would be useful, but plan.md section 10 already says it needs consent and sign-off. It is designed separately, in docs/shared-library-design.md: a shared library the server keeps only when it is switched on. Without it, everything in this section holds.
 - **Forgetting someone** (`app/store/forget.py`) needs no server change, because the server keeps nothing after a job.
 
 ## 6. The server

@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtWidgets import QApplication, QBoxLayout, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QBoxLayout, QInputDialog, QLabel, QMessageBox
 
 from app.capture import CaptureError, Device
 from app.capture.sample import VoiceSample, write_sample
@@ -573,21 +573,94 @@ def test_tiles_sit_up_to_three_a_row(page, db, monkeypatch, qapp):
     assert places == [(0, 0), (0, 1), (0, 2), (1, 0)]
 
 
-def test_in_a_narrow_window_the_list_sits_above_and_the_cards_stack(page):
+def test_in_a_narrow_window_the_cards_stack(page):
     page.resize(1200, 700)
-    assert page._body.direction() == QBoxLayout.Direction.LeftToRight
     assert page._columns.direction() == QBoxLayout.Direction.LeftToRight
     assert page._side_layout.indexOf(page._manage_card) == 1  # under the profile
-    page.resize(900, 700)
-    assert page._body.direction() == QBoxLayout.Direction.LeftToRight
+    page.resize(760, 700)
     assert page._columns.direction() == QBoxLayout.Direction.TopToBottom
     assert page._side_layout.indexOf(page._manage_card) == -1  # last, after the voices
     assert page._main_layout.indexOf(page._manage_card) == page._main_layout.count() - 2
-    page.resize(480, 700)
-    assert page._body.direction() == QBoxLayout.Direction.TopToBottom
-    assert page.minimumSizeHint().width() <= 480  # nothing in it forces the window wide
+    page.resize(360, 700)
+    assert page.minimumSizeHint().width() <= 360  # nothing in it forces the window wide
     page.resize(1200, 700)
     assert page._side_layout.indexOf(page._manage_card) == 1
+
+
+def test_the_list_of_people_is_a_panel_for_the_sidebar_never_over_the_page(page):
+    # The main window shows it in the sidebar's column; on its own the page keeps it hidden.
+    assert page.side_panel.parent() is page and page.side_panel.isHidden()
+    assert page._list.parent() is page.side_panel and page._add.parent() is page.side_panel
+    assert not any(isinstance(child, QLabel) and child.text() == "People" and child.isVisible() for child in page.findChildren(QLabel))
+
+
+def _meeting_with(tmp_path, name, speakers, turns, started="2026-12-01T10:00:00", info=None):
+    folder = tmp_path / name
+    folder.mkdir()
+    (folder / "transcript.json").write_text(json.dumps({"speakers": speakers, "turns": turns}), encoding="utf-8")
+    (folder / "meeting.json").write_text(json.dumps(info or {}), encoding="utf-8")
+    return folder
+
+
+def test_the_time_a_person_spoke_is_read_from_a_meetings_transcript(tmp_path):
+    folder = _meeting_with(
+        tmp_path,
+        "m",
+        [{"id": "S1", "person_id": 1}, {"id": "S2", "person_id": 2}, {"id": "S3", "person_id": None}, {"id": "S4", "person_id": 4}],
+        [{"speaker": "S1", "start": 0, "end": 90}, {"speaker": "S2", "start": 90, "end": 95},
+         {"speaker": "S1", "start": 95, "end": 125}, {"speaker": "S3", "start": 125, "end": 200}, {"speaker": "S2"}],
+    )
+    assert people_module.time_spoken(str(folder)) == {1: 120.0, 2: 5.0, 4: 0.0}  # S4 has no lines left, but was named
+    assert people_module.time_spoken(str(tmp_path / "gone")) == {}
+    (folder / "transcript.json").write_text("not json", encoding="utf-8")
+    assert people_module.time_spoken(str(folder)) == {}  # read again once the file changes
+
+
+def test_a_meeting_in_the_profile_says_when_what_and_how_long_they_spoke(db, tmp_path):
+    plain = _meeting_with(tmp_path, "a", [], [])
+    named = _meeting_with(tmp_path, "b", [], [], info={"duration": 1500, "calendar": {"subject": "Budget review"}})
+    db.add_meeting(plain, "2026-12-01T10:00:00", "board-room", "done")
+    db.add_meeting(named, "2025-11-03T09:30:00", "own-laptop", "done")
+    plain_meeting, named_meeting = sorted(db.meetings(), key=lambda m: m.folder)
+    assert people_module.meeting_row_text(plain_meeting, 130, 2026) == ("Tue 01 Dec, 10:00", "Board room · spoke 2 min")
+    assert people_module.meeting_row_text(named_meeting, 20, 2026) == ("Budget review", "Mon 03 Nov 2025, 09:30 · 25 min · spoke under 1 min")
+    assert people_module.meeting_row_text(plain_meeting, 0, 2026)[1] == "Board room"
+
+
+def test_the_profile_lists_the_meetings_the_person_was_in_and_opens_one(page, db, tmp_path, monkeypatch):
+    priya = _add(page, monkeypatch, "Priya")
+    owner = db.owner()
+    folders = []
+    for day in range(1, 11):  # ten meetings with Priya, newest first in the list; one without her
+        folders.append(_meeting_with(tmp_path, f"m{day}", [{"id": "S1", "person_id": priya.id}], [{"speaker": "S1", "start": 0, "end": 60}]))
+        db.add_meeting(folders[-1], f"2026-12-{day:02d}T10:00:00", "board-room", "done")
+    db.add_meeting(_meeting_with(tmp_path, "other", [{"id": "S1", "person_id": owner.id}], []), "2026-12-11T10:00:00", "board-room", "done")
+    page.refresh(select=priya.id)
+    rows = page._meeting_rows
+    assert len(rows) == 8 and rows[0].text().startswith("Thu 10 Dec") and rows[0].detail() == "Board room · spoke 1 min"
+    assert page._meetings_more.text() == "And 2 earlier meetings: search the Meetings page for them."
+    assert page._meetings_card.title.text() == "Meetings they were in"
+    opened = []
+    page.open_meeting.connect(opened.append)
+    rows[0].click()
+    assert opened == [str(folders[-1])]
+
+    page.select_person(owner.id)
+    assert page._meetings_card.title.text() == "Meetings you were in" and len(page._meeting_rows) == 1
+    assert page._meeting_rows[0].detail() == "Board room"  # named, but no lines left: no time to give
+    page.refresh(select=db.get_or_add_person("Tom").id)
+    assert page.current_person().name == "Tom" and page._meeting_rows == [] and page._meetings_note.text().startswith("None yet")
+
+
+def test_a_meeting_cannot_be_opened_while_a_voice_sample_is_recorded(page, db, tmp_path, monkeypatch):
+    priya = _add(page, monkeypatch, "Priya")
+    folder = _meeting_with(tmp_path, "m", [{"id": "S1", "person_id": priya.id}], [])
+    db.add_meeting(folder, "2026-12-01T10:00:00", "board-room", "done")
+    page.refresh(select=priya.id)
+    page.start_sample()
+    assert not page._meeting_rows[0].isEnabled()  # it would leave the page with the sample going
+    page.stop_sample()
+    assert page._meeting_rows[0].isEnabled()
 
 
 def test_a_persons_email_is_shown_saved_checked_and_cleared(page, db, monkeypatch):

@@ -124,7 +124,7 @@ The app remembers each voice you name, so that person is named for you in later 
 
 ## People and their voices
 
-Click **People** in the bar down the left edge. The page lists everyone the app knows and how many voiceprints it holds for each. A voiceprint is what lets the app name a voice by itself.
+Click **People** in the bar down the left edge. The column where the meetings were now lists everyone the app knows; click a person to see their voiceprints and the meetings they were in. A voiceprint is what lets the app name a voice by itself. Click one of their meetings to open its summary, and **Meetings** in the bar to go back to the meeting you had open.
 
 There are two ways to give someone a voiceprint:
 

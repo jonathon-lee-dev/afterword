@@ -3,12 +3,16 @@
 An administrator adds a laptop on the server (python -m server add-device "Reception laptop"). The
 token is shown once, and only its SHA-256 is kept, so the file cannot be used to make requests. A lost
 laptop is removed the same way, and its token stops working at once.
+
+Each laptop belongs to one library (docs/shared-library-design.md, section 3): the laptops of a library
+share the meetings, people and voiceprints the server keeps for it, and see nothing of another's.
 """
 
 import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 from dataclasses import dataclass
@@ -17,12 +21,21 @@ from pathlib import Path
 
 TOKEN_PREFIX = "aw_"  # so a token pasted in the wrong place is recognisable
 
+# The library a laptop is put in when none is named, and the one every laptop added before libraries is in.
+DEFAULT_LIBRARY = "Everyone"
+_LIBRARY_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}")
+
 
 @dataclass(frozen=True)
 class Device:
     id: str
     name: str
     created: str
+    library: str = DEFAULT_LIBRARY
+
+
+def _device(entry: dict) -> Device:
+    return Device(entry["id"], entry["name"], entry["created"], entry.get("library") or DEFAULT_LIBRARY)
 
 
 def _digest(token: str) -> str:
@@ -63,20 +76,30 @@ class Devices:
 
     def all(self) -> list[Device]:
         with self._lock:
-            return [Device(e["id"], e["name"], e["created"]) for e in self._load()]
+            return [_device(entry) for entry in self._load()]
 
-    def add(self, name: str) -> tuple[Device, str]:
-        """Add a laptop. Returns it and its token, which is not kept and cannot be shown again."""
+    def add(self, name: str, library: str | None = None) -> tuple[Device, str]:
+        """Add a laptop, to a library (DEFAULT_LIBRARY when none is named). Returns it and its token, which
+        is not kept and cannot be shown again."""
         name = name.strip()
         if not name:
             raise ValueError("Give the laptop a name, so it can be told apart and removed later.")
+        library = (library or DEFAULT_LIBRARY).strip()
+        if not _LIBRARY_NAME.fullmatch(library):
+            raise ValueError("A library's name is up to 64 letters, digits, spaces, dots, dashes or underscores, starting with a letter or digit.")
         with self._lock:
             entries = list(self._load())
             if any(e["name"].lower() == name.lower() for e in entries):
                 raise ValueError(f"There is already a device called {name!r}.")
+            # "office" joins the "Office" already there, rather than starting a second library beside it.
+            known = [DEFAULT_LIBRARY, *(e.get("library") or DEFAULT_LIBRARY for e in entries)]
+            library = next((other for other in known if other.lower() == library.lower()), library)
             token = TOKEN_PREFIX + secrets.token_urlsafe(32)
-            device = Device("d_" + secrets.token_hex(6), name, datetime.now(timezone.utc).isoformat(timespec="seconds"))
-            entries.append({"id": device.id, "name": device.name, "created": device.created, "token_sha256": _digest(token)})
+            created = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            device = Device("d_" + secrets.token_hex(6), name, created, library)
+            entries.append(
+                {"id": device.id, "name": device.name, "created": device.created, "library": library, "token_sha256": _digest(token)}
+            )
             self._save(entries)
         return device, token
 
@@ -87,7 +110,7 @@ class Devices:
                 if id_or_name in (entry["id"], entry["name"]):
                     entries.remove(entry)
                     self._save(entries)
-                    return Device(entry["id"], entry["name"], entry["created"])
+                    return _device(entry)
         return None
 
     def find(self, token: str | None) -> Device | None:
@@ -101,4 +124,4 @@ class Devices:
         for entry in entries:  # every entry is compared, in constant time, so timing says nothing
             if hmac.compare_digest(entry["token_sha256"], digest):
                 found = entry
-        return Device(found["id"], found["name"], found["created"]) if found else None
+        return _device(found) if found else None

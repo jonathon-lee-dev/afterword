@@ -22,9 +22,18 @@ def _number(name: str, default: float) -> float:
     return number
 
 
+def _switch(name: str) -> bool:
+    value = (os.environ.get(name) or "").strip().lower()
+    if value in ("", "0", "off", "no", "false"):
+        return False
+    if value in ("1", "on", "yes", "true"):
+        return True
+    raise SystemExit(f"{name} must be on or off, not {value!r}")
+
+
 @dataclass
 class Config:
-    data_dir: Path  # devices.json and the jobs
+    data_dir: Path  # devices.json, the jobs and the shared library
     models_dir: Path = MODELS_DIR
     workers: int = 1  # meetings processed at once; each needs about 6 CPU cores and 6 GB of memory
     max_track_bytes: int = 2 * 1024**3  # one track; an hour of the laptop's FLAC is about 100 to 200 MB
@@ -34,10 +43,19 @@ class Config:
     # The command that processes a meeting folder. Tests put a stand-in here.
     pipeline: list[str] = field(default_factory=lambda: [sys.executable, "-m", "app.pipeline"])
     pipeline_cwd: Path = REPO_ROOT
+    # The shared library (docs/shared-library-design.md): the server keeps meetings, people and voiceprints
+    # for the computers that share them. Off unless switched on, because it changes what the server keeps.
+    library: bool = False
+    max_file_bytes: int = 64 * 1024**2  # one of a kept meeting's files other than its sound: a transcript, say
+    min_free_bytes: int = 2 * 1024**3  # a file is refused when keeping it would leave the disk with less than this
 
     @property
     def jobs_dir(self) -> Path:
         return self.data_dir / "jobs"
+
+    @property
+    def library_dir(self) -> Path:
+        return self.data_dir / "library"
 
     @property
     def devices_file(self) -> Path:
@@ -53,6 +71,8 @@ class Config:
         config.max_track_bytes = int(_number("AFTERWORD_SERVER_MAX_TRACK_MB", config.max_track_bytes / 1024**2) * 1024**2)
         config.keep_hours = _number("AFTERWORD_SERVER_KEEP_HOURS", config.keep_hours)
         config.job_hours = _number("AFTERWORD_SERVER_JOB_HOURS", config.job_hours)
+        config.library = _switch("AFTERWORD_SERVER_LIBRARY")
+        config.min_free_bytes = int(_number("AFTERWORD_SERVER_MIN_FREE_MB", config.min_free_bytes / 1024**2) * 1024**2)
         command = os.environ.get("AFTERWORD_SERVER_PIPELINE")
         if command:
             config.pipeline = json.loads(command)
