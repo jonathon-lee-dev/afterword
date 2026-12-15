@@ -257,20 +257,28 @@ class Database:
             self._db.execute("UPDATE people SET email = ? WHERE id = ?", (email, person_id))
         return True
 
-    def set_owner(self, name: str) -> Person:
-        """Name the laptop's owner. An existing person of that name becomes the owner."""
+    def set_owner(self, name: str) -> Person | None:
+        """Name the laptop's owner. Once there is one, their own person is renamed, so their voiceprints stay
+        theirs; None, and nothing changes, when someone else already has the name (owner_name_taken).
+        Before there is one, an existing person of that name becomes the owner."""
         name = name.strip()
         current = self.owner()
         existing = self.person_named(name)
+        if current is not None and existing is not None and existing.id != current.id:
+            return None
         with self._db:
-            if existing and (current is None or existing.id != current.id):
-                self._db.execute("UPDATE people SET is_owner = 0")
-                self._db.execute("UPDATE people SET is_owner = 1 WHERE id = ?", (existing.id,))
-            elif current:
+            if current:
                 self._db.execute("UPDATE people SET name = ? WHERE id = ?", (name, current.id))
+            elif existing:
+                self._db.execute("UPDATE people SET is_owner = 1 WHERE id = ?", (existing.id,))
             else:
                 self._db.execute("INSERT INTO people (id, name, is_owner) VALUES (?, ?, 1)", (self._next_person_id(), name))
         return self.owner()
+
+    def owner_name_taken(self, name: str) -> Person | None:
+        """The person other than the owner who already has this name, if there is an owner and someone does."""
+        current, existing = self.owner(), self.person_named(name)
+        return existing if current is not None and existing is not None and existing.id != current.id else None
 
     def _next_person_id(self) -> int:
         """An id no person has had before, not even one since deleted."""

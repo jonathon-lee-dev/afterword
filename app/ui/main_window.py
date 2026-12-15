@@ -663,6 +663,11 @@ class MainWindow(QMainWindow):
             self._apply_layout()
 
     def _show_view(self, view: QWidget) -> None:
+        # A line or clip playing on the page being left stops with it.
+        if view is not self.transcript_view:
+            self.transcript_view.stop_playback()
+        if view is not self.people_view:
+            self.people_view.stop_playback()
         self._show_side = False
         self._stack.setCurrentWidget(view)
         self._apply_layout()
@@ -1287,11 +1292,11 @@ class MainWindow(QMainWindow):
         if isinstance(result, teams_naming.CalendarError):
             text = str(result)
         else:
-            given = []
+            given, saved = [], []
             if result is not None and result.names:
                 meeting = self._meeting_for(folder)
-                given = MeetingTranscript(Path(folder)).name_from_teams(result.names, self.db, meeting.id if meeting else None)
-            text = teams_naming.message(result, given)
+                given = MeetingTranscript(Path(folder)).name_from_teams(result.names, self.db, meeting.id if meeting else None, saved)
+            text = teams_naming.message(result, given, saved)
             if given and self._showing(folder):
                 self.open_transcript(folder)  # read again from the file, which now has the names
         if self._showing(folder):

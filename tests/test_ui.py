@@ -676,8 +676,17 @@ def test_signing_in_to_microsoft_365_from_settings(window, monkeypatch):
     dialog._sign_in_worker.wait(5000)
     QApplication.processEvents()
     assert signed == [("0000-app-id", "organizations")]
-    assert dialog._calendar_status.text() == "Signed in as me@example.org."
+    assert dialog._calendar_status.text() == "Signed in as me@example.org. Click Save to keep it."
+    assert window.db.get_setting("graph_client_id", "") == ""  # nothing is kept until Save
+    dialog.accept()
     assert window.db.get_setting("graph_account") == "me@example.org"
+    assert window.db.get_setting("graph_client_id") == "0000-app-id"
+    dialog = SettingsDialog(window.db)
+    assert dialog._calendar_status.text() == "Signed in as me@example.org."
+    monkeypatch.setattr(settings_module.QMessageBox, "question", staticmethod(lambda *a: QMessageBox.StandardButton.No))
+    dialog._do_sign_out()
+    assert window.db.get_setting("graph_account") == "me@example.org"  # No: still signed in
+    monkeypatch.setattr(settings_module.QMessageBox, "question", staticmethod(lambda *a: QMessageBox.StandardButton.Yes))
     dialog._do_sign_out()
     assert dialog._calendar_status.text() == "Not signed in."
     assert window.db.get_setting("graph_account") == ""
@@ -969,6 +978,17 @@ def test_a_naming_clip_draws_its_sound_as_it_plays(window, tmp_path):
 
     view.play_clip("S3")  # another clip takes over
     assert traces["S3"].isVisibleTo(view) and not traces["S2"].isVisibleTo(view)
+
+
+def test_leaving_a_transcript_stops_its_line_or_clip(window, tmp_path, monkeypatch):
+    window.open_transcript(str(_meeting_folder(tmp_path, window.db.owner().id)))
+    stopped = []
+    monkeypatch.setattr(window.transcript_view, "stop_playback", lambda: stopped.append("transcript"))
+    monkeypatch.setattr(window.people_view, "stop_playback", lambda: stopped.append("people"))
+    window.show_people()
+    assert stopped == ["transcript"]
+    window.show_record()
+    assert stopped == ["transcript", "transcript", "people"]
 
 
 def test_review_actions_update_the_table_and_the_file(window, tmp_path):
@@ -1561,11 +1581,11 @@ def test_settings_save_owner_vocabulary_and_thresholds(window):
     dialog = SettingsDialog(window.db)
     dialog._owner.setText("Alexandra")
     dialog._add_vocabulary_row("harbor line", "Harbourline")
-    dialog._threshold.setValue(0.75)
+    dialog._naming.setCurrentIndex(0)  # Stricter
     dialog.accept()
     assert window.db.owner().name == "Alexandra"
     assert window.db.vocabulary() == [("harbor line", "Harbourline")]
-    assert window.db.get_setting("match_threshold") == "0.75"
+    assert (window.db.get_setting("match_threshold"), window.db.get_setting("match_margin")) == ("0.8", "0.2")
 
 
 # Microsoft 365 is optional: the Teams-transcript choice, and names from Teams
@@ -1592,6 +1612,7 @@ def test_the_teams_transcript_choice_is_off_until_ticked_and_is_asked_for_at_sig
     dialog._sign_in_worker.wait(5000)
     QApplication.processEvents()
     assert asked == [False, True]
+    dialog.accept()
     assert window.db.get_setting("graph_transcripts") == "1"
     again = SettingsDialog(window.db)
     assert again._transcripts.isChecked()

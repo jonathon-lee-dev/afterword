@@ -43,6 +43,7 @@ SCOPES = ["Calendars.Read"]
 # To find the Teams meeting behind a calendar event, and to read the transcript Teams made of it.
 TRANSCRIPT_SCOPES = ["OnlineMeetings.Read", "OnlineMeetingTranscript.Read.All"]
 TIMEOUT_SECONDS = 10
+SIGN_IN_MINUTES = 5  # how long signing in the browser may take before it is given up
 
 # Settings (the settings table)
 CLIENT_ID_SETTING = "graph_client_id"
@@ -304,9 +305,19 @@ class Calendar:
         return accounts[0].get("username") if accounts else None
 
     def sign_in(self) -> str:
-        """Open the Microsoft sign-in page in the browser. Returns the account's user name."""
+        """Open the Microsoft sign-in page in the browser. Returns the account's user name.
+
+        Gives up after SIGN_IN_MINUTES: a browser window closed or left unfinished must not keep the app waiting.
+        """
         scopes = SCOPES + (TRANSCRIPT_SCOPES if self._transcripts else [])
-        result = self._app.acquire_token_interactive(scopes, prompt="select_account")
+        try:
+            result = self._app.acquire_token_interactive(scopes, prompt="select_account", timeout=SIGN_IN_MINUTES * 60)
+        except RuntimeError as error:
+            if type(error).__name__ != "BrowserInteractionTimeoutError":  # msal's, for a sign-in not finished in time
+                raise
+            raise CalendarError(
+                f"Signing in was not finished within {SIGN_IN_MINUTES} minutes, so it was stopped. Click Sign in to try again."
+            ) from error
         self._save()
         if "access_token" not in result:
             raise CalendarError(result.get("error_description") or "Signing in to Microsoft 365 did not finish.")

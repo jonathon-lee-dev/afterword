@@ -439,6 +439,24 @@ def test_names_change_voices_are_deleted_and_people_removed(page, db, monkeypatc
     assert [p.name for p in db.people()] == ["Alex"]
 
 
+def test_each_delete_question_has_no_as_its_default(page, db, monkeypatch):
+    priya = _add(page, monkeypatch, "Priya")
+    db.save_voiceprint(priya.id, _print(1, 0), "system", meeting_id=1)
+    page.refresh()
+    defaults = []
+
+    def question(parent, title, text, buttons, default):
+        defaults.append(default)
+        return QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(question))
+    page._voice_rows[0].delete_button.click()
+    page.delete_all_voices()
+    page.delete_person()
+    assert defaults == [QMessageBox.StandardButton.No] * 3
+    assert len(db.voiceprints()) == 1 and db.person(priya.id) is not None  # No deletes nothing
+
+
 def test_a_voiceprint_plays_its_clip_and_stops(page, db, monkeypatch):
     player = _FakePlayer(page)
     monkeypatch.setattr(page, "_player", player)

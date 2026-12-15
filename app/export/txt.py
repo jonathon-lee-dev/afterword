@@ -6,24 +6,38 @@ from pathlib import Path
 TITLE = "Meeting transcript"
 
 
-def display_names(transcript: dict) -> dict[str, str]:
-    """Map each speaker id to the name shown to the user.
+def voice_numbers(transcript: dict) -> dict[str, int]:
+    """The number each voice without a name goes by: 2 for "Speaker 2".
 
-    Speakers without a name become "Speaker 1", "Speaker 2", ... in the order
-    they first speak.
+    A voice keeps the number stored on it ("number"; MeetingTranscript stores them when a transcript is
+    opened), so naming another voice or deleting lines never renumbers the rest. A voice with no number yet
+    is numbered after the highest one given: in the order the voices first speak, then those with no lines.
+    """
+    speakers = transcript["speakers"]
+    numbers = {s["id"]: int(s["number"]) for s in speakers if s.get("number")}
+    last = max(numbers.values(), default=0)
+    named = {s["id"] for s in speakers if s.get("name")}
+    order = list(dict.fromkeys(turn["speaker"] for turn in transcript["turns"]))
+    order += [s["id"] for s in speakers if s["id"] not in order]
+    for sid in order:
+        if sid not in numbers and sid not in named:
+            last += 1
+            numbers[sid] = last
+    return numbers
+
+
+def display_names(transcript: dict) -> dict[str, str]:
+    """Map the id of each speaker with lines to the name shown to the user, in the order they first speak.
+
+    Speakers without a name are "Speaker 1", "Speaker 2", ..., each by its own number (voice_numbers).
     """
     names = {s["id"]: s.get("name") for s in transcript["speakers"]}
-    unnamed = 0
+    numbers = voice_numbers(transcript)
     result: dict[str, str] = {}
     for turn in transcript["turns"]:
         sid = turn["speaker"]
-        if sid in result:
-            continue
-        if names.get(sid):
-            result[sid] = names[sid]
-        else:
-            unnamed += 1
-            result[sid] = f"Speaker {unnamed}"
+        if sid not in result:
+            result[sid] = names.get(sid) or f"Speaker {numbers[sid]}"
     return result
 
 

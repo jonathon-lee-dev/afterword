@@ -1,6 +1,9 @@
 """The transcript, its review tools and the naming panel (plan.md sections 3.3, 8 and 9)."""
 
+import json
 import math
+import weakref
+from collections.abc import Callable
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -15,10 +18,12 @@ from PySide6.QtGui import (
     QFont,
     QFontMetrics,
     QFontMetricsF,
+    QKeySequence,
     QPainter,
     QPainterPath,
     QPalette,
     QPen,
+    QShortcut,
     QTextDocument,
 )
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
@@ -60,6 +65,15 @@ from .widgets import FlowLayout, LevelTrace
 
 TIME, SPEAKER, TEXT, CHECK = range(4)
 NEW_SPEAKER = "New speaker…"
+UNDO_STEPS = 10  # how many changes Undo can take back, newest first
+_YES_NO = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+_YES, _NO, _CANCEL = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No, QMessageBox.StandardButton.Cancel
+# The naming card's two ways to keep a name, which differ only in who chose the name.
+SAVE_TIP = "Give this voice the name typed above. Every line of it follows, and the voice is saved under the name for later meetings."
+CONFIRM_TIP = (
+    "Afterword named this voice by itself. Confirm the name if it is right: the voice is then saved under it for later "
+    "meetings. If it is wrong, type or pick the right name first."
+)
 
 
 def how_named(speaker: dict) -> str:
@@ -518,9 +532,12 @@ class ClipPlayer:
     """Plays one stretch of a track: a line, or a speaker's naming clip.
 
     Given a level trace, it draws the clip's sound into it as it plays, as the record view does while recording.
+    `on_stop` is called whenever it stops, at the clip's end or when told to.
     """
 
-    def __init__(self, parent: QWidget):
+    def __init__(self, parent: QWidget, on_stop: Callable[[], None] | None = None):
+        # Held weakly: a view's own method, which must not keep the view alive through its player.
+        self._on_stop = weakref.WeakMethod(on_stop) if on_stop is not None else None
         self._player = QMediaPlayer(parent)
         self._output = QAudioOutput(parent)
         self._player.setAudioOutput(self._output)
@@ -553,6 +570,9 @@ class ClipPlayer:
         self._stop_at = self._pending = None
         self._trace = None  # what it has drawn stays in view
         self._player.pause()
+        told = self._on_stop() if self._on_stop is not None else None
+        if told is not None:
+            told()
 
     def detach_trace(self) -> None:
         """Stop drawing into the trace, which is about to go; the sound plays on."""
@@ -600,8 +620,15 @@ class TranscriptView(QWidget):
             ai_service.finished.connect(self._ai_finished)
         self._transcript: MeetingTranscript | None = None
         self._meeting_id: int | None = None
-        self._player = ClipPlayer(self)
+        self._player = ClipPlayer(self, on_stop=self._clip_stopped)
         self._clip_traces: dict[str, LevelTrace] = {}  # each naming card's trace, by speaker
+        self._clip_buttons: dict[str, QPushButton] = {}  # each naming card's Play clip button, by speaker
+        self._clip_playing: str | None = None  # the speaker whose naming clip is playing
+        # What the transcript was before each of the last few changes, newest last, for Undo. Kept for the
+        # transcript shown (_shown); another one, or the same one read again from its file, starts afresh.
+        self._undo: list[dict] = []
+        self._shown: MeetingTranscript | None = None
+        self._typed_names: dict[str, str] = {}  # names typed in a naming card and not saved yet, by speaker
 
         self._table = QTableWidget(0, 4)
         self._table.setHorizontalHeaderLabels([heading for heading, _ in _HEADINGS])  # their icons are set in restyle()
@@ -665,6 +692,7 @@ class TranscriptView(QWidget):
         heading_row.addWidget(self._kind)
         meeting_tools = (
             "push",
+            ("undo", "Undo", self.undo, None),
             ("again", "Process again", self.process_again, None),
             # These two only once the AI service is switched on (Settings), Check words only with corrections chosen.
             ("words", "Check words", self.check_words, None),
@@ -675,6 +703,7 @@ class TranscriptView(QWidget):
             ("play", "Play line", self.play_line, None),
             ("stop", "Stop", self._player.stop, None),
             None,
+            ("edit", "Edit words", self.edit_text, None),
             ("speaker", "Change speaker", self.change_speaker, None),
             ("split", "Split line", self.split_line, None),
             ("delete", "Delete line", self.delete_line, "danger"),
@@ -716,6 +745,17 @@ class TranscriptView(QWidget):
         self._buttons["words"].setToolTip("Ask the AI service for corrections to misheard names and words, to accept or keep one by one")
         self._buttons["accept_words"].hide()  # only while there are suggested corrections
         self._buttons["split"].setToolTip("Cut the selected line in two, where another voice starts in it")
+        self._buttons["edit"].setToolTip("Change the words of the selected line (F2 or Enter)")
+        self._buttons["undo"].setToolTip("Take back the last change to this transcript (Ctrl+Z)")
+        # The keyboard: Ctrl+Z anywhere in the view (a name box's own typing is undone by the box itself),
+        # and F2 or Enter on the selected line to edit its words.
+        undo = QShortcut(QKeySequence(QKeySequence.StandardKey.Undo), self)
+        undo.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        undo.activated.connect(self.undo)
+        for key in (Qt.Key.Key_F2, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            edit = QShortcut(QKeySequence(key), self._table)
+            edit.setContext(Qt.ShortcutContext.WidgetShortcut)
+            edit.activated.connect(self.edit_text)
 
         self._summary = QLabel()
         self._summary.setObjectName("summary")
@@ -750,8 +790,14 @@ class TranscriptView(QWidget):
         self._teams_note.setProperty("role", "small")
         self._teams_note.setWordWrap(True)
         self._teams_note.hide()
+        # What naming or merging just did to the voices: two of them combined into one, say.
+        self._notice = QLabel()
+        self._notice.setProperty("role", "small")
+        self._notice.setWordWrap(True)
+        self._notice.hide()
         naming_layout.addWidget(self._teams_button)
         naming_layout.addWidget(self._teams_note)
+        naming_layout.addWidget(self._notice)
         naming_layout.addLayout(self._naming)
         naming_layout.addStretch()
         scroll = QScrollArea()
@@ -940,6 +986,27 @@ class TranscriptView(QWidget):
         self._teams_note.setVisible(bool(text))
         self._teams_button.setEnabled(not busy)
 
+    def notice(self) -> str:
+        """What the naming panel last said about the voices ("Priya's two voices were combined (14 lines).")."""
+        return self._notice.text()
+
+    def _say(self, text: str) -> None:
+        self._notice.setText(text)
+        self._notice.setVisible(bool(text))
+
+    def stop_playback(self) -> None:
+        """Stop a line or naming clip that is playing: the transcript is being left."""
+        self._player.stop()
+
+    def _clip_stopped(self) -> None:
+        """The player stopped: the naming card that was playing offers Play clip again."""
+        self._clip_playing = None
+        self._show_clip_buttons()
+
+    def _show_clip_buttons(self) -> None:
+        for speaker_id, button in self._clip_buttons.items():
+            button.setText("Stop clip" if speaker_id == self._clip_playing else "Play clip")
+
     def _named_order(self) -> dict[str, int]:
         """Each voice that has a name, by its place among them: the voice's colour, in the naming panel and its avatar."""
         named = [speaker for speaker in self._transcript.speakers if speaker.get("name")]
@@ -955,6 +1022,11 @@ class TranscriptView(QWidget):
 
     def refresh(self) -> None:
         transcript = self._transcript
+        if transcript is not self._shown:  # another transcript, or this one read again: nothing to undo in it yet
+            self._shown = transcript
+            self._undo.clear()
+            self._typed_names.clear()
+            self._say("")
         row = self.current_row()
         names = transcript.names()
         colours = self._speaker_colours()
@@ -1013,7 +1085,7 @@ class TranscriptView(QWidget):
         self._flag_count.setText(f"{flagged} flagged for checking")
         self._summary.setText(
             f"{len(transcript.turns)} lines, {flagged} flagged for checking. "
-            "Double-click a line's time to hear it, its speaker to change it, or its text to edit it."
+            "Double-click a line's time to hear it, its speaker to change it, or its text to edit it (or press F2)."
         )
         self._draw_naming(names, colours)
         self._update_buttons()
@@ -1051,6 +1123,7 @@ class TranscriptView(QWidget):
     def _draw_naming(self, names: dict[str, str], colours: dict[str, QColor]) -> None:
         self._player.detach_trace()  # the cards, traces and all, are made afresh
         self._clip_traces = {}
+        self._clip_buttons = {}
         while self._naming.count():
             item = self._naming.takeAt(0)
             widget = item.widget()
@@ -1089,11 +1162,20 @@ class TranscriptView(QWidget):
             name_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             name_box.setMinimumContentsLength(10)
             name_box.addItems(choices)
-            name_box.setCurrentText(speaker.get("name") or "")
+            name_box.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)  # Enter saves the name; it adds nothing to the list
+            # A name typed and not saved yet stays in its box when the cards are made afresh.
+            name_box.setCurrentText(self._typed_names.get(speaker["id"], speaker.get("name") or ""))
             name_box.lineEdit().setPlaceholderText("Type a name or pick one")
-            play = QPushButton("Play clip")
+            name_box.setProperty("speaker", speaker["id"])
+            name_box.lineEdit().setProperty("speaker", speaker["id"])
+            name_box.editTextChanged.connect(self._name_typed)
+            name_box.lineEdit().returnPressed.connect(self._name_entered)
+            play = QPushButton("Stop clip" if speaker["id"] == self._clip_playing else "Play clip")
+            play.setToolTip("Hear a few seconds of this voice; click again to stop")
             play.clicked.connect(lambda _=False, s=speaker: self.play_clip(s["id"]))
-            save = QPushButton("Confirm" if confirmed_by_app else "Save name")
+            self._clip_buttons[speaker["id"]] = play
+            save = QPushButton("Confirm name" if confirmed_by_app else "Save name")
+            save.setToolTip(CONFIRM_TIP if confirmed_by_app else SAVE_TIP)
             if confirmed_by_app:
                 save.setProperty("kind", "primary")
             save.clicked.connect(lambda _=False, s=speaker, box=name_box: self.name_speaker(s["id"], box.currentText()))
@@ -1115,11 +1197,26 @@ class TranscriptView(QWidget):
             self._clip_traces[speaker["id"]] = trace
             self._naming.addWidget(card)
 
+    def _name_typed(self, text: str) -> None:
+        """Keep what is typed in a naming card until it is saved, so making the cards afresh does not lose it."""
+        speaker_id = self.sender().property("speaker")
+        speaker = next((s for s in self._transcript.speakers if s["id"] == speaker_id), None) if self._transcript else None
+        if speaker is not None and text != (speaker.get("name") or ""):
+            self._typed_names[speaker_id] = text
+        else:
+            self._typed_names.pop(speaker_id, None)
+
+    def _name_entered(self) -> None:
+        """Enter in a naming card's box saves its name, as Save name does."""
+        box = self.sender()
+        self.name_speaker(box.property("speaker"), box.text())
+
     def _update_buttons(self) -> None:
         transcript, row = self._transcript, self.current_row()
         has_row = transcript is not None and 0 <= row < len(transcript.turns)
-        for key in ("play", "speaker", "delete"):
+        for key in ("play", "edit", "speaker", "delete"):
             self._buttons[key].setEnabled(has_row)
+        self._buttons["undo"].setEnabled(transcript is not None and bool(self._undo))
         self._buttons["split"].setEnabled(has_row and len(transcript.turns[row]["text"].split()) > 1)
         for key in ("again", "summary", "export"):
             self._buttons[key].setEnabled(transcript is not None)
@@ -1153,40 +1250,112 @@ class TranscriptView(QWidget):
     # Review tools
 
     def play_line(self) -> None:
-        turn = self._transcript.turns[self.current_row()]
+        row = self.current_row()
+        if not 0 <= row < len(self._transcript.turns):
+            return
+        turn = self._transcript.turns[row]
         self._player.play(self._transcript.track_file(turn["track"]), turn["start"], turn["end"])
+        self._clip_stopped()  # a naming clip that was playing has given way to the line
 
     def play_clip(self, speaker_id: str) -> None:
+        """Play a voice's naming clip; while it plays, its button stops it."""
+        if self._clip_playing == speaker_id:
+            self._player.stop()
+            return
         speaker = self._transcript.speaker(speaker_id)
         clip = speaker["clip"]
         trace = self._clip_traces.get(speaker_id)
         for other in self._clip_traces.values():
             other.setVisible(other is trace)  # only the clip playing now shows its sound
         self._player.play(self._transcript.track_file(speaker["track"]), clip["start"], clip["end"], trace)
+        self._clip_playing = speaker_id
+        self._show_clip_buttons()
+
+    # Changing the transcript, and Undo
+
+    def _change(self, change, *args):
+        """Make one change to the transcript (each saves the file), so that Undo can take it back.
+
+        If the file cannot be saved (another program has it open, say), the user is told and the transcript
+        is shown as the file still has it. Returns what the change returns, or None when it was not saved.
+        Undo takes back the transcript only: a voice saved under a name stays saved.
+        """
+        transcript = self._transcript
+        before = json.loads(json.dumps(transcript.data))  # a copy all the way down
+        try:
+            result = change(*args)
+        except OSError as error:
+            self._not_saved(error, before)
+            return None
+        if transcript.data != before:
+            self._undo.append(before)
+            del self._undo[:-UNDO_STEPS]
+        return result
+
+    def _not_saved(self, error: OSError, before: dict) -> None:
+        """A change could not be saved: say so, and show the transcript as its file has it."""
+        QMessageBox.warning(self, "Not saved", f"Could not save the change: {error}")
+        try:
+            self._transcript.data = MeetingTranscript(self._transcript.folder).data
+        except (OSError, ValueError):
+            self._transcript.data = before  # the file cannot be read either: as it was before the change
+        self.refresh()
+
+    def undo(self) -> None:
+        """Take back the last change to the transcript, and save it as it was."""
+        if self._transcript is None or not self._undo:
+            return
+        self._player.stop()
+        row = self.current_row()
+        now, self._transcript.data = self._transcript.data, self._undo.pop()
+        try:
+            self._transcript.save()
+        except OSError as error:
+            self._undo.append(self._transcript.data)
+            self._transcript.data = now
+            QMessageBox.warning(self, "Not saved", f"Could not undo the change: {error}")
+            return
+        self._say("")
+        self.refresh()
+        if self._transcript.turns:
+            self.select_row(min(max(row, 0), len(self._transcript.turns) - 1))
+
+    # Review tools
 
     def edit_text(self) -> None:
+        """Change the selected line's words. Leaving it empty offers to delete the line instead."""
         row = self.current_row()
+        if self._transcript is None or not 0 <= row < len(self._transcript.turns):
+            return
         turn = self._transcript.turns[row]
         text, ok = QInputDialog.getMultiLineText(self, "Edit line", "What was said:", turn["text"])
-        if ok:
-            self._transcript.set_text(row, text)
-            self.refresh()
+        if not ok:
+            return
+        if not text.split():
+            answer = QMessageBox.question(
+                self, "Edit line", "A line cannot be left empty, so its words were not changed. Delete the line instead?", _YES_NO, _NO
+            )
+            if answer == _YES:
+                self.delete_line()
+            return
+        self._change(self._transcript.set_text, row, text)
+        self.refresh()
 
     def change_speaker(self) -> None:
         row = self.current_row()
         turn = self._transcript.turns[row]
-        names = self._transcript.names()
-        # Only voices from the same track: a remote voice cannot be on the room microphone.
+        # Only voices from the same track: a remote voice cannot be on the room microphone. Two voices of one
+        # name are told apart in the list, and the one picked is found by its place, never by its name.
         ids = [s["id"] for s in self._transcript.speakers if s["track"] == turn["track"]]
-        labels = [names[i] for i in ids] + [NEW_SPEAKER]
+        labels = self._transcript.labels(ids) + [NEW_SPEAKER]
         current = ids.index(turn["speaker"]) if turn["speaker"] in ids else 0
         choice, ok = QInputDialog.getItem(self, "Change speaker", "Who said this line?", labels, current, False)
-        if not ok:
+        if not ok or choice not in labels:
             return
-        if choice == NEW_SPEAKER:
-            self._transcript.add_speaker(row)
+        if labels.index(choice) == len(ids):
+            self._change(self._transcript.add_speaker, row)
         else:
-            self._transcript.set_speaker(row, ids[labels.index(choice)])
+            self._change(self._transcript.set_speaker, row, ids[labels.index(choice)])
         self.refresh()
 
     def split_line(self) -> None:
@@ -1196,9 +1365,11 @@ class TranscriptView(QWidget):
         if not dialog.exec():
             return
         self._player.stop()
-        self._transcript.split(row, dialog.at)
+        lines = len(self._transcript.turns)
+        self._change(self._transcript.split, row, dialog.at)
         self.refresh()
-        self.select_row(row + 1)
+        if len(self._transcript.turns) > lines:  # not when it could not be saved
+            self.select_row(row + 1)
 
     def merge_speaker(self, speaker_id: str) -> None:
         """This voice and another are the same person: put every line of it under the one picked."""
@@ -1208,7 +1379,7 @@ class TranscriptView(QWidget):
         ids = self._same_track_voices(speaker)
         if not ids:
             return
-        labels = [names[i] for i in ids]
+        labels = transcript.labels(ids)
         # The label stays fixed words: a name can come from Teams, and a dialog's label may read it as rich text.
         choice, ok = QInputDialog.getItem(
             self, f"Same person as {names[speaker_id]}",
@@ -1218,8 +1389,17 @@ class TranscriptView(QWidget):
         if not ok or choice not in labels:
             return
         self._player.stop()
-        transcript.merge_speakers(speaker_id, ids[labels.index(choice)], self._db, self._meeting_id)
+        kept = self._change(transcript.merge_speakers, speaker_id, ids[labels.index(choice)], self._db, self._meeting_id)
         self.refresh()
+        self._say_combined(kept)
+
+    def _say_combined(self, kept: str | None) -> None:
+        """Say that two voices are now one, and how many lines it has."""
+        if not kept:
+            return
+        lines = sum(turn["speaker"] == kept for turn in self._transcript.turns)
+        name = self._transcript.names().get(kept, "")
+        self._say(f"{name}'s two voices were combined ({lines} line{'' if lines == 1 else 's'}). Undo takes it back.")
 
     def _same_track_voices(self, speaker: dict) -> list[str]:
         """The other voices with lines on the same track: those this one can be merged with."""
@@ -1229,8 +1409,10 @@ class TranscriptView(QWidget):
 
     def delete_line(self) -> None:
         row = self.current_row()
+        if not 0 <= row < len(self._transcript.turns):
+            return
         self._player.stop()
-        self._transcript.delete(row)
+        self._change(self._transcript.delete, row)
         self.refresh()
         if self._transcript.turns:
             self.select_row(min(row, len(self._transcript.turns) - 1))
@@ -1247,34 +1429,63 @@ class TranscriptView(QWidget):
         self.select_row(next((i for i in flagged if i > row), flagged[0]))
 
     def accept_suggestion(self) -> None:
-        if self._transcript.accept_suggestion(self.current_row()):
+        if self._change(self._transcript.accept_suggestion, self.current_row()):
             self.refresh()
 
     def keep_speaker(self) -> None:
-        self._transcript.keep_speaker(self.current_row())
+        self._change(self._transcript.keep_speaker, self.current_row())
         self.refresh()
 
     def accept_all_suggestions(self) -> None:
-        if self._transcript.accept_all_suggestions():
+        if self._change(self._transcript.accept_all_suggestions):
             self.refresh()
 
     def name_speaker(self, speaker_id: str, name: str) -> None:
-        self._transcript.name_speaker(speaker_id, name, self._db, self._meeting_id)
+        """Give a voice a name. When the app had put the same name on another voice by itself, the user is asked
+        whether the two are one person: Yes makes them one voice; No takes the app's name off the other."""
+        name = name.strip()
+        if not name:
+            return
+        transcript = self._transcript
+        guess = transcript.same_name_guess(speaker_id, name, self._db)
+        same = False
+        if guess is not None:
+            answer = QMessageBox.question(
+                self,
+                "Same person?",
+                f"{guess.get('name') or name}'s name is also on another voice that Afterword named by itself. "
+                "Are they the same person?\n\nYes puts all their lines under one voice. No gives the name to this "
+                "voice only, and takes it off the other one.",
+                _YES_NO | _CANCEL,
+                _CANCEL,
+            )
+            if answer not in (_YES, _NO):
+                return
+            same = answer == _YES
+        merged = self._change(transcript.name_speaker, speaker_id, name, self._db, self._meeting_id, same)
+        self._typed_names.pop(speaker_id, None)
+        if merged:
+            self._player.stop()
         self.refresh()
+        self._say_combined(merged)
 
     def export_dialog(self) -> ExportDialog:
         """The transcript as it is now, with its corrections, ready to copy or save."""
         return ExportDialog(self._transcript, self._db, self._title.text(), self)
 
     def export(self) -> None:
-        self.export_dialog().exec()
+        dialog = self.export_dialog()
+        dialog.exec()
+        dialog.deleteLater()  # it holds the transcript's text; each Copy or export makes a new one
 
     def summary_dialog(self) -> SummaryDialog:
         """The AI service's summary of the transcript, with Summarise again and Edit prompt."""
         return SummaryDialog(self._transcript, self._db, self._ai, self._title.text(), self)
 
     def show_summary(self) -> None:
-        self.summary_dialog().exec()
+        dialog = self.summary_dialog()
+        dialog.exec()
+        dialog.deleteLater()  # its rich text must not wait for the app to close to go
 
     # Suggested corrections to words (app/corrections.py)
 
@@ -1291,16 +1502,16 @@ class TranscriptView(QWidget):
         self._update_buttons()
 
     def accept_word_suggestion(self, number: int) -> None:
-        if not self._transcript.accept_word_suggestion(self.current_row(), number):
+        if self._change(self._transcript.accept_word_suggestion, self.current_row(), number) is False:
             QMessageBox.information(self, "Correction", "The words this correction was for are no longer in the line, so it was dropped.")
         self.refresh()
 
     def keep_words(self, number: int) -> None:
-        self._transcript.keep_words(self.current_row(), number)
+        self._change(self._transcript.keep_words, self.current_row(), number)
         self.refresh()
 
     def accept_all_word_suggestions(self) -> None:
-        self._transcript.accept_all_word_suggestions()
+        self._change(self._transcript.accept_all_word_suggestions)
         self.refresh()
 
     def _showing(self, folder: str) -> bool:

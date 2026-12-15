@@ -88,15 +88,15 @@ def test_a_line_can_go_to_a_brand_new_speaker(folder):
     assert transcript.add_speaker(3) == "S4"
     reloaded = _reload(folder)
     assert reloaded.turns[3]["speaker"] == "S4"
-    # S3 has no lines left, so the new voice is the second unnamed one to speak.
-    assert reloaded.names()["S4"] == "Speaker 2"
+    # The new voice gets the next number; S3 keeps its own though it has no lines left.
+    assert (reloaded.names()["S4"], reloaded.names()["S3"]) == ("Speaker 3", "Speaker 2")
 
 
 def test_naming_a_speaker_names_every_line_and_keeps_the_voiceprint(folder, db):
     transcript = MeetingTranscript(folder)
     transcript.name_speaker("S2", " Priya ", db, meeting_id=1)
     reloaded = _reload(folder)
-    assert reloaded.names() == {"S1": "Alex", "S2": "Priya", "S3": "Speaker 1"}
+    assert reloaded.names() == {"S1": "Alex", "S2": "Priya", "S3": "Speaker 2"}  # S3 keeps its number
     assert reloaded.speaker("S2")["auto_named"] is False
     assert [(v.name, v.track_type, v.embedding[0]) for v in db.voiceprints()] == [("Priya", "system", 2.0)]
 
@@ -125,6 +125,68 @@ def test_naming_a_voice_after_someone_already_named_merges_the_two(folder, db):
     assert ("suggested_speaker" not in reloaded.turns[2], reloaded.turns[2]["flags"]) == (True, [])
     assert reloaded.names() == {"S1": "Alex", "S2": "Priya"}
     assert [p.name for p in db.people()] == ["Alex", "Priya"]
+
+
+def test_a_voice_keeps_its_number_when_others_are_named_or_lines_go(folder, db):
+    transcript = MeetingTranscript(folder)
+    assert transcript.names() == {"S1": "Alex", "S2": "Speaker 1", "S3": "Speaker 2"}
+    transcript.name_speaker("S2", "Priya", db)
+    transcript.delete(3)  # S3's only line
+    reloaded = _reload(folder)
+    assert reloaded.names()["S3"] == "Speaker 2"
+    reloaded.set_speaker(1, "S3")
+    assert _reload(folder).names()["S3"] == "Speaker 2"
+    # The export says the same as the screen.
+    assert "[00:00:05] Speaker 2: Yes loud in clear." in _reload(folder).text()
+
+
+def test_two_voices_of_one_name_are_told_apart_in_a_list(folder, db):
+    transcript = MeetingTranscript(folder)
+    for speaker in transcript.speakers[1:]:
+        speaker["name"] = "Priya"
+    assert transcript.labels(["S1", "S2", "S3"]) == ["Alex", "Priya (voice 1)", "Priya (voice 2)"]
+
+
+def _guessed(transcript, db, speaker_id, name):
+    """As the app names a voice by itself, from a voiceprint."""
+    transcript.speaker(speaker_id).update(person_id=db.get_or_add_person(name).id, name=name, auto_named=True, match={"score": 0.8})
+    transcript.save()
+
+
+def test_a_name_the_app_put_on_another_voice_is_not_merged_into_without_asking(folder, db):
+    transcript = MeetingTranscript(folder)
+    _guessed(transcript, db, "S3", "Priya")
+    assert transcript.same_name_guess("S2", "priya", db)["id"] == "S3"
+    assert transcript.same_name_guess("S2", "Tom", db) is None and db.person_named("Tom") is None  # nobody added
+    # The user said they are different people: this voice has the name, and the app's guess goes.
+    assert transcript.name_speaker("S2", "Priya", db) is None
+    reloaded = _reload(folder)
+    assert [s["id"] for s in reloaded.speakers] == ["S1", "S2", "S3"]
+    assert reloaded.names() == {"S1": "Alex", "S2": "Priya", "S3": "Speaker 2"}  # back to its own number
+    s3 = reloaded.speaker("S3")
+    assert (s3["person_id"], s3["auto_named"], "match" in s3) == (None, False, False)
+
+
+def test_a_name_the_app_put_on_another_voice_is_merged_once_the_user_agrees(folder, db):
+    transcript = MeetingTranscript(folder)
+    _guessed(transcript, db, "S3", "Priya")
+    assert transcript.name_speaker("S2", "Priya", db, same_as_guess=True) == "S3"
+    reloaded = _reload(folder)
+    assert [s["id"] for s in reloaded.speakers] == ["S1", "S3"]
+    assert [t["speaker"] for t in reloaded.turns] == ["S1", "S3", "S3", "S3"]
+    assert reloaded.speaker("S3")["auto_named"] is False
+
+
+def test_a_voice_named_from_the_people_pages_old_spelling_stays_that_person(folder, db):
+    transcript = MeetingTranscript(folder)
+    transcript.name_speaker("S2", "Pria", db)
+    pria = db.person_named("Pria")
+    assert db.rename_person(pria.id, "Priya")  # on the People page, later
+    old = _reload(folder)
+    assert old.names()["S2"] == "Pria"  # the transcript keeps the spelling it was saved with
+    old.name_speaker("S2", "Pria", db)  # confirmed again in the old transcript
+    assert [p.name for p in db.people()] == ["Alex", "Priya"]  # no second person
+    assert (_reload(folder).speaker("S2")["person_id"], _reload(folder).names()["S2"]) == (pria.id, "Priya")
 
 
 def test_the_same_name_on_another_track_stays_a_separate_voice(folder, db):
@@ -184,8 +246,10 @@ def _teams(speaker_id, name, seconds=30.0, share=0.95):
 def test_teams_names_the_remote_voices_and_their_voiceprints_are_kept(folder, db):
     _invite(folder, ("Priya Shah", "priya.shah@example.org"))
     transcript = MeetingTranscript(folder)
-    given = transcript.name_from_teams([_teams("S2", "Priya Shah"), _teams("S3", "Tom Reid")], db, meeting_id=7)
+    saved_voices = []
+    given = transcript.name_from_teams([_teams("S2", "Priya Shah"), _teams("S3", "Tom Reid")], db, meeting_id=7, saved=saved_voices)
     assert given == ["Priya Shah", "Tom Reid"]
+    assert saved_voices == ["Priya Shah"]  # Tom's voice is too short to keep
     saved = _reload(folder)
     priya = saved.speaker("S2")
     assert (priya["name"], priya["auto_named"], priya["named_from"]) == ("Priya Shah", True, "teams")
@@ -244,8 +308,23 @@ def test_a_teams_voice_that_sounds_like_the_person_is_kept(folder, db):
 
 
 def test_a_guests_teams_name_is_given_but_their_voice_is_not_kept(folder, db):
-    MeetingTranscript(folder).name_from_teams([_teams("S2", "Priya Shah (Guest)")], db, meeting_id=7)
-    assert _reload(folder).speaker("S2")["name"] == "Priya Shah (Guest)" and db.meeting_voices(7) == []
+    saved = []
+    MeetingTranscript(folder).name_from_teams([_teams("S2", "Priya Shah (Guest)")], db, meeting_id=7, saved=saved)
+    assert _reload(folder).speaker("S2")["name"] == "Priya Shah (Guest)" and db.meeting_voices(7) == [] and saved == []
+
+
+def test_the_teams_note_says_only_what_was_saved():
+    from app.teams_names import Result
+    from app.ui.teams_naming import message
+
+    found = Result([], True, [])
+    assert message(found, ["Priya"], ["Priya"]) == "Named from the Teams transcript: Priya. The voice is saved for later meetings."
+    assert message(found, ["Priya", "Tom"], ["Priya", "Tom"]).endswith("Their voices are saved for later meetings.")
+    assert message(found, ["Priya", "Tom"], ["Priya"]).endswith(
+        "Saved for later meetings: Priya. Confirm the other names to save those voices too."
+    )
+    guest = message(found, ["Priya (Guest)"], [])
+    assert "saved for later" not in guest and guest.endswith("Confirm each name to save the voice for later meetings.")
 
 
 # Splitting a line and merging two voices

@@ -23,11 +23,21 @@ def test_owner_is_one_person_and_can_be_renamed(db):
     assert len(db.people()) == 1
 
 
-def test_an_existing_person_can_become_the_owner(db):
+def test_an_existing_person_can_become_the_first_owner(db):
     priya = db.get_or_add_person("Priya")
-    db.set_owner("Alex")
     assert db.set_owner("priya").id == priya.id
     assert [p.name for p in db.people() if p.is_owner] == ["Priya"]
+
+
+def test_the_owner_never_takes_over_someone_elses_name_or_leaves_their_voice_behind(db):
+    priya = db.get_or_add_person("Priya")
+    alex = db.set_owner("Alex")
+    db.save_voiceprint(alex.id, _print(0.5), "mic")
+    assert db.owner_name_taken("priya") == priya and db.owner_name_taken("Alexandra") is None
+    assert db.set_owner("priya") is None  # someone else's name: nothing changes
+    assert (db.owner().id, db.owner().name) == (alex.id, "Alex")
+    assert db.set_owner("Alexandra").id == alex.id  # renamed, and the voiceprint is still the owner's
+    assert [v.name for v in db.voiceprints()] == ["Alexandra"]
 
 
 def test_people_are_found_whatever_the_capitals(db):
