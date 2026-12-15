@@ -6,6 +6,7 @@ model inside the diarization pipeline, so one model is shipped and prints are
 comparable across meetings.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,6 +35,9 @@ MIN_CHECK_SECONDS = 1.0
 
 # ...and is flagged when another speaker's voiceprint is closer than its own by this much.
 DOUBT_MARGIN = 0.1
+
+# At most this many segments are printed at once for the check (check_segments).
+CHECKS_AT_ONCE = 4
 
 # Naming from saved voiceprints: the best person must score at least the
 # threshold and beat the next person by the margin. On the synthetic test
@@ -246,23 +250,43 @@ def check_segments(
         for segment in segments
         if not segment.suggested and segment.end - segment.start >= min_seconds and segment.speaker in prints
     ]
-    for done, segment in enumerate(to_check, 1):
-        if counted is not None:
-            counted(done - 1, len(to_check))
-        embedding = known.find(segment.start, segment.end) if known is not None else None
-        if embedding is None:
-            embedding = embedder.embed(samples[int(segment.start * _SAMPLE_RATE) : int(segment.end * _SAMPLE_RATE)])
-        if embedding is None:
-            continue
-        scores = matrix @ embedding
-        best = int(scores.argmax())
-        own = float(scores[labels.index(segment.speaker)])
-        if labels[best] != segment.speaker and float(scores[best]) - own >= margin:
-            segment.suggested = labels[best]
-            flagged += 1
+    # The segments the live worker did not print during the meeting (usually those near the end) are printed a
+    # few at once, each in its own thread on the one model: the prints are the same whichever thread makes them.
+    made_before = [known.find(segment.start, segment.end) if known is not None else None for segment in to_check]
+    missing = [i for i, vector in enumerate(made_before) if vector is None]
+    pool = ThreadPoolExecutor(min(len(missing), CHECKS_AT_ONCE), thread_name_prefix="check") if len(missing) > 1 else None
+
+    def make(segment):
+        return embedder.embed(samples[int(segment.start * _SAMPLE_RATE) : int(segment.end * _SAMPLE_RATE)])
+
+    try:
+        ahead = {i: pool.submit(make, to_check[i]) for i in missing} if pool is not None else {}
+        for done, segment in enumerate(to_check, 1):
+            if counted is not None:
+                counted(done - 1, len(to_check))
+            embedding = made_before[done - 1]
+            if embedding is None:
+                embedding = ahead[done - 1].result() if ahead else make(segment)
+            if embedding is None:
+                continue
+            flagged += _doubt(segment, embedding, matrix, labels, margin)
+    finally:
+        if pool is not None:
+            pool.shutdown(wait=True, cancel_futures=True)
     if counted is not None and to_check:
         counted(len(to_check), len(to_check))
     return flagged
+
+
+def _doubt(segment: SpeakerSegment, embedding: np.ndarray, matrix: np.ndarray, labels: list[str], margin: float) -> int:
+    """Mark the segment when another speaker's voiceprint is closer than its own by `margin`; 1 if marked."""
+    scores = matrix @ embedding
+    best = int(scores.argmax())
+    own = float(scores[labels.index(segment.speaker)])
+    if labels[best] != segment.speaker and float(scores[best]) - own >= margin:
+        segment.suggested = labels[best]
+        return 1
+    return 0
 
 
 @dataclass

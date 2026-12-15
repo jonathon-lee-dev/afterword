@@ -61,6 +61,7 @@ Every test worth comparing against later goes in here, whatever it measured.
 | `transcript-open-speed` | The transcript page fits its row heights only when something they depend on has changed since the last fit (column widths, hidden columns, badges inline, the font, any cell), and remembers each time, name and badge cell's size, which depends only on its words, font and padding. Each line's wrapped words also remember their height, by the words, the column's width, the fonts and the badges that follow them. | Tested 15 Dec 2026; merged into main. Opening an hour's transcript (533 lines): first time about 1.22 -> 0.8 s, again about 0.7 -> 0.45-0.6 s. Every row height and column width the same as before. With each line's height remembered as well (second pull request): reopening about 0.59 -> 0.43 s, the first time about 0.93 -> 0.82 s. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: ui_timings.py and layout_dump.py on a copy of the app's data folder. |
 | `prints-during-meeting` | The live worker makes each speaker's voiceprint during the meeting, every 30 s of scored sound, from the audio the pipeline would choose for it among the settled segments, cut from its exact copy of the track (track-copy-from-worker). After Stop the pipeline uses one only when it chooses exactly the same samples, from that copy, with the worker's model. | Tested 15 Dec 2026; merged into main. Wait after Stop: 30-minute board room 6.5 -> 5.1 s, Teams call 3.5 -> 2.4 s, 2-minute board room within noise. Transcripts and voiceprints identical; a real 30-minute playback reused 4 of 5 prints. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: play_rec.py, then CONVERT24=1 TRY_RECORDED=1 TRY_MADE_PRINTS=1 abprof.ps1 and sumprof.py. |
 | `owner-print-early` | A track holding one person (the owner's microphone in an online meeting) gets its voiceprint from that person's longest turns, after speech to text and bleed removal. It is now made as soon as the track's words are known (finished beside the speaker step), beside the rest, and used after bleed removal when the turns choose exactly the same audio; otherwise it is made again as before. | Tested 15 Dec 2026; merged into main. Teams call: wait after Stop 2.55 -> 2.15 s (medians of 4). Transcripts and voiceprints identical. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: when_quiet.ps1 / abprof.ps1 with CONVERT24, TRY_RECORDED and TRY_MADE_PRINTS, then sumprof.py. |
+| `segment-checks-at-once` | The voiceprint check embeds the segments the live worker did not print during the meeting (mostly those near the end) four at once on the one model, instead of one after another; the flags are the same. | Tested 15 Dec 2026; merged into main. 30-minute board room: wait after Stop 6.4 -> 5.7 s (medians of 4). Transcripts and voiceprints identical. | With the scripts in test-data/benchmark-runs/2026-12-15-overnight-speed/scripts: when_quiet.ps1 / abprof.ps1 with CONVERT24, TRY_RECORDED and TRY_MADE_PRINTS, then sumprof.py. |
 
 ## Whole pipeline
 
@@ -1807,6 +1808,16 @@ A script timed the live worker's Tail (live.py) with half an hour (28.8 million 
 profile_kept.py stand-in (CONVERT24, TRY_RECORDED, TRY_MADE_PRINTS), main and the change in turns, 4 rounds, started once the PC was under 50% busy.
 
 - teams call: main [2.1, 2.6, 2.5, 3.3]; change [2.0, 2.1, 2.2, 2.5]; main median 2.55; change median 2.15
+- transcripts identical: True
+- Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
+
+### Segments checked against the speakers several at once
+
+`2026-12-15-segments-checked-against-the-speakers-several-at-once` · 2026-12-15 · 04-board-room-30min · `segment-checks-at-once`
+
+profile_kept.py stand-in (CONVERT24, TRY_RECORDED, TRY_MADE_PRINTS), main and the change in turns, 4 rounds, started once the PC was under 50% busy.
+
+- 30min board room: main [7.0, 6.7, 5.5, 6.1]; change [5.4, 15.6, 6.0, 5.3]; main median 6.4; change median 5.7; note one change run hit a load spike
 - transcripts identical: True
 - Note: Raw output and scripts in test-data/benchmark-runs/2026-12-15-overnight-speed.
 
