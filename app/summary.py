@@ -188,6 +188,8 @@ def is_stale(summary: Summary, text: str) -> bool:
 
 
 PENDING_FOR = "For: "  # the line in a waiting marker naming where the work is to go (ai.destination)
+PENDING_TRIES = "Tries: "  # the line counting the answers that could not be used (ai.AIError.answered)
+MAX_TRIES = 3  # then the work stops waiting: each try sends the whole transcript, on the user's account
 
 
 def write_marker(path: Path, words: str, destination: str = "") -> None:
@@ -195,13 +197,35 @@ def write_marker(path: Path, words: str, destination: str = "") -> None:
     Path(path).write_text(words + "\n" + (f"{PENDING_FOR}{destination}\n" if destination else ""), encoding="utf-8")
 
 
-def marked_for(path: Path) -> str | None:
-    """The service a waiting marker was written for; None when it does not say (written before markers did)."""
+def _marker_line(path: Path, start: str) -> str | None:
     try:
         lines = Path(path).read_text(encoding="utf-8").splitlines()
     except OSError:
         return None
-    return next((line[len(PENDING_FOR):].strip() for line in lines if line.startswith(PENDING_FOR)), None)
+    return next((line[len(start):].strip() for line in lines if line.startswith(start)), None)
+
+
+def marked_for(path: Path) -> str | None:
+    """The service a waiting marker was written for; None when it does not say (written before markers did)."""
+    return _marker_line(path, PENDING_FOR)
+
+
+def tries(path: Path) -> int:
+    """How many answers to the work a waiting marker stands for could not be used."""
+    count = _marker_line(path, PENDING_TRIES)
+    return int(count) if count and count.isdigit() else 0
+
+
+def count_try(path: Path) -> int:
+    """Add one to a waiting marker's tries, and return the new count."""
+    path = Path(path)
+    count = tries(path) + 1
+    try:
+        lines = [line for line in path.read_text(encoding="utf-8").splitlines() if not line.startswith(PENDING_TRIES)]
+        path.write_text("\n".join([*lines, f"{PENDING_TRIES}{count}"]) + "\n", encoding="utf-8")
+    except OSError:
+        pass  # the marker went meanwhile (the meeting was deleted, say)
+    return count
 
 
 def mark_pending(folder: Path, destination: str = "") -> None:

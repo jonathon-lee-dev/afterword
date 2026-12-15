@@ -16,6 +16,7 @@ the request can run on a background thread.
 """
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -76,6 +77,17 @@ MODEL_NAMES = {
 }
 
 MAX_TOKENS = 16000  # for Claude; other services are left to their own limit, which not all let you set
+# A service that keeps only what fits its context window, as Ollama does, drops the start of a long request
+# and answers from the rest. Its reply says how many tokens it read: fewer than this share of a rough count
+# (CHARACTERS_PER_TOKEN) means part of the transcript was never read. Short requests are not checked, as
+# the rough count is least sure there.
+READ_AT_LEAST = 0.6
+CHARACTERS_PER_TOKEN = 4
+CHECK_READ_FROM_TOKENS = 1000
+PART_READ = (
+    "The AI service read only part of the transcript. Raise its context length (for Ollama, "
+    "OLLAMA_CONTEXT_LENGTH) and try again."
+)
 EFFORT = "medium"  # Claude: how hard it thinks first. Reading and condensing does well at medium.
 TIMEOUT_SECONDS = 300
 # If Claude declines a request for policy reasons (a false alarm on, say, a meeting about a cyber-security
@@ -86,17 +98,21 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 class AIError(Exception):
     """No answer: the message says why, in words for the user.
 
-    `try_later` is True when the cause may pass on its own (no connection, the service busy), so work
-    waiting for the connection keeps waiting and is tried again soon. `final` is True when asking again
-    would get the same answer (nothing to send, the model declining), so it stops waiting. Otherwise
-    the user has something to fix, such as the key, and it is tried again the next time the app starts,
-    the connection changes or Settings are saved.
+    `try_later` is True when the cause may pass on its own (no connection, the service busy or down), so
+    work waiting for the connection keeps waiting and is tried again soon. `final` is True when asking
+    again would get the same answer (nothing to send, the model declining), so it stops waiting.
+    `answered` is True when the service did answer, but with nothing the app can use (empty, cut off,
+    unreadable, or read from only part of the transcript): asking again costs as much as the first time
+    and will likely fail the same way, so work waiting for the connection is tried only a few times
+    (app/ui/ai_service.py). Otherwise the user has something to fix, such as the key, and it is tried
+    again the next time the app starts, the connection changes or Settings are saved.
     """
 
-    def __init__(self, message: str, try_later: bool = False, final: bool = False):
+    def __init__(self, message: str, try_later: bool = False, final: bool = False, answered: bool = False):
         super().__init__(message)
         self.try_later = try_later
         self.final = final
+        self.answered = answered
 
 
 @dataclass(frozen=True)
@@ -307,7 +323,7 @@ def _complete_anthropic(chosen: Choice, content: str, schema: dict | None, clien
         raise AIError(f"{model_name(chosen.model)} declined this request.", final=True)
     answer = "".join(block.text for block in message.content if block.type == "text").strip()
     if not answer:
-        raise AIError(f"The answer from {chosen.company} was empty. Try again.", try_later=True)
+        raise AIError(f"The answer from {chosen.company} was empty. Try again.", answered=True)
     return answer, message.stop_reason == "max_tokens"
 
 
@@ -319,27 +335,49 @@ def _complete_compatible(chosen: Choice, content: str, schema: dict | None, clie
     except openai.APIError as error:
         raise _error(error, openai, chosen) from error
     if not response.choices:
-        raise AIError(f"The answer from {chosen.company} was empty. Try again.", try_later=True)
+        raise AIError(f"The answer from {chosen.company} was empty. Try again.", answered=True)
     first = response.choices[0]
     if getattr(first.message, "refusal", None) or first.finish_reason == "content_filter":
         raise AIError(f"{model_name(chosen.model)} declined this request.", final=True)
+    if read_only_part(content, getattr(getattr(response, "usage", None), "prompt_tokens", None)):
+        raise AIError(PART_READ, answered=True)
     answer = (first.message.content or "").strip()
     if not answer:
-        raise AIError(f"The answer from {chosen.company} was empty. Try again.", try_later=True)
+        raise AIError(f"The answer from {chosen.company} was empty. Try again.", answered=True)
     return answer, first.finish_reason == "length"
+
+
+def read_only_part(content: str, prompt_tokens) -> bool:
+    """The service says it read far fewer tokens than `content` holds: it dropped part of it to fit its
+    context window. False when it does not say."""
+    if not isinstance(prompt_tokens, int) or isinstance(prompt_tokens, bool) or prompt_tokens <= 0:
+        return False
+    expected = len(content) / CHARACTERS_PER_TOKEN
+    return expected >= CHECK_READ_FROM_TOKENS and prompt_tokens < READ_AT_LEAST * expected
+
+
+# A JSON answer some models wrap in a Markdown code block despite being asked for JSON alone.
+_FENCED = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
 
 
 def complete_json(chosen: Choice, content: str, schema: dict, client=None) -> dict:
     """complete() with a schema, its answer read as JSON."""
     answer, cut_off = complete(chosen, content, schema, client)
-    try:
-        data = json.loads(answer)
-    except ValueError as error:
-        problem = "was cut off" if cut_off else "could not be read"
-        raise AIError(f"The answer from {chosen.company} {problem}. Try again.", try_later=True) from error
+    data = _json(answer)
     if not isinstance(data, dict):
-        raise AIError(f"The answer from {chosen.company} could not be read. Try again.", try_later=True)
+        problem = "was cut off" if cut_off else "could not be read"
+        raise AIError(f"The answer from {chosen.company} {problem}. Try again.", answered=True)
     return data
+
+
+def _json(answer: str):
+    """The answer read as JSON, or from the code block it was wrapped in; None when it cannot be."""
+    for text in (answer, *(match.group(1) for match in _FENCED.finditer(answer))):
+        try:
+            return json.loads(text)
+        except ValueError:
+            continue
+    return None
 
 
 def _error(error: Exception, sdk, chosen: Choice) -> AIError:

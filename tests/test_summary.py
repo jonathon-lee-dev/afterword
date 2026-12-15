@@ -11,7 +11,7 @@ import pytest
 from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
 
-from ai_fakes import CLAUDE, GROK, FakeClaude, FakeOpenAI, connection_error, make_meeting, status_error, switch_on
+from ai_fakes import CLAUDE, GROK, LOCAL, FakeClaude, FakeOpenAI, connection_error, make_meeting, status_error, switch_on
 from app import ai, corrections, summary
 from app.store.db import Database
 from app.store.transcript import MeetingTranscript
@@ -228,6 +228,32 @@ def test_a_connection_failure_keeps_the_meeting_waiting_and_tries_again_later(qa
     client.error = None
     service.run_pending()  # the retry timer, the next connection change, or the next start
     assert summary.saved(folder) is not None and not summary.is_pending(folder)
+
+
+def test_an_answer_that_cannot_be_used_is_tried_three_times_then_stops_waiting(qapp, db, data, tmp_path):
+    """Each try sends the whole transcript on the user's account, and would likely fail the same way."""
+    switch_on(db, data, automatic=True)
+    folder = make_meeting(tmp_path)
+    db.add_meeting(folder, None, "own-laptop", "done")
+    client = FakeClaude(answer="")
+    service = service_for(db, data, client)
+    service.transcript_ready(str(folder))
+    assert summary.is_pending(folder) and summary.tries(folder / summary.PENDING_FILE) == 1
+    assert not service._retry.isActive()  # not tried again every few minutes
+    assert summary.marked_for(folder / summary.PENDING_FILE) == "anthropic"  # the marker keeps its service
+    service.run_pending()  # the next start, or the next connection change
+    assert summary.is_pending(folder) and len(client.requests) == 2
+    service.run_pending()
+    assert not summary.is_pending(folder) and len(client.requests) == 3
+    assert service.errors[(SUMMARY, str(folder))].startswith("The summary could not be made after 3 tries: The answer from Anthropic was empty.")
+    service.run_pending()
+    assert len(client.requests) == 3  # no fourth try
+
+
+def test_a_summary_from_only_part_of_a_long_transcript_fails_with_what_to_do():
+    text = "[00:00:00] Alex: " + "We went through the budget line by line. " * 600
+    with pytest.raises(summary.SummaryError, match="OLLAMA_CONTEXT_LENGTH"):
+        summary.summarise(text, "Summarise.", LOCAL, FakeOpenAI(answer=ANSWER, prompt_tokens=2048))
 
 
 def test_a_refusal_stops_the_wait(qapp, db, data, tmp_path):

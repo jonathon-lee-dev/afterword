@@ -289,6 +289,56 @@ def test_a_meeting_cut_off_by_the_server_stopping_may_be_done_elsewhere(client, 
     assert job.state == FAILED and job.retry
 
 
+def test_laptops_waiting_for_progress_hold_no_thread(client, tokens):
+    """Each laptop processing a meeting keeps a request for progress open. Were each to hold one of the
+    server's threads, 40 of them would leave none for uploads and health checks."""
+    import anyio.to_thread
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one_thread() -> None:
+        anyio.to_thread.current_default_thread_limiter().total_tokens = 1
+
+    client.portal.call(one_thread)  # as if every other thread were taken already
+    job = make_job(client, tokens[0])  # never started: no progress comes
+    with ThreadPoolExecutor(3) as pool:
+        waiting = [pool.submit(client.get, f"/v1/jobs/{job}/events", params={"wait": 3}, headers=auth(tokens[0])) for _ in range(2)]
+        time.sleep(0.3)
+        began = time.monotonic()
+        assert client.get("/v1/health", headers=auth(tokens[0])).status_code == 200
+        assert time.monotonic() - began < 1.5  # not held up behind the waiting requests
+        answers = [future.result().json() for future in waiting]
+    assert all(answer["state"] == "created" and answer["events"] == [] for answer in answers)
+
+
+def test_progress_comes_as_soon_as_it_is_there(client, tokens):
+    job = make_job(client, tokens[0])
+    assert client.post(f"/v1/jobs/{job}/start", headers=auth(tokens[0])).status_code == 200
+    began = time.monotonic()
+    body = client.get(f"/v1/jobs/{job}/events", params={"wait": 20}, headers=auth(tokens[0])).json()
+    assert body["events"] and time.monotonic() - began < 15  # answered with the first line, not after the wait
+
+
+@pytest.mark.parametrize(
+    "arguments, host",
+    [
+        (["--certificate", "c.pem", "--key", "k.pem"], "0.0.0.0"),
+        (["--behind-proxy"], "127.0.0.1"),  # plain HTTP: only the proxy on this machine
+        (["--behind-proxy", "--host", "0.0.0.0"], "0.0.0.0"),  # in a container, the proxy is outside it
+        (["--certificate", "c.pem", "--key", "k.pem", "--host", "10.0.0.5"], "10.0.0.5"),
+    ],
+)
+def test_the_address_the_server_listens_on(tmp_path, monkeypatch, arguments, host):
+    import uvicorn
+
+    from server.__main__ import main
+
+    monkeypatch.setenv("AFTERWORD_SERVER_DATA", str(tmp_path / "data"))
+    started = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **options: started.update(options))
+    assert main(["serve", "--skip-model-check", *arguments]) == 0
+    assert started["host"] == host
+
+
 def test_onnx_runtime_is_told_not_to_send_usage_data():
     # Its Linux build sends usage events to Microsoft from native code that block_network cannot stop
     # (seen from the server image, 15 Dec 2026). The image and every pipeline turn that off.

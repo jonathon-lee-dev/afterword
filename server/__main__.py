@@ -38,18 +38,30 @@ def check_models(config: Config) -> bool:
     return good
 
 
+def listen_on(host: str | None, behind_proxy: bool) -> str:
+    """The address to listen on. Plain HTTP behind a proxy listens only on this machine unless --host says
+    otherwise: inside a container the proxy is elsewhere, and must be let in with --host 0.0.0.0."""
+    if host:
+        return host
+    return "127.0.0.1" if behind_proxy else "0.0.0.0"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m server", description="Afterword's processing server.")
     commands = parser.add_subparsers(dest="command", required=True)
     serve = commands.add_parser("serve", help="run the server")
-    serve.add_argument("--host", default="0.0.0.0")
+    serve.add_argument(
+        "--host",
+        help="the address to listen on: 0.0.0.0 (every address) by default, or 127.0.0.1 with --behind-proxy. "
+        "Give --host 0.0.0.0 with --behind-proxy when the proxy runs outside this container",
+    )
     serve.add_argument("--port", type=int, default=8443)
     serve.add_argument("--certificate", help="the server's HTTPS certificate (PEM), with its chain")
     serve.add_argument("--key", help="the certificate's private key (PEM)")
     serve.add_argument(
         "--behind-proxy",
         action="store_true",
-        help="serve plain HTTP, for a reverse proxy on the same machine that does HTTPS; never expose this port",
+        help="serve plain HTTP, for a reverse proxy that does HTTPS; never expose this port to the laptops",
     )
     serve.add_argument("--skip-model-check", action="store_true", help="for testing only: start without checking the models")
     add = commands.add_parser("add-device", help="give a laptop a key")
@@ -98,10 +110,9 @@ def main(argv: list[str] | None = None) -> int:
 
     from .api import create_app
 
-    host = "127.0.0.1" if args.behind_proxy and args.host == "0.0.0.0" else args.host
     uvicorn.run(
         create_app(config),
-        host=host,
+        host=listen_on(args.host, args.behind_proxy),
         port=args.port,
         ssl_certfile=args.certificate if tls else None,
         ssl_keyfile=args.key if tls else None,

@@ -1,13 +1,13 @@
 # Installing and using Afterword
 
-Afterword records a meeting on your laptop and turns it into a transcript of who said what. Everything stays on the laptop: nothing joins the call and nothing is uploaded, unless you switch on the optional [summaries and word corrections by AI](#summaries-and-word-corrections-by-ai-optional).
+Afterword records a meeting on your laptop and turns it into a transcript of who said what. Everything stays on the laptop: nothing joins the call and nothing is uploaded, unless you switch on one of two optional features. [Summaries and word corrections by AI](#summaries-and-word-corrections-by-ai-optional) send the transcript's text to the AI service you choose. Your organisation's [processing server](#settings), if it runs one, gets each recording with the attendees' names, the vocabulary list and the saved voiceprints, encrypted on the way, and makes the transcript there.
 
 This guide is for Windows 10 or 11. A Mac version exists but has not been tested yet; see [Mac](#mac-not-tested-yet) at the end. IT staff installing it on many computers at once: see [IT-INSTALL.md](IT-INSTALL.md).
 
 ## What you need
 
 - A Windows laptop with about 7 GB of free disk space.
-- Internet for the setup only. It downloads about 4.5 GB once. After that, the app goes online only when you ask it to check for a new version (and then to download it), or for the optional features you switch on: Microsoft 365, and summaries and word corrections by AI.
+- Internet for the setup only. It downloads about 4.5 GB once. After that, the app goes online only when you ask it to check for a new version (and then to download it), or for the optional features you switch on: Microsoft 365, summaries and word corrections by AI, and your organisation's processing server.
 - For Teams calls: a wired or USB headset. A Bluetooth headset works but sounds worse, because it switches to phone-call quality while its microphone is on.
 - For the board room: a table microphone or conference speakerphone in the middle of the table. A laptop's own microphone struggles with five people around a room.
 
@@ -165,7 +165,7 @@ Open **Settings**. Under **AI summaries and corrections (optional)**:
    - **Claude (Anthropic)**: a key from [platform.claude.com](https://platform.claude.com), under **API keys**.
    - **OpenAI**: a key from [platform.openai.com](https://platform.openai.com).
    - **Grok (xAI)**: a key from [console.x.ai](https://console.x.ai).
-   - **Other OpenAI-compatible service**: any service that accepts OpenAI's request format. Enter its **Web address** too. It must start with `https://`, so the transcript and key are encrypted on the way; `http://` is accepted only for a service on this computer. For Ollama running on this computer, that is `http://localhost:11434/v1`, and no key is needed. A key saved for this service is only ever sent to the web address it was saved with: after changing the address, paste the key for the new one.
+   - **Other OpenAI-compatible service**: any service that accepts OpenAI's request format. Enter its **Web address** too. It must start with `https://`, so the transcript and key are encrypted on the way; `http://` is accepted only for a service on this computer. For Ollama running on this computer, that is `http://localhost:11434/v1`, and no key is needed. Ollama reads only as much as fits its context length, and quietly drops the start of anything longer. An hour's meeting needs about 20,000 tokens, more than Ollama's default, so set the environment variable `OLLAMA_CONTEXT_LENGTH` to `32768` (or more for longer meetings) and restart Ollama. If Ollama reads only part of a transcript, Afterword says so rather than show a summary of the end alone. A key saved for this service is only ever sent to the web address it was saved with: after changing the address, paste the key for the new one.
 3. The **Model** starts with a suggestion for each service. **Load models** fills the drop-down with the models your key can use, so you can pick another.
 4. Paste the API key. **Test key** checks the key and the model without spending anything. Each service's key is saved separately, encrypted for your Windows account, and never shown again; **Remove key** deletes the key of the service shown.
 5. Tick **Suggest corrections to misheard names and words** if you want them.
@@ -192,6 +192,7 @@ To keep the record safe, Afterword throws out any suggestion that:
 - is for words you, or the vocabulary list, already spelled;
 - would change a number, amount or date the speech engine was sure of, written in figures or in words ("fifteen", "March", "Tuesday");
 - would add or take away a "not", "no", "never" or "-n't" the speech engine was sure of, turning a statement around;
+- would change a word the speech engine was sure of into a different word, such as "approved" into "rejected". Such a word may only become a close spelling of itself ("Kaleido" to "Caledo"), or a name Afterword knows: an attendee, a named voice, someone on the **People** page, or a word in your vocabulary list;
 - is for words that are not actually in the line.
 
 What was said in the meeting is what the service reads, so someone in the meeting could try to steer its suggestions. These rules are applied by Afterword itself, whatever the service answers.
@@ -206,6 +207,7 @@ Afterword does not check the connection itself. Windows already keeps track of i
 - When the computer is offline, the meeting is marked as waiting. As soon as Windows reports the connection is back, the waiting meetings are done, one request at a time.
 - On a Wi-Fi network that first shows a sign-in page, such as a hotel's, Windows reports that, and the app waits until you have signed in.
 - If the service still cannot be reached (an office firewall, say), the meeting keeps waiting. It is tried again every 10 minutes, whenever the connection changes, and each time Afterword starts.
+- If the service answers with something Afterword cannot use (empty, cut off, or read from only part of the transcript), it is tried at most 3 times, as each try is charged to your account. Then the meeting stops waiting and says why; **Check words** or **Summarise** still ask again.
 - Only meetings processed while the box is ticked are done automatically. Older ones are done when you click **Check words** or **Summarise**.
 - A meeting waits for the service that was chosen when it finished. If you switch to another service before it is sent, it is not sent anywhere by itself; click **Check words** or **Summarise** to send it to the new one.
 
@@ -226,6 +228,7 @@ Click **Settings** at the bottom of the bar down the left edge.
   - **Separate the speakers with the newer model (Nemotron).** Untick it to go back to the earlier model, pyannote, which is slower.
   - **Use the smaller speech model (8-bit).** It needs less memory. Its words differ from the full model's in a few places.
   - **Use the faster voiceprint check.** Untick it to make every voiceprint after the meeting, the earlier way.
+- **Processing server (optional).** Off to begin with. If your organisation runs an Afterword processing server, choose **On my organisation's processing server** and enter the address and key your IT team gives you. Each meeting is then sent there when it ends, which leaves the laptop free: its recording, the attendees' names, the vocabulary list and the saved voiceprints, encrypted on the way. The recording is still kept on the laptop, and the server deletes its copy once the transcript is back. **If it cannot be reached** chooses whether the laptop then processes the meeting itself, or waits and sends it when the server answers. **Test connection** checks the settings.
 - **AI summaries and corrections (optional).** Choose the AI service from the drop-down, its model and key, whether to suggest word corrections, whether new meetings are done automatically, and edit or reset the summary prompt (see [Summaries and word corrections by AI](#summaries-and-word-corrections-by-ai-optional)).
 - **Starting up.** Tick the box to start Afterword in the notification area each time you log in.
 - **Vocabulary.** If the app keeps writing a name or project name wrongly, add the wrong and right spellings here. It applies to the next meeting you process.

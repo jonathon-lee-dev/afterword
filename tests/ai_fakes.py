@@ -54,9 +54,10 @@ class FakeOpenAI:
     """Stands in for openai.OpenAI (any OpenAI-compatible service)."""
 
     def __init__(self, answer="An answer.", finish_reason="stop", error=None, refusal=None,
-                 models=("gpt-6.1-terra", "text-embedding-3-large", "gpt-6-luna", "whisper-1")):
+                 models=("gpt-6.1-terra", "text-embedding-3-large", "gpt-6-luna", "whisper-1"), prompt_tokens=None):
         self.requests = []
         self.answer, self.finish_reason, self.error, self.refusal, self._models = answer, finish_reason, error, refusal, models
+        self.prompt_tokens = prompt_tokens  # what the service says it read; None: it does not say
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
         self.models = SimpleNamespace(retrieve=self._retrieve, list=self._list)
 
@@ -65,7 +66,8 @@ class FakeOpenAI:
         if self.error:
             raise self.error
         message = SimpleNamespace(content=self.answer, refusal=self.refusal)
-        return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=self.finish_reason)])
+        usage = SimpleNamespace(prompt_tokens=self.prompt_tokens) if self.prompt_tokens is not None else None
+        return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=self.finish_reason)], usage=usage)
 
     def _retrieve(self, model):
         self.requests.append({"retrieve": model})

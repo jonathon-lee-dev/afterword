@@ -89,11 +89,36 @@ def test_a_schema_asks_each_kind_for_json_in_its_own_way():
 
 
 def test_an_answer_that_is_not_json_says_so():
+    """Asking again would cost as much and likely fail the same way: not a cause that passes on its own."""
     with pytest.raises(ai.AIError, match="could not be read") as raised:
         ai.complete_json(OPENAI, "x", {"type": "object"}, FakeOpenAI(answer="Sure! Here you go"))
-    assert raised.value.try_later
-    with pytest.raises(ai.AIError, match="was cut off"):
+    assert raised.value.answered and not raised.value.try_later and not raised.value.final
+    with pytest.raises(ai.AIError, match="was cut off") as raised:
         ai.complete_json(OPENAI, "x", {"type": "object"}, FakeOpenAI(answer='{"a": ', finish_reason="length"))
+    assert raised.value.answered and not raised.value.try_later
+
+
+def test_json_wrapped_in_a_code_block_is_read():
+    for answer in ('```json\n{"a": 1}\n```', 'Here it is:\n```\n{"a": 1}\n```\n', '```JSON {"a": 1}```'):
+        assert ai.complete_json(OPENAI, "x", {"type": "object"}, FakeOpenAI(answer=answer)) == {"a": 1}
+
+
+def test_an_empty_answer_is_answered_not_try_later():
+    for chosen, client in ((CLAUDE, FakeClaude(answer="  ")), (OPENAI, FakeOpenAI(answer=""))):
+        with pytest.raises(ai.AIError, match="was empty") as raised:
+            ai.complete(chosen, "x", client=client)
+        assert raised.value.answered and not raised.value.try_later
+
+
+def test_a_service_that_read_only_part_of_a_long_request_says_so():
+    """Ollama keeps only what fits its context window and answers from the rest: its reply says how much it read."""
+    long = "word " * 4000  # 20,000 characters: about 5,000 tokens
+    with pytest.raises(ai.AIError, match="read only part of the transcript.*OLLAMA_CONTEXT_LENGTH") as raised:
+        ai.complete(LOCAL, long, client=FakeOpenAI(prompt_tokens=2048))
+    assert raised.value.answered and not raised.value.try_later
+    assert ai.complete(LOCAL, long, client=FakeOpenAI(prompt_tokens=4100))[0] == "An answer."  # all of it read
+    assert ai.complete(LOCAL, long, client=FakeOpenAI())[0] == "An answer."  # the reply does not say
+    assert ai.complete(LOCAL, "short " * 100, client=FakeOpenAI(prompt_tokens=20))[0] == "An answer."  # too short to judge
 
 
 def test_cut_off_answers_and_refusals_from_both_kinds():

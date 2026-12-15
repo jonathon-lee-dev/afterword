@@ -22,18 +22,23 @@ param(
     [switch]$Uninstall,
     [string]$Destination = (Join-Path $env:LOCALAPPDATA "Programs\Afterword"),
     [string]$Log = (Join-Path $env:LOCALAPPDATA "Afterword\install.log"),
-    [switch]$NoShortcuts
+    [switch]$NoShortcuts,
+    # The entry in the person's list of installed apps. Another key only for testing.
+    [string]$UninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Afterword"
 )
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
 $UvVersion = "0.13.10"  # the uv Afterword is tested with: keep in step with scripts\install.bat and pyproject.toml
+# The SHA-256 of uv-x86_64-pc-windows-msvc.zip for $UvVersion, from that release's page on GitHub
+# (https://github.com/astral-sh/uv/releases). While it is empty, uv comes from astral.sh's installer
+# instead, whose download is not checked against a checksum here. Change it with $UvVersion.
+$UvSha256 = ""  # TO FILL IN before a release
 $AppOpen = 1618  # Windows Installer's "another installation is in progress": IT tools try again later
-$UninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Afterword"
 $StartupApproved = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder"
 $Source = Split-Path $PSScriptRoot -Parent
-$LeftAlone = @(".venv", ".git", ".update-new", ".update-old", ".update-names")  # as app\update_runner.py
+$LeftAlone = @(".venv", ".git", ".update-new", ".update-old", ".update-names", ".update-running")  # as app\update_runner.py
 
 function Write-Log([string]$Text) {
     $line = "{0:yyyy-MM-dd HH:mm:ss} {1}" -f (Get-Date), $Text
@@ -121,6 +126,33 @@ function Find-Uv {
     return $null
 }
 
+function Install-CheckedUv {
+    # uv's own zip from GitHub, checked against $UvSha256 before anything in it runs, then put where
+    # astral.sh's installer puts uv, so Find-Uv and Check for updates find it the same way.
+    $name = "uv-x86_64-pc-windows-msvc.zip"
+    $work = Join-Path $env:TEMP ("afterword-uv-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $work | Out-Null
+    try {
+        $zip = Join-Path $work $name
+        Write-Log "Downloading uv $UvVersion from GitHub"
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri "https://github.com/astral-sh/uv/releases/download/$UvVersion/$name" -OutFile $zip -UseBasicParsing
+        $found = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+        if ($found -ne $UvSha256) { throw "The uv download did not match its checksum ($found), so it was not used." }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $unpacked = Join-Path $work "uv"
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip, $unpacked)
+        $programs = @(Get-ChildItem -LiteralPath $unpacked -Recurse -Filter "*.exe")
+        if (-not ($programs | Where-Object { $_.Name -eq "uv.exe" })) { throw "The uv download has no uv.exe in it." }
+        $bin = Join-Path $env:USERPROFILE ".local\bin"
+        New-Item -ItemType Directory -Force -Path $bin | Out-Null
+        foreach ($program in $programs) { Copy-Item -LiteralPath $program.FullName -Destination (Join-Path $bin $program.Name) -Force }
+        Write-Log "uv $UvVersion is in $bin"
+    } finally {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Remove-Folder([string]$Path) {
     # The Qt library's paths are too long for Windows PowerShell 5.1's Remove-Item, so cmd removes it.
     if (Test-Path -LiteralPath $Path) {
@@ -192,6 +224,12 @@ try {
     $installed = Get-Version $Destination
     Write-Log "Afterword $version from $Source into $Destination$(if ($installed) { " (Afterword $installed is there)" })"
     if ($installed -and $installed -gt $version) {
+        # Updated by Afterword itself since: the list of installed apps shows the version that is there.
+        $registered = Get-ItemProperty -Path $UninstallKey -ErrorAction SilentlyContinue
+        if ($registered -and $registered.InstallLocation -eq $Destination -and $registered.DisplayVersion -ne "$installed") {
+            Set-ItemProperty -Path $UninstallKey -Name DisplayVersion -Value "$installed"
+            Write-Log "The list of installed apps now shows Afterword $installed."
+        }
         Write-Log "A newer version is already installed, so nothing was changed."
         exit 0
     }
@@ -221,8 +259,12 @@ try {
     # The steps of scripts\install.bat.
     $uv = Find-Uv
     if (-not $uv) {
-        Invoke-Step "Installing uv $UvVersion, the tool that installs everything else" "powershell.exe" @(
-            "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm https://astral.sh/uv/$UvVersion/install.ps1 | iex")
+        if ($UvSha256) {
+            Install-CheckedUv
+        } else {
+            Invoke-Step "Installing uv $UvVersion, the tool that installs everything else" "powershell.exe" @(
+                "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm https://astral.sh/uv/$UvVersion/install.ps1 | iex")
+        }
         $uv = Find-Uv
         if (-not $uv) { throw "uv was installed but could not be found in $(Join-Path $env:USERPROFILE '.local\bin')." }
     }

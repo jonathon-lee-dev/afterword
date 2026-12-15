@@ -1,19 +1,49 @@
 """Start the app:  python -m app.main  (add --tray to start with the window hidden)"""
 
+import subprocess
 import sys
 import traceback
 from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from app import autostart, single_instance, updates
-from app.store.paths import ICON_FILE, app_data_dir
-from app.ui import tray
-from app.ui.main_window import MainWindow
+# Only these of the app's own files are read before an update left half done is undone (update_in_the_way):
+# the rest may be a mix of two versions until then.
+from app import update_runner
+from app.store.paths import ICON_FILE, REPO_ROOT, app_data_dir
 
 LOG_FILE = "afterword.log"
 WINDOWS_APP_ID = "Afterword.Desktop"
+UPDATING = "Afterword is being updated. It will open by itself when the update is done."
+UNDONE_LOG = "update/undone.log"  # in the app's data folder: an update cut short, undone as Afterword started
+BUSY, PUT_BACK = "busy", "put back"
+
+
+def update_in_the_way(root: Path = REPO_ROOT, log: Path | None = None) -> str | None:
+    """Whether an update stands in the way of starting: BUSY while the update runner is at work on this
+    folder (it starts Afterword when it is done), PUT_BACK when an update was cut short (the computer
+    turned off, say) and its files have just been put back as they were, so the app must start afresh
+    from them. None, the usual answer, after looking for a few files. Raises OSError when the files
+    cannot be put back."""
+    if update_runner.running(root):
+        return BUSY
+    if not update_runner.left_over(root):
+        return None
+    cut_short = (root / update_runner.NAMES).exists()  # otherwise the update had finished: only tidying is left
+    undo_log = update_runner.Log(str(log) if log and cut_short else None)
+    try:
+        update_runner.undo_leftovers(root, undo_log)
+    finally:
+        undo_log.close()
+    return PUT_BACK if cut_short else None
+
+
+def start_again() -> None:
+    """Start Afterword again as it was started, in a process of its own, with the files as they are now."""
+    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+    subprocess.Popen([sys.executable, *sys.orig_argv[1:]], cwd=str(REPO_ROOT), creationflags=flags, close_fds=True)
 
 
 def use_own_icon(application: QApplication) -> None:
@@ -58,6 +88,27 @@ def main(argv: list[str] | None = None) -> int:
     sys.excepthook = _report_crash
     application = QApplication(argv)
     application.setApplicationName("Afterword")
+    try:
+        in_the_way = update_in_the_way(log=app_data_dir() / UNDONE_LOG)
+    except OSError as error:
+        QMessageBox.critical(None, "Afterword", (
+            f"Afterword's last update did not finish, and its files could not be put back ({error}). Another "
+            "program may have one open: restart the computer and open Afterword again. If that does not help, "
+            "unzip Afterword's latest release and run scripts\\silent_install.cmd from it, which puts every file "
+            f'in place again (add -Destination "{REPO_ROOT}" if Afterword is not in the usual folder).'
+        ))
+        return 1
+    if in_the_way == BUSY:
+        QMessageBox.information(None, "Afterword", UPDATING)
+        return 0
+    if in_the_way == PUT_BACK:
+        start_again()  # the modules read so far may be the half-installed version's
+        return 0
+
+    from app import autostart, single_instance, updates
+    from app.ui import tray
+    from app.ui.main_window import MainWindow
+
     name = single_instance.server_name(app_data_dir())
     running = single_instance.claim(app_data_dir())  # noqa: F841 (held for the app's life)
     if running is None:
