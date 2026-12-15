@@ -60,6 +60,16 @@ class ServerError(Exception):
     reasons of its own. The meeting can still be processed on the laptop."""
 
 
+class Refused(ServerError):
+    """The server answered and said no: `status` is its HTTP status and `answer` the JSON it sent with it
+    (the shared library says there who already has a name, say)."""
+
+    def __init__(self, message: str, status: int, answer: dict | None = None):
+        super().__init__(message)
+        self.status = status
+        self.answer = answer or {}
+
+
 class Unreachable(ServerError):
     """No answer at all: the server is off, or this laptop is not on its network."""
 
@@ -184,9 +194,19 @@ class Client:
                 )
         return connection
 
-    def call(self, method: str, path: str, body=None, headers: dict | None = None, timeout: float | None = None, into: Path | None = None):
-        """Make a request and return its JSON answer (None for an empty one). With `into`, the answer is
-        written to that file instead."""
+    def call(
+        self,
+        method: str,
+        path: str,
+        body=None,
+        headers: dict | None = None,
+        timeout: float | None = None,
+        into: Path | None = None,
+        limit: int = MAX_ANSWER,
+        raw: bool = False,
+    ):
+        """Make a request and return its JSON answer (None for an empty one), of at most `limit` bytes. With
+        `into`, the answer is written to that file instead; with `raw`, it is returned as bytes."""
         url = self._base + path
         sent = {"Authorization": f"Bearer {self._key}", "User-Agent": "Afterword", **(headers or {})}
         try:
@@ -205,15 +225,17 @@ class Client:
                 connection.request(method, url, body=body, headers=sent)
                 response = connection.getresponse()
                 if response.status >= 300:
-                    raise ServerError(self._refusal(response))
+                    raise self._refusal(response)
                 if into is not None:
                     self._save(response, into)
                     return None
-                data = response.read(MAX_ANSWER + 1)
+                data = response.read(limit + 1)
             except (OSError, http.client.HTTPException) as error:
                 raise Unreachable(f"The connection to the processing server was lost ({error}).") from None
-            if len(data) > MAX_ANSWER:
+            if len(data) > limit:
                 raise ServerError("The processing server's answer was too large.")
+            if raw:
+                return data
             if not data:
                 return None
             try:
@@ -224,14 +246,20 @@ class Client:
             connection.close()
 
     @staticmethod
-    def _refusal(response) -> str:
+    def _refusal(response) -> Refused:
         try:
-            message = json.loads(response.read(64 * 1024)).get("error")
-        except (ValueError, AttributeError, OSError, http.client.HTTPException):
-            message = None
+            answer = json.loads(response.read(64 * 1024))
+        except (ValueError, OSError, http.client.HTTPException):
+            answer = None
+        answer = answer if isinstance(answer, dict) else {}
+        message = answer.get("error") if isinstance(answer.get("error"), str) else None
         if response.status == 401:
-            return message or "The processing server did not accept this laptop's key."
-        return f"The processing server refused: {message}" if message else f"The processing server answered {response.status} {response.reason}."
+            text = message or "The processing server did not accept this laptop's key."
+        elif message:
+            text = f"The processing server refused: {message}"
+        else:
+            text = f"The processing server answered {response.status} {response.reason}."
+        return Refused(text, response.status, answer)
 
     @staticmethod
     def _save(response, path: Path) -> None:

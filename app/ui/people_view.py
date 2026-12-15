@@ -68,6 +68,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app import library_sync
 from app.capture import CaptureError
 from app.capture.mic import MicSource, input_devices
 from app.capture.mic_check import assess
@@ -1675,7 +1676,7 @@ class PeopleView(QWidget):
         if tile is None:
             return
         answer = QMessageBox.question(
-            self, "Delete voiceprint", f"Delete this voiceprint?\n\n{voice_label(tile.voice)}", _YES_NO, _NO
+            self, "Delete voiceprint", f"Delete this voiceprint?{self._everywhere()}\n\n{voice_label(tile.voice)}", _YES_NO, _NO
         )
         if answer == QMessageBox.StandardButton.Yes:
             self._player.stop()
@@ -1690,7 +1691,8 @@ class PeopleView(QWidget):
             self,
             "Delete voiceprints",
             f"Delete every saved voiceprint for {person.name}? The app will no longer recognise this voice. "
-            "The voice is also removed from the files of past meetings; their transcripts keep the name and lines.",
+            "The voice is also removed from the files of past meetings; their transcripts keep the name and lines."
+            + self._everywhere(),
             _YES_NO,
             _NO,
         )
@@ -1707,7 +1709,8 @@ class PeopleView(QWidget):
             self,
             "Delete person",
             f"Delete {person.name} and their saved voiceprints? The app will no longer recognise this voice. "
-            "The voice is also removed from the files of past meetings; their transcripts keep the name and lines.",
+            "The voice is also removed from the files of past meetings; their transcripts keep the name and lines."
+            + self._everywhere(),
             _YES_NO,
             _NO,
         )
@@ -1715,6 +1718,12 @@ class PeopleView(QWidget):
             self._player.stop()
             self._db.delete_person(person.id)
             self.refresh()
+
+    def _everywhere(self) -> str:
+        """What a deletion's question adds while people and voices are shared (app/library_sync.py)."""
+        if not library_sync.is_on(self._db):
+            return ""
+        return " This laptop shares people and voices through the processing server, so this happens on every computer that uses it."
 
     # A voice sample
 

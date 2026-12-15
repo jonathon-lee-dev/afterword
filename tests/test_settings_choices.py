@@ -212,3 +212,43 @@ def test_a_sign_in_never_finished_does_not_stop_the_app_ending_cleanly(tmp_path)
     ended = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=120, env=environment)
     assert ended.returncode == 0, ended.stderr
     assert "ended cleanly" in ended.stdout
+
+# Sharing people and voices through the processing server (app/library_sync.py)
+
+
+def test_sharing_people_is_off_until_ticked_and_confirmed_once(qapp, db, data, monkeypatch):
+    from app import library_sync
+
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda parent, title, text: warnings.append(text)))
+    dialog = SettingsDialog(db)
+    assert not dialog._library.isChecked() and dialog._library_status.isHidden()
+    dialog._library.setChecked(True)
+    dialog.accept()  # no server set up yet
+    assert warnings and warnings[0].startswith("To use the processing server:") and dialog.result() == 0
+    assert not library_sync.is_on(db)
+
+    dialog._server_address.setText("https://afterword.example.org")
+    dialog._server_key.setText("aw_test")
+    asked = []
+    _answer(monkeypatch, QMessageBox.StandardButton.No, asked)
+    dialog.accept()
+    assert asked[0][0].startswith("Share the 1 person and 0 voiceprints on this laptop")
+    assert "delete it on every computer" in asked[0][0] and asked[0][1] == QMessageBox.StandardButton.No
+    assert not dialog._library.isChecked() and dialog.result() == 0 and not library_sync.is_on(db)
+
+    dialog._library.setChecked(True)
+    _answer(monkeypatch, QMessageBox.StandardButton.Yes, asked)
+    dialog.accept()
+    assert library_sync.is_on(db) and remote.address(db) == "https://afterword.example.org"
+    assert not remote.use_server(db)  # sharing does not send meetings to the server to be processed
+
+    asked.clear()
+    again = SettingsDialog(db, library_status="In step with the shared library (checked at 10:00).")
+    assert again._library.isChecked() and again._library_status.text().startswith("In step")
+    again.accept()
+    assert asked == [] and library_sync.is_on(db)  # asked only when first ticked
+    again = SettingsDialog(db)
+    again._library.setChecked(False)
+    again.accept()
+    assert not library_sync.is_on(db)

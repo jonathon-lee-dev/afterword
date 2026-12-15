@@ -121,7 +121,7 @@ def test_every_call_needs_a_key_and_health_says_the_library_is_kept(client, keys
     assert client.put(f"/v1/library/people/{P1}", json={"name": "Priya"}, headers=auth("aw_not-a-key")).status_code == 401
     health = client.get("/v1/health", headers=auth(keys["a"])).json()
     assert health["library"] is True and health["library_free_bytes"] > 0
-    assert changes(client, keys["a"]) == {"people": [], "voiceprints": [], "meetings": [], "files": [], "next": 0, "more": False}
+    assert {**changes(client, keys["a"]), "library": None} == {"people": [], "voiceprints": [], "meetings": [], "files": [], "next": 0, "more": False, "newest": 0, "library": None}
 
 
 def test_the_name_of_a_summary_file_is_the_apps():
@@ -211,7 +211,7 @@ def test_a_voiceprint_is_listed_with_its_voice_and_its_clip_is_fetched_apart(cli
     assert saved.status_code == 200
     assert saved.json() == {
         "uid": V1, "person": P1, "embedding": voice(0.25), "track_type": "system", "meeting": M1,
-        "created_at": "2026-12-15T01:00:00+00:00", "has_clip": False, "deleted": False, "change": 3,
+        "created_at": "2026-12-15T01:00:00+00:00", "has_clip": False, "deleted": False, "change": 3, "forgotten": False,
     }  # fmt: skip
     assert client.get(f"/v1/library/voiceprints/{V1}/clip", headers=auth(keys["b"])).status_code == 404
 
@@ -417,6 +417,49 @@ def test_forgetting_a_voice_takes_it_out_of_the_kept_meetings_too(client, keys):
     assert [(file["version"], file["sha256"]) for file in listed] == [(3, hashlib.sha256(kept.content).hexdigest())]
 
 
+def test_a_voiceprint_dropped_only_to_make_room_leaves_its_voice_in_the_meeting(client, keys):
+    put_person(client, keys["a"], P1, "Priya")
+    put_meeting(client, keys["a"], M1)
+    put_file(client, keys["a"], M1, "embeddings.npz", npz(S1=numbers(0.1), S2=numbers(0.2)))
+    put_voice(client, keys["a"], V1, P1, 0.1, meeting=M1)
+    put_voice(client, keys["a"], V2, P1, 0.2, meeting=M1)
+
+    assert client.delete(f"/v1/library/voiceprints/{V1}", params={"forget": 0}, headers=auth(keys["a"])).status_code == 204
+    kept = get_file(client, keys["a"], M1, "embeddings.npz")
+    assert voices_in(kept.content) == ["S1", "S2"] and kept.headers["x-file-version"] == "1"
+    assert client.delete(f"/v1/library/voiceprints/{V2}", headers=auth(keys["a"])).status_code == 204
+    assert voices_in(get_file(client, keys["a"], M1, "embeddings.npz").content) == ["S1"]
+    gone = {item["uid"]: item["forgotten"] for item in changes(client, keys["b"])["voiceprints"]}
+    assert gone == {V1: False, V2: True}
+
+
+def test_each_library_has_an_id_of_its_own_that_stays(config, keys):
+    with TestClient(create_app(config, start_workers=False)) as client:
+        first = changes(client, keys["a"])
+        assert first["library"].startswith("l_") and first["newest"] == 0
+        assert changes(client, keys["b"])["library"] == first["library"]
+        assert changes(client, keys["board"])["library"] != first["library"]
+        put_person(client, keys["a"], P1, "Priya")
+        assert changes(client, keys["a"], after=5)["newest"] == 1  # lower than what was asked after: put back from a backup
+    with TestClient(create_app(config, start_workers=False)) as client:
+        assert changes(client, keys["a"])["library"] == first["library"]
+
+
+def test_a_library_from_the_first_server_with_one_is_brought_up_to_date(config, keys):
+    import sqlite3
+
+    config.library_dir.mkdir(parents=True)
+    with sqlite3.connect(config.library_dir / "library.db") as old:
+        old.executescript(library_module._SCHEMA + "PRAGMA user_version = 1;")
+        old.execute("INSERT INTO people (uid, library, name, name_key, change) VALUES (?, ?, 'Priya', 'priya', 1)", (P1, DEFAULT_LIBRARY))
+        old.execute("UPDATE state SET value = 1")
+    with TestClient(create_app(config, start_workers=False)) as client:
+        listed = changes(client, keys["a"])
+        assert [person["name"] for person in listed["people"]] == ["Priya"] and listed["library"].startswith("l_")
+    with sqlite3.connect(config.library_dir / "library.db") as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == library_module.LAYOUT == 2
+
+
 # ---------------------------------------------------------------- libraries are apart
 
 
@@ -472,7 +515,7 @@ def test_a_long_list_of_changes_comes_in_pages_with_nothing_missed_or_repeated(c
             break
     assert pages == 3 and after == 10
     assert sorted(seen) == sorted([("people", uid("p", n)) for n in range(1, 8)] + [("meetings", M1), ("files", "mic.flac")])
-    assert changes(client, keys["b"], after=after) == {"people": [], "voiceprints": [], "meetings": [], "files": [], "next": 10, "more": False}
+    assert {**changes(client, keys["b"], after=after), "library": None} == {"people": [], "voiceprints": [], "meetings": [], "files": [], "next": 10, "more": False, "newest": 10, "library": None}
 
 
 def test_a_laptop_waiting_for_changes_hears_of_one_at_once(client, keys):

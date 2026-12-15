@@ -2239,3 +2239,24 @@ def test_meetings_waiting_for_the_server_go_once_waiting_cannot_help(window, tmp
     window.process = sent.append
     window._check_server()
     assert sent == [folder]
+
+def test_sharing_people_runs_in_step_from_the_window_and_stops_with_it(window, qapp):
+    from app import library_sync
+
+    assert window._library_sync is None  # off by default: no thread at all
+    window.db.set_setting(library_sync.ON_SETTING, "1")
+    window._start_library_sync()
+    thread = window._library_sync
+    assert thread is not None and thread.is_alive()
+    deadline = time.monotonic() + 10
+    while not thread.status and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert thread.status.startswith("The processing server is not set up")  # and the app goes on without it
+    window._start_library_sync()  # Settings saved again: the same thread, woken
+    assert window._library_sync is thread
+    window.show_people()
+    window._library_relay.changed.emit()  # from the thread: the People page reads the people again
+    qapp.processEvents()
+    window.shut_down()
+    thread.join(10)
+    assert not thread.is_alive()

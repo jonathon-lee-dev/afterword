@@ -17,6 +17,9 @@ How computers stay in step with it:
   (app/store/db.py). A computer that offers a second one is told who has it, and decides whether they
   are the same person.
 - A file is replaced only by a computer that has seen the version it replaces (accept_file).
+- Each library has an id of its own, made when it is first used and sent with every list of changes. A
+  computer that sees another id, or change numbers lower than it has seen, knows this is not the library
+  it was in step with (the server was set up again, or put back from a backup) and starts again.
 
 Forgetting a voice reaches the meetings' files here as it does on a computer (app/store/forget.py).
 """
@@ -48,7 +51,7 @@ from .jobs import JobError
 
 log = logging.getLogger("afterword.server")
 
-LAYOUT = 1
+LAYOUT = 2
 PAGE = 500  # the most rows one answer to "what changed" holds; the computer asks again for the rest
 
 SUMMARY_JSON = "summary.json"  # app/summary.py's name for it, written out so the AI code is not loaded here
@@ -118,6 +121,16 @@ CREATE INDEX voiceprints_person ON voiceprints (person);
 CREATE INDEX meetings_change ON meetings (library, change);
 CREATE INDEX files_change ON files (library, change);
 """
+
+# How a library.db of an earlier layout is brought up to date, as app/store/db.py does for app.db.
+_UPGRADES = [
+    # 2: whether a deleted voiceprint was forgotten (its voice taken out of the meeting it was learned from) or
+    # only dropped to make room for a newer one; and each library's own id.
+    """
+ALTER TABLE voiceprints ADD COLUMN forgotten INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE libraries (name TEXT PRIMARY KEY, id TEXT NOT NULL);
+""",
+]
 
 _TABLES = ("people", "voiceprints", "meetings", "files")
 
@@ -190,7 +203,10 @@ class Library:
             self._db.close()
             raise RuntimeError(f"The library in {config.library_dir} was saved by a newer version of the server.")
         if layout == 0:
-            self._db.executescript(f"BEGIN;\n{_SCHEMA}\nPRAGMA user_version = {LAYOUT};\nCOMMIT;")
+            self._db.executescript(f"BEGIN;\n{_SCHEMA}\nPRAGMA user_version = 1;\nCOMMIT;")
+            layout = 1
+        for number in range(layout, LAYOUT):
+            self._db.executescript(f"BEGIN;\n{_UPGRADES[number - 1]}\nPRAGMA user_version = {number + 1};\nCOMMIT;")
         # The newest change in each library, for a computer waiting to hear of one (latest).
         self._latest: dict[str, int] = {}
         for table in _TABLES:
@@ -233,6 +249,16 @@ class Library:
             if numbers:
                 self._latest[library] = numbers[-1]
 
+    def library_id(self, library: str) -> str:
+        """The library's own id, made the first time it is asked for."""
+        with self._lock:
+            row = self._db.execute("SELECT id FROM libraries WHERE name = ?", (library,)).fetchone()
+            if row is None:
+                with self._db:
+                    self._db.execute("INSERT INTO libraries (name, id) VALUES (?, ?)", (library, "l_" + secrets.token_hex(16)))
+                row = self._db.execute("SELECT id FROM libraries WHERE name = ?", (library,)).fetchone()
+            return row[0]
+
     def latest(self, library: str) -> int:
         """The number of the newest change in a library; 0 when it holds nothing."""
         return self._latest.get(library, 0)
@@ -254,7 +280,7 @@ class Library:
             ):
                 rows.append((change, "people", {"uid": uid, "name": name, "email": email, "deleted": bool(deleted), "change": change}))
             for row in self._db.execute(
-                "SELECT uid, person, embedding, track_type, meeting, created_at, clip IS NOT NULL, deleted, change "
+                "SELECT uid, person, embedding, track_type, meeting, created_at, clip IS NOT NULL, deleted, change, forgotten "
                 "FROM voiceprints WHERE library = ? AND change > ? ORDER BY change LIMIT ?",
                 (library, after, limit + 1),
             ):
@@ -281,11 +307,13 @@ class Library:
         # With nothing left to ask for, the computer has seen everything up to the newest change anywhere.
         answer["next"] = rows[-1][0] if more else max(after, newest)
         answer["more"] = more
+        answer["newest"] = newest  # lower than a computer has seen: the library was put back from a backup
+        answer["library"] = self.library_id(library)
         return answer
 
     @staticmethod
     def _voiceprint(row) -> dict:
-        uid, person, embedding, track_type, meeting, created_at, has_clip, deleted, change = row
+        uid, person, embedding, track_type, meeting, created_at, has_clip, deleted, change, forgotten = row
         return {
             "uid": uid,
             "person": person,
@@ -296,6 +324,8 @@ class Library:
             "has_clip": bool(has_clip),
             "deleted": bool(deleted),
             "change": change,
+            # Of a deleted one: its voice was also taken out of the meeting it was learned from.
+            "forgotten": bool(deleted and forgotten),
         }
 
     def _row(self, table: str, library: str, uid: str, what: str, columns: str = "deleted"):
@@ -427,7 +457,8 @@ class Library:
                         (person, track_type, meeting, clip, number(), uid),
                     )
             saved = self._db.execute(
-                "SELECT uid, person, embedding, track_type, meeting, created_at, clip IS NOT NULL, deleted, change FROM voiceprints WHERE uid = ?",
+                "SELECT uid, person, embedding, track_type, meeting, created_at, clip IS NOT NULL, deleted, change, forgotten "
+                "FROM voiceprints WHERE uid = ?",
                 (uid,),
             ).fetchone()
         return self._voiceprint(saved)
@@ -440,23 +471,24 @@ class Library:
             raise LibraryError("This voiceprint has no clip.", 404)
         return bytes(clip)
 
-    def delete_voiceprint(self, library: str, uid: str) -> None:
-        """Delete one voiceprint, and the same voice in the files of the meeting it was learned from."""
+    def delete_voiceprint(self, library: str, uid: str, forget: bool = True) -> None:
+        """Delete one voiceprint, and the same voice in the files of the meeting it was learned from.
+        With `forget` false only the voiceprint goes: a person keeps ten, and this one made room for a newer."""
         with self._write(library) as number:
             deleted, blob, meeting = self._existing("voiceprints", library, uid, "voiceprint", "deleted, embedding, meeting")
             if deleted:
                 return
-            if meeting is not None:
+            if forget and meeting is not None:
                 voice = np.frombuffer(blob, dtype=np.float32)
                 self._drop_voices(library, meeting, lambda _, value: np.array_equal(np.asarray(value, dtype=np.float32), voice), number)
-            self._forget_voiceprint(uid, number)
+            self._forget_voiceprint(uid, number, forgotten=forget)
         log.info("library %s: voiceprint %s deleted", library, uid)
 
-    def _forget_voiceprint(self, uid: str, number) -> None:
+    def _forget_voiceprint(self, uid: str, number, forgotten: bool = True) -> None:
         self._db.execute(
             "UPDATE voiceprints SET person = NULL, embedding = NULL, track_type = NULL, meeting = NULL, created_at = NULL, "
-            "clip = NULL, deleted = 1, change = ? WHERE uid = ?",
-            (number(), uid),
+            "clip = NULL, deleted = 1, forgotten = ?, change = ? WHERE uid = ?",
+            (int(forgotten), number(), uid),
         )
 
     def _drop_voices(self, library: str, meeting: str, unwanted, number) -> None:
