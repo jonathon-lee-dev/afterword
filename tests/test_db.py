@@ -178,7 +178,7 @@ def test_a_database_from_before_emails_is_upgraded_with_a_copy_kept(tmp_path):
     assert database.set_email(2, "priya@example.org")
     database.close()
     with sqlite3.connect(path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == db_module.LAYOUT == 4
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == db_module.LAYOUT == 5
     assert (path.parent / "app-layout-1.db").is_file()  # the data as it was, in case the upgrade went wrong
 
 
@@ -439,3 +439,68 @@ def test_a_database_another_program_is_writing_is_waited_for(db, tmp_path):
 
     assert db.get_setting("match_threshold") == "0.75"
     other.close()
+
+
+# ---------------------------------------------------------------- the shared library (layout 5)
+
+
+def test_deleting_what_the_library_has_queues_its_deletion_there(db):
+    priya, tom = db.get_or_add_person("Priya"), db.get_or_add_person("Tom")
+    db.save_voiceprint(priya.id, np.ones(4, dtype=np.float32), "mic")
+    db.save_voiceprint(tom.id, np.full(4, 2, dtype=np.float32), "mic")
+    prints = {print_.name: print_ for print_ in db.voiceprints()}
+    for uid in (priya.uid, prints["Priya"].uid, prints["Tom"].uid):
+        assert db.mark_shared(uid, "agreed")
+    db.delete_voiceprint(prints["Tom"].id)
+    db.delete_person(tom.id)  # never in the library: nothing to send
+    db.delete_person(priya.id)
+    assert db.shared_deletions() == [(prints["Tom"].uid, True), (prints["Priya"].uid, True), (priya.uid, True)]
+    assert db.shared_state() == {}
+    db.deletion_sent(priya.uid)
+    assert [uid for uid, _ in db.shared_deletions()] == [prints["Tom"].uid, prints["Priya"].uid]
+
+
+def test_a_voiceprint_dropped_to_keep_the_newest_ten_is_deleted_there_without_forgetting(db):
+    priya = db.get_or_add_person("Priya")
+    for number in range(MAX_VOICEPRINTS_PER_PERSON):
+        db.save_voiceprint(priya.id, np.full(4, number + 1, dtype=np.float32), "mic")
+    oldest = db.library_voiceprints()[0][1]
+    db.mark_shared(oldest, "agreed")
+    db.save_voiceprint(priya.id, np.full(4, 99, dtype=np.float32), "mic")
+    assert db.shared_deletions() == [(oldest, False)]
+    # One from the library older than all ten is not kept, and is deleted there the same way.
+    assert not db.add_voiceprint_from_library("v_" + "1" * 32, priya.id, np.full(4, 50, dtype=np.float32), "mic", None, "2020-01-01T00:00:00+00:00")
+    assert db.shared_deletions() == [(oldest, False), ("v_" + "1" * 32, False)]
+
+
+def test_marking_something_deleted_meanwhile_queues_its_deletion_instead(db):
+    priya = db.get_or_add_person("Priya")
+    db.delete_person(priya.id)
+    assert not db.mark_shared(priya.uid, "agreed")
+    assert db.shared_deletions() == [(priya.uid, True)]
+
+
+def test_what_the_library_deleted_is_not_sent_back(db):
+    priya = db.get_or_add_person("Priya")
+    db.mark_shared(priya.uid, "agreed")
+    db.unshare(priya.uid)
+    db.delete_person(priya.id)
+    assert db.shared_deletions() == []
+
+
+def test_leaving_the_library_keeps_everything_here(db):
+    priya = db.get_or_add_person("Priya")
+    db.mark_shared(priya.uid, "agreed")
+    db.leave_library()
+    assert db.shared_state() == {} and db.people() == [priya]
+    db.delete_person(priya.id)
+    assert db.shared_deletions() == []
+
+
+def test_a_person_or_voiceprint_takes_the_librarys_id_only_when_nobody_here_has_it(db):
+    priya, tom = db.get_or_add_person("Priya"), db.get_or_add_person("Tom")
+    uid = "p_" + "a" * 32
+    assert db.set_uid("people", priya.id, uid) and db.person_with_uid(uid).id == priya.id
+    assert not db.set_uid("people", tom.id, uid)
+    with pytest.raises(ValueError):
+        db.set_uid("meetings", 1, uid)

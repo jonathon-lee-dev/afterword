@@ -171,13 +171,28 @@ As built (`server/library.py`, `server/library_api.py`, `tests/test_library.py`)
 - **People page:** no new controls. Forgetting says it applies to every computer.
 - No question is added on Stop, and nothing is asked before recording.
 
+### 10.1 As built: people and voiceprints (step 3)
+
+`app/library_sync.py`, database layout 5, `tests/test_shared_library.py`.
+
+- **The switch** is on the Processing server page of Settings, off by default, and works whether meetings are processed on the laptop or the server; it needs the server's address and key. Ticking it asks once, with the number of people and voiceprints, and says deleting then applies to every computer. The People page's delete questions say so too while it is on.
+- **A thread of its own** keeps the database in step while the app runs, with its own connection to it. Each pass asks for what changed (waiting up to 5 seconds for news when nothing here is waiting to be sent), takes it, then sends what changed here. A server that cannot be reached is tried again after 5, 10, 30, then every 60 seconds; the app goes on with its own copies. The thread checks every 50 passes that the server still keeps a library and has the same voice model.
+- **What is in step.** The database keeps, for each person and voiceprint the library has, what the library last agreed (`shared`); a row that no longer matches has changed here and is sent. Deleting a row the library has puts its id in `shared_deletions`, by a trigger, whoever deletes it, and it is deleted there on the next pass.
+- **Joining.** People are matched as section 5.4 says. The one here takes the library's id, and the library's name and email; an email only this computer knew is kept and sent. When someone here has the name of a different person of the library's, the one here is renamed "Name (2)". The same voice already here takes the library's id, so nothing is doubled.
+- **Clashes.** A change made here and not yet sent is kept and sent: the later change wins. A name the library refuses (someone else has it) is renamed "Name (2)" here; an email it refuses is taken off the person here. A voice another computer sent first becomes that one voiceprint.
+- **Ten voiceprints a person.** Every computer keeps a person's newest ten by when they were made, so they drop the same ones. One dropped only to make room is deleted in the library with `forget=0`: its voice stays in the meeting it came from, which forgetting would take out. The list of changes says which a deleted voiceprint was (`forgotten`).
+- **Forgetting.** A person or voiceprint deleted in the library is deleted here, and the voice goes from this computer's meetings' files (`app/store/forget.py`). If the person forgotten elsewhere is this computer's owner, "Your name" stays, as a new person with no voice.
+- **Starting again.** Each library has an id of its own, sent with every list of changes, which also says the newest change. A computer that sees another id, or a newest change lower than the one it has seen (the server put back from a backup), joins again from the start, as does one whose server address changes. Nothing here is lost: it is offered to the library again.
+- **Clips** come apart from the list, 20 a pass, so joining a large library does not wait for them.
+- **Not yet:** a way to make two people one by hand on the People page. Until then, renaming is the only remedy when two people turn out to be the same.
+
 ## 11. Build order
 
 Each step is its own pull request and leaves the app working.
 
 1. **Permanent ids on the computer.** Database layout 4 and `meeting.json`. No change in behaviour. **Built** (section 5.1).
 2. **The library on the server.** Storage, the change list, the calls in section 8.1, libraries on device keys, tests. **Built** (section 8.1).
-3. **People and voiceprints in step,** with forgetting everywhere. Small, and the most useful part: every computer recognises everyone.
+3. **People and voiceprints in step,** with forgetting everywhere. Small, and the most useful part: every computer recognises everyone. **Built** (section 10.1).
 4. **Meetings in step:** transcripts and summaries first, then sound on demand, with deleting everywhere. The list and status changes.
 5. **Jobs filed in the library** (section 7), and voiceprints for a job taken from it.
 6. **Keeping sound for a set time, disk report, README, plan.md and server/README.md.**

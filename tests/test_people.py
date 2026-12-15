@@ -457,6 +457,28 @@ def test_each_delete_question_has_no_as_its_default(page, db, monkeypatch):
     assert len(db.voiceprints()) == 1 and db.person(priya.id) is not None  # No deletes nothing
 
 
+def test_while_people_are_shared_each_delete_question_says_it_is_for_every_computer(page, db, monkeypatch):
+    from app import library_sync
+
+    priya = _add(page, monkeypatch, "Priya")
+    db.save_voiceprint(priya.id, _print(1, 0), "system", meeting_id=1)
+    page.refresh()
+    texts = []
+
+    def question(parent, title, text, buttons, default):
+        texts.append(text)
+        return QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(question))
+    page.delete_person()
+    db.set_setting(library_sync.ON_SETTING, "1")
+    page._voice_rows[0].delete_button.click()
+    page.delete_all_voices()
+    page.delete_person()
+    assert "every computer" not in texts[0]
+    assert all("so this happens on every computer that uses it" in text for text in texts[1:]) and len(texts) == 4
+
+
 def test_a_voiceprint_plays_its_clip_and_stops(page, db, monkeypatch):
     player = _FakePlayer(page)
     monkeypatch.setattr(page, "_player", player)
