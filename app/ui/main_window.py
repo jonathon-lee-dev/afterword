@@ -63,6 +63,7 @@ from .settings_dialog import SettingsDialog
 from .ai_service import AIService
 from .transcript_view import TranscriptView
 from .tray import IDLE, PROCESSING, RECORDING, Tray
+from .widgets import FlowLayout
 
 # Every meeting in the list carries a badge saying where it is: its words, its colour and its icon.
 # The icon tells the states apart without colour. The words also go in the list's text, after
@@ -479,6 +480,28 @@ class MainWindow(QMainWindow):
         self._shown_dates.setToolTip("Show every meeting again")
         self._shown_dates.clicked.connect(self._show_all_dates)
         self._shown_dates.hide()
+        # Beside it, as in Outlook: how many meetings the list holds, and a step to today, earlier or later.
+        self._count = QLabel()
+        self._count.setProperty("role", "small")
+        self._today = QPushButton("Today")
+        self._today.setProperty("small", "true")
+        self._today.clicked.connect(self._show_today)
+        self._earlier, self._later = QPushButton(), QPushButton()
+        for button, direction in ((self._earlier, -1), (self._later, 1)):
+            button.setProperty("nav", "true")  # a square the height of a small button (theme.py)
+            button.clicked.connect(lambda _=False, step=direction: self._step_dates(step))
+        # The three stay together: in a narrow sidebar, or with long dates, they move to a line of their own.
+        steps = QWidget()
+        steps_row = QHBoxLayout(steps)
+        steps_row.setContentsMargins(0, 0, 0, 0)
+        steps_row.setSpacing(4)
+        for button in (self._today, self._earlier, self._later):
+            steps_row.addWidget(button)
+        shown = FlowLayout()
+        shown.addWidget(self._shown_dates)
+        shown.addWidget(self._count)
+        shown.addStretch()
+        shown.addWidget(steps)
         self._open_groups: dict[str, bool] = {}  # groups opened or folded by hand, by heading
         find = QHBoxLayout()
         find.setSpacing(6)
@@ -523,7 +546,7 @@ class MainWindow(QMainWindow):
         side_layout.setSpacing(12)
         side_layout.addLayout(head)
         side_layout.addLayout(find)
-        side_layout.addWidget(self._shown_dates, 0, Qt.AlignmentFlag.AlignLeft)
+        side_layout.addLayout(shown)
         side_layout.addWidget(self._no_match)
         side_layout.addWidget(self._list, 1)
         side_layout.addWidget(self.processing_view)
@@ -612,6 +635,8 @@ class MainWindow(QMainWindow):
         self._new.setIcon(theme.icon("plus", "on_accent"))
         self._search_icon.setIcon(theme.icon("search", "muted"))
         self._dates.setIcon(theme.icon("calendar", "accent_ink" if self._dates_shown else "ink_2"))
+        self._earlier.setIcon(theme.icon("back", "ink_2"))
+        self._later.setIcon(theme.icon("next", "ink_2"))
 
     # Fitting the window
 
@@ -708,7 +733,7 @@ class MainWindow(QMainWindow):
                 continue
             groups.setdefault(meeting_list.group_of(meeting, now), []).append((meeting, status, info, kind, words))
 
-        showing = 0
+        showing, matching = 0, sum(len(rows) for rows in groups.values())
         for heading, rows in groups.items():
             # While searching, every group is open. Otherwise the newest are, up to OPEN_UP_TO
             # meetings, and the group holding the open meeting, unless opened or folded by hand.
@@ -746,10 +771,26 @@ class MainWindow(QMainWindow):
         self._pane_turned_to = self._dates_shown
         pane.picker.show_days(self._meeting_days, self._dates_shown, turn_page=turn)
         self._shown_dates.setVisible(self._dates_shown is not None)
+        self._count.setVisible(self._dates_shown is None)
+        counted = f"{matching} meeting{'' if matching == 1 else 's'}"
+        self._count.setText(counted)
         if self._dates_shown is not None:
             words = meeting_list.range_words(self._dates_shown)
-            self._shown_dates.setText(f"{words}   ×")
-            self._shown_dates.setAccessibleName(f"Showing {words}. Show every meeting")
+            self._shown_dates.setText(f"{meeting_list.short_range(self._dates_shown, now)} · {matching} ×")
+            self._shown_dates.setAccessibleName(f"Showing {words}, {counted}. Show every meeting")
+        # The steps say what they lead to; nothing is recorded later than today, so "later" stops there.
+        span = meeting_list.span_of(self._dates_shown)
+        this = {"day": "today", "month": "this month"}.get(span, "this week")
+        self._today.setToolTip(f"Show {this}")
+        before, after = (
+            ("This week", "This week") if self._dates_shown is None
+            else (f"The {span} before", f"The {span} after") if span != "days"
+            else ("The days before", "The days after")
+        )
+        for button, words in ((self._earlier, before), (self._later, after)):
+            button.setToolTip(words)
+            button.setAccessibleName(words)
+        self._later.setEnabled(self._dates_shown is None or self._dates_shown[1] < now)
         if moving and not self._animation.isActive():
             self._animation.start()
         elif not moving:
@@ -770,6 +811,12 @@ class MainWindow(QMainWindow):
 
     def _show_all_dates(self) -> None:
         self.show_dates(None)
+
+    def _show_today(self) -> None:
+        self.show_dates(meeting_list.around_today(self._dates_shown, meeting_list.today()))
+
+    def _step_dates(self, direction: int) -> None:
+        self.show_dates(meeting_list.stepped(self._dates_shown, direction, meeting_list.today()))
 
     def _search_changed(self, _text: str) -> None:
         self.refresh_meetings()

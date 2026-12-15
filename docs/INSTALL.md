@@ -213,6 +213,18 @@ Afterword does not check the connection itself. Windows already keeps track of i
 - Only meetings processed while the box is ticked are done automatically. Older ones are done when you click **Check words** or **Summarise**.
 - A meeting waits for the service that was chosen when it finished. If you switch to another service before it is sent, it is not sent anywhere by itself; click **Check words** or **Summarise** to send it to the new one.
 
+## Find a meeting
+
+The list shows your meetings newest first, in groups: this week, last week, earlier this month, then one group for each month before. Click a group's heading to fold it or open it. The older groups start folded.
+
+- **Search meetings** looks through each meeting's subject, attendees, kind and date. Every word you type must match.
+- **The calendar** marks each day that has a meeting with a dot. Click a day, **This week** or the month's name to show only those meetings. In a wide window the calendar sits left of the list; in a narrower one, the calendar button beside the search opens it.
+- **Today** and the two arrows over the list step through the dates. The arrows go a day, a week or a month earlier or later, whichever is showing, and **Today** comes back to now. With no dates picked, they start at this week.
+- The dates showing, and how many meetings match, are named over the list: "7 – 13 Dec · 4". Click that, or **Show all**, to see every meeting again.
+- Under the calendar, untick a kind of meeting to hide it, or tick **Only those needing attention** to see only the meetings that are not processed.
+
+Click a processed meeting to see who spoke and its summary. Double-click it, or click **Open transcript**, for the transcript.
+
 ## Delete a meeting
 
 Click the **⋯** at the right of the meeting in the list and choose **Delete meeting…**, or select the meeting and press the Delete key. After you confirm, its recording, transcript and exported files go to the Recycle Bin, so you can still restore them until the Recycle Bin is emptied.
@@ -270,7 +282,7 @@ Updating on a Mac is the same, with `install.command` in step 4.
 ## Light or dark, and small windows
 
 - **Dark** (or **Light**) near the bottom of the bar down the left edge switches the look. The app starts with whatever your computer is set to, and remembers your choice.
-- The window can be made as small as you like. When it is narrow, the list of meetings and the screen you picked take turns: click **Meetings** at the top to go back to the list. Buttons wrap onto a second line, and the panel of voices moves under the transcript.
+- The window can be made as small as you like. When it is narrow, the list of meetings and the screen you picked take turns: click **Meetings** in the bar down the left edge to go back to the list. Buttons wrap onto a second line, and the panel of voices moves under the transcript.
 
 ## Where your files are
 
