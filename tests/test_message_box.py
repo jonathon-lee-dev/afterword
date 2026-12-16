@@ -167,3 +167,32 @@ def test_delete_meeting_starts_on_cancel_and_can_forget_the_voices(qapp):
     assert seen == [True]
     _then(lambda box: QTest.keyClick(box, Qt.Key.Key_Escape))
     assert confirm_delete(None, "Wed 16 Dec 2026, 17:08", []) == (False, False)
+
+
+def test_a_note_can_offer_a_way_to_act_on_it_named_by_its_title(qapp):
+    seen = []
+
+    def act(box):
+        seen.append(_buttons(box))
+        box.button(B.Open).click()
+
+    _then(act)
+    answer = QMessageBox.warning(None, "Could not delete the meeting", "The folder could not be moved.", B.Ok | B.Open)
+    assert answer == B.Open
+    assert seen == [[("Show folder", "plain"), ("OK", "primary")]]
+    _then(lambda box: box.reject())  # closing it is OK, not the action
+    assert QMessageBox.critical(None, "Afterword", "Something went wrong: x", B.Ok | B.Open) == B.Ok
+
+
+def test_open_settings_from_check_words_opens_the_ai_page(qapp, monkeypatch):
+    from app.ui import main_window as main_module
+
+    pages = []
+    window = type("W", (), {})()  # only what open_settings reads
+    window.db, window._library_sync, window.update_blocker = None, None, lambda: None
+    window.preview_look = lambda choice: None
+    window._closing_dialogs, window._delete_closed_dialogs = [], lambda: None
+    monkeypatch.setattr(main_module, "SettingsDialog", lambda *a, **k: type("D", (), {
+        "show_ai_page": lambda self: pages.append("ai"), "exec": lambda self: 0, "update_to_install": None})())
+    main_module.MainWindow.open_settings(window, ai_page=True)
+    assert pages == ["ai"]

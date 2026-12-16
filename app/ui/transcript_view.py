@@ -754,6 +754,7 @@ class ClipPlayer:
 
 class TranscriptView(QWidget):
     reprocess_requested = Signal(str)  # meeting folder
+    settings_requested = Signal()  # Open Settings, at the AI service, from the note that it is off
     teams_names_requested = Signal(str)  # meeting folder: ask Teams' transcript who the remote voices are
     flags_changed = Signal(int)  # how many lines are flagged for checking, each time the transcript is drawn
 
@@ -1931,9 +1932,12 @@ class TranscriptView(QWidget):
     def check_words(self) -> None:
         """Ask the AI service for corrections; they are made, and marked on their lines, when the answer comes."""
         if not self._ai.ready():
-            QMessageBox.information(
-                self, "Check words", "The AI service is off or not set up. Switch it on, and choose a service and add its key, under Settings."
+            answer = QMessageBox.information(
+                self, "Check words", "The AI service is off or not set up. Switch it on, and choose a service and add its key, under Settings.",
+                QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Open,
             )
+            if answer == QMessageBox.StandardButton.Open:
+                self.settings_requested.emit()
             return
         folder = str(self._transcript.folder)
         self._asked_words = folder

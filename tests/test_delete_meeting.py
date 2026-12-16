@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 from PySide6.QtCore import QFile  # noqa: E402
-from PySide6.QtWidgets import QApplication, QInputDialog  # noqa: E402
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox  # noqa: E402
 
 from app.capture import Device  # noqa: E402
 from app.store.db import Database  # noqa: E402
@@ -58,8 +58,9 @@ def answers(monkeypatch):
     """What the confirmation is answered with, and what it was asked about."""
     state = {"delete": True, "forget": False, "asked": []}
 
-    def confirm(parent, when, voices):
+    def confirm(parent, when, voices, about=None):
         state["asked"].append((when, voices))
+        state["about"] = about
         return state["delete"], state["forget"]
 
     monkeypatch.setattr(main_module, "confirm_delete", confirm)
@@ -235,6 +236,15 @@ def test_deleting_moves_the_folder_to_the_recycle_bin_and_takes_it_off_the_list(
     assert [m.id for m in window.db.meetings()] == [keep]
     assert len(_meeting_rows(window)) == 1
     assert answers["asked"] == [("Tue 01 Dec 2026, 10:00", [])]
+    assert answers["about"] == ("Own device meeting", "Tue 01 Dec 2026, 10:00")  # named as on its own page
+
+
+def test_the_question_names_the_meeting_by_its_subject_and_length(window, tmp_path, trash, answers):
+    meeting_id, folder = _add(window, tmp_path, "2026-12-01_100000")
+    Path(folder, "meeting.json").write_text(json.dumps({"calendar": {"subject": "Budget review"}, "duration": 2520}), encoding="utf-8")
+    assert window.delete_meeting(meeting_id)
+    title, details = answers["about"]
+    assert title == "Budget review" and details.startswith("Tue 01 Dec 2026, 10:00") and "42" in details
 
 
 def test_nothing_happens_when_the_confirmation_is_cancelled(window, tmp_path, trash, answers):
@@ -249,6 +259,21 @@ def test_a_meeting_kept_when_the_recycle_bin_refuses(window, tmp_path, monkeypat
     monkeypatch.setattr(QFile, "moveToTrash", staticmethod(lambda path: False))  # a file is open elsewhere
     assert not window.delete_meeting(meeting_id)
     assert len(window.db.meetings()) == 1
+
+
+def test_show_folder_opens_the_meeting_the_recycle_bin_refused(window, tmp_path, monkeypatch):
+    meeting_id, folder = _add(window, tmp_path, "2026-12-01_100000")
+    monkeypatch.setattr(QFile, "moveToTrash", staticmethod(lambda path: False))
+    offered, opened = [], []
+
+    def warning(parent, title, text, buttons=QMessageBox.StandardButton.Ok, *_):
+        offered.append(bool(buttons & QMessageBox.StandardButton.Open))
+        return QMessageBox.StandardButton.Open
+
+    monkeypatch.setattr(main_module.QMessageBox, "warning", staticmethod(warning))
+    monkeypatch.setattr(main_module, "open_folder", opened.append)
+    assert not window.delete_meeting(meeting_id)
+    assert offered == [True] and opened == [folder]
 
 
 def test_a_meeting_being_recorded_or_processed_cannot_be_deleted(window, tmp_path, trash, answers):

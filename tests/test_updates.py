@@ -277,7 +277,7 @@ def test_no_update_while_recording_or_processing(window, monkeypatch, tmp_path):
     assert "processed" in window.update_blocker()
     started, shown = [], []
     monkeypatch.setattr(updates, "start_install", lambda *args: started.append(args))
-    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text: shown.append(text)))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text, *_: shown.append(text)))
     window.install_update(tmp_path / "Afterword-0.2.7.zip", "0.2.7")
     assert started == [] and "processed" in shown[0]
 
@@ -288,15 +288,15 @@ def test_a_failed_start_keeps_the_app_open(window, monkeypatch, tmp_path):
 
     shown = []
     monkeypatch.setattr(updates, "start_install", refuse)
-    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda parent, title, text: shown.append(text)))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda parent, title, text, *_: shown.append(text)))
     window.install_update(tmp_path / "Afterword-0.2.7.zip", "0.2.7")
     assert shown == ["The update could not be started."] and not window._shut
 
 
 def test_the_next_start_says_how_the_update_went(window, monkeypatch):
     shown = []
-    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text: shown.append(text)))
-    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda parent, title, text: shown.append(text)))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text, *_: shown.append(text)))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda parent, title, text, *_: shown.append(text)))
     window.report_update(None)
     window.report_update({"ok": True, "version": "0.2.7"})
     window.report_update({"ok": False, "version": "0.2.7", "message": "uv did not finish. Afterword 0.2.6 was put back.", "log": "C:\\update.log"})

@@ -17,6 +17,8 @@ from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QWidget
 
 from app.store.paths import FONTS_DIR
 
+from . import title_bar
+
 THEME_SETTING = "theme"
 DARK, LIGHT = "dark", "light"
 SYSTEM = "system"  # stored in THEME_SETTING: the look follows Windows' own setting, as it does until one is picked
@@ -375,6 +377,7 @@ def apply(application: QApplication, name: str) -> None:
         # another restyles a widget once for every widget it sits inside, about twice the wait here.
         application.setStyleSheet("")
     application.setStyleSheet(_QSS.substitute(tokens(), **pictures))
+    title_bar.use(application, _current == DARK)  # the bar Windows draws over each window
 
 
 def _picture_file(name: str, colour_name: str) -> str:

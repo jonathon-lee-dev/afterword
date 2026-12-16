@@ -150,7 +150,7 @@ def test_only_the_last_ten_changes_can_be_undone(view, folder, monkeypatch):
 
 def test_a_change_that_cannot_be_saved_is_reported_and_the_transcript_shows_its_file(view, folder, monkeypatch):
     told = []
-    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda parent, title, text: told.append(text)))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda parent, title, text, *_: told.append(text)))
 
     def locked():
         raise PermissionError(13, "The file is in use by another program")

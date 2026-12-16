@@ -75,6 +75,15 @@ ASKS = {
     "Share people and voices": Ask("Share", icon="share"),
     "Same person?": Ask("Same person", "Not the same", icon="user"),
 }
+# What a note's Open button says, by title, for a note that offers a way to act on it: the caller asks
+# with QMessageBox.StandardButton.Open among the buttons, and does it when Open is the answer.
+ACTIONS = {
+    "Check words": "Open Settings",
+    "Processing failed": "Open meeting",
+    "Could not delete the meeting": "Show folder",
+    "Update did not work": "Open log",
+    "Afterword": "Open log",  # something went wrong (app/main.py)
+}
 # Notes that say something is done, by title: green, with a tick.
 DONE = {"Afterword updated"}
 # The drawing on a note's badge, by title, where a plainer one than the kind's own says more.
@@ -293,6 +302,8 @@ def show_message(parent, title: str, text: str, buttons=Button.Ok, default=Butto
     box = MessageBox(parent, title, heading, body, note, tone=tone, icon=icon)
     words = {Button.Ok: "OK", Button.Cancel: "Cancel", Button.Yes: ask.yes if ask else "Yes", Button.No: ask.no if ask else "No"}
     made = {}
+    if buttons & Button.Open:  # a way to act on what the box says, apart on the left (ACTIONS)
+        made[Button.Open] = box.add_button(ACTIONS.get(title, "Open"), Button.Open, left=True)
     if buttons & Button.Cancel and buttons & (Button.Yes | Button.No):
         made[Button.Cancel] = box.add_button("Cancel", Button.Cancel, left=True)
     for which in (Button.Yes, Button.Ok, Button.No, Button.Cancel):
@@ -301,7 +312,7 @@ def show_message(parent, title: str, text: str, buttons=Button.Ok, default=Butto
             if which in (Button.Yes, Button.Ok):
                 kind_of = "destructive" if tone == "danger" else "primary"
             made[which] = box.add_button(words[which], which, kind_of)
-    first = made.get(Button.Yes) or made.get(Button.Ok) or next(iter(made.values()))
+    first = made.get(Button.Yes) or made.get(Button.Ok) or next(b for w, b in made.items() if w != Button.Open)
     box.set_default(made.get(default, first))
     box.set_escape(made.get(Button.Cancel) or made.get(Button.No) or made.get(Button.Ok) or first)
     try:

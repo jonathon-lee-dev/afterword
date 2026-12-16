@@ -57,7 +57,7 @@ from app.windows_name import windows_email, windows_name
 from . import meeting_header, meeting_list, plain_tip, rail, slide, teams_naming, theme
 from .meeting_header import MeetingHeader
 from .meeting_preview import MeetingPreview
-from .message_box import Initials, MessageBox
+from .message_box import Badge, Initials, MessageBox
 from .badges import badge_width, draw_badge
 from .process_dialog import ask_to_process
 from .processing import ProcessingView, keep_error, last_error
@@ -179,14 +179,50 @@ def is_meeting_folder(folder: Path) -> bool:
     return any((folder / name).is_file() for name in names)
 
 
-def confirm_delete(parent: QWidget, when: str, voices: list[str]) -> tuple[bool, bool]:
+def meeting_title(meeting: Meeting) -> tuple[str, str]:
+    """A meeting's name and the line under it, as its heading shows them: its subject (or kind, or date),
+    then when, what kind and how long."""
+    info = meeting_list.meeting_info(meeting.folder)
+    kind = meeting_kind(meeting)
+    when = meeting_when(meeting)
+    title = info.subject or (f"{kind} meeting" if kind else when)
+    details = " · ".join(part for part in (when, kind if info.subject else "", meeting_list.short_length(info.duration)) if part)
+    return title, details
+
+
+def confirm_delete(parent: QWidget, when: str, voices: list[str], about: tuple[str, str] | None = None) -> tuple[bool, bool]:
     """Ask before deleting a meeting. Returns (delete it, also forget the voices saved from it)."""
-    box = MessageBox(
-        parent, "Delete meeting", f"Delete the meeting on {when}?",
+    box = MessageBox(parent, "Delete meeting", "Delete this meeting?" if about else f"Delete the meeting on {when}?",
+                     tone="danger", icon="trash")
+    if about:
+        # The meeting itself, by its subject and when and how long, in a card as on its own page.
+        title, details = about
+        meeting_card = QFrame()
+        meeting_card.setObjectName("message_card")
+        row = QHBoxLayout(meeting_card)
+        row.setContentsMargins(10, 8, 12, 8)
+        row.setSpacing(10)
+        row.addWidget(Badge("calendar", "ask", 30), 0, Qt.AlignmentFlag.AlignTop)
+        words = QVBoxLayout()
+        words.setSpacing(0)
+        name = QLabel(title)  # a subject from the invite: plain text, as every label is
+        name.setProperty("role", "strong")
+        name.setWordWrap(True)
+        words.addWidget(name)
+        if details:
+            line = QLabel(details)
+            line.setObjectName("message_note")
+            line.setWordWrap(True)
+            words.addWidget(line)
+        row.addLayout(words, 1)
+        box.add_widget(meeting_card)
+    body = QLabel(
         "Its recording, transcript and exported files go to the Recycle Bin, where you can restore them "
-        "until it is emptied. It leaves the list straight away.",
-        tone="danger", icon="trash",
+        "until it is emptied. It leaves the list straight away."
     )
+    body.setObjectName("message_body")
+    body.setWordWrap(True)
+    box.add_widget(body)
     forget = None
     if voices:
         # In a card of its own, with each person's badge, as on the People page.
@@ -229,7 +265,7 @@ def confirm_delete(parent: QWidget, when: str, voices: list[str]) -> tuple[bool,
 
 
 def open_folder(folder: str) -> None:
-    """Show a meeting's folder in Explorer. A function of its own, so tests can stand in for it."""
+    """Show a meeting's folder in Explorer, or open a file such as a log. A function of its own, so tests can stand in for it."""
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
 
@@ -719,6 +755,7 @@ class MainWindow(QMainWindow):
         self.transcript_view = TranscriptView(self.db, ai_service=self.ai)
         self.transcript_view.flags_changed.connect(self._flags_changed)
         self.transcript_view.reprocess_requested.connect(self.reprocess)
+        self.transcript_view.settings_requested.connect(self.open_ai_settings)
         self._teams_worker: teams_naming.TeamsNamesWorker | None = None
         self.transcript_view.teams_names_requested.connect(lambda folder: self.name_from_teams(folder, asked=True))
         self.pending_view = PendingView()  # a meeting with no transcript yet: being processed, or waiting its turn
@@ -1289,7 +1326,7 @@ class MainWindow(QMainWindow):
         if meeting.folder == self._processing_folder:
             QMessageBox.information(self, "Still processing", "This meeting is being processed. Wait until it has finished, or stop processing it, then delete it.")
             return False
-        delete, forget = confirm_delete(self, meeting_when(meeting), self.db.meeting_voices(meeting.id))
+        delete, forget = confirm_delete(self, meeting_when(meeting), self.db.meeting_voices(meeting.id), meeting_title(meeting))
         if not delete:
             return False
 
@@ -1298,11 +1335,14 @@ class MainWindow(QMainWindow):
         if forget:
             forget_meeting(folder)  # the Recycle Bin must not keep the voices being forgotten
         if folder.is_dir() and is_meeting_folder(folder) and not QFile.moveToTrash(str(folder)):
-            QMessageBox.warning(
+            answer = QMessageBox.warning(
                 self, "Could not delete the meeting",
                 f"The folder could not be moved to the Recycle Bin:\n{folder}\n\n"
                 "Close any program that has one of its files open, such as an exported transcript, and try again.",
+                QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Open,
             )
+            if answer == QMessageBox.StandardButton.Open:
+                open_folder(str(folder))
             return False
         self.db.delete_meeting(meeting.id, forget_voices=forget)
         self.ai.forget(meeting.folder)
@@ -1424,11 +1464,7 @@ class MainWindow(QMainWindow):
         if meeting is None:
             self._meeting_header.show_meeting(folder, Path(folder).name, "", flagged)
             return
-        info = meeting_list.meeting_info(folder)
-        kind = meeting_kind(meeting)
-        when = meeting_when(meeting)
-        title = info.subject or (f"{kind} meeting" if kind else when)
-        details = " · ".join(part for part in (when, kind if info.subject else "", meeting_list.short_length(info.duration)) if part)
+        title, details = meeting_title(meeting)
         elsewhere = library_origin(meeting, self.db.library_meetings())
         if elsewhere:
             details = f"{details} · recorded on {elsewhere}"
@@ -1650,9 +1686,16 @@ class MainWindow(QMainWindow):
             self.refresh_meetings()  # their rows now say the sound is no longer kept
         return gone
 
-    def open_settings(self) -> None:
+    def open_ai_settings(self) -> None:
+        """Settings, open at the AI service's page."""
+        self.open_settings(ai_page=True)
+
+    def open_settings(self, *_, ai_page: bool = False) -> None:
+        """`*_` takes the checked flag of the button that opens it."""
         status =self._library_sync.status if self._library_sync is not None else ""
         dialog = SettingsDialog(self.db, self, busy=self.update_blocker, library_status=status, preview_look=self.preview_look)
+        if ai_page:
+            dialog.show_ai_page()
         try:
             saved = dialog.exec()
             update = dialog.update_to_install
@@ -1725,12 +1768,15 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Afterword updated", f"Afterword is updated to {result.get('version')}.")
             return
         log = result.get("log")
-        QMessageBox.warning(
+        answer = QMessageBox.warning(
             self,
             "Update did not work",
             f"Afterword could not be updated to {result.get('version')}. {result.get('message', '')}"
             + (f"\n\nThe details are in {log}" if log else ""),
+            QMessageBox.StandardButton.Ok | (QMessageBox.StandardButton.Open if log else QMessageBox.StandardButton.NoButton),
         )
+        if log and answer == QMessageBox.StandardButton.Open:
+            open_folder(str(log))  # the log itself, in the program that opens text files
 
     def ensure_owner(self) -> None:
         """First run: ask whose laptop this is. Their name labels their own microphone.
@@ -2012,10 +2058,14 @@ class MainWindow(QMainWindow):
                 self._ready_folder = folder
                 self._tray.notify("Processing failed", f"The meeting on {when} could not be processed. Click to see why.")
             else:
-                QMessageBox.warning(
+                answer = QMessageBox.warning(
                     self, "Processing failed",
-                    f"{message}\n\nThe recording is kept. Pick the meeting in the list to see why, and to try again.",
+                    f"{message}\n\nThe recording is kept. Open the meeting to see why, and to try again.",
+                    QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Open,
                 )
+                if answer == QMessageBox.StandardButton.Open:
+                    self._ready_folder = folder
+                    self._open_ready()  # as the note by the clock does: the page saying why
         elif take_over:
             self.open_transcript(folder)
         if ok:
