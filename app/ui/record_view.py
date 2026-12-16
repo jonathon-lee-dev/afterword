@@ -11,6 +11,9 @@ few seconds with the quick draft, live.QuickNotes, when its model is not install
 "Speaker ?"; on a track with several speakers the speaker pass reaches them some 30 seconds later and
 numbers them. Without a live worker (switched off in Settings, or the models are not installed) there
 are no live notes.
+
+The worker is started ahead when this page is shown or Teams shows its "join" screen (`prepare_live`),
+so the first words do not wait about five seconds for the live notes' model to load.
 """
 
 import sys
@@ -39,7 +42,7 @@ from PySide6.QtWidgets import (
 
 from app import remote
 from app.capture import CaptureError, Device
-from app.capture.live_feed import LIVE_SETTING, LiveFeed, models_ready
+from app.capture.live_feed import LIVE_SETTING, LiveFeed, Standby, models_ready
 from app.capture.mic import MicSource, input_devices
 from app.capture.mic import rescan as rescan_microphones
 from app.capture.mic_check import CHECK_SECONDS, record_check
@@ -118,6 +121,8 @@ _CLOCK_AT_REST = "0:00:00"
 # a second (live.DRAFT_EVERY_SECONDS); a look that finds none newer costs one file stat.
 _NOTES_EVERY_MS = 200
 _NOTES_WAITING = "Words appear here moments after they are said."
+# The output of a live worker standing by, until it is told the meeting (in the app's data folder).
+STANDBY_LOG = "live-standby.log"
 _NOTES_STOPPED = (
     "Live notes stopped: this computer could not keep up while recording. "
     "The full transcript is still made after the meeting."
@@ -138,11 +143,24 @@ def speech_engine(db: Database) -> str:
     return usable_engine(db.get_setting(ENGINE_SETTING, DEFAULT_ENGINE), MODELS_DIR)
 
 
+def live_wanted(db: Database) -> bool:
+    """Whether a recording gets a live worker: not when that is switched off (the `live_processing` setting),
+    the speech model is not installed, or meetings are processed on the processing server, which leaves the
+    laptop free during the call."""
+    return db.get_setting(LIVE_SETTING, "1") == "1" and models_ready() and not remote.use_server(db)
+
+
+def live_standby(db: Database) -> Standby | None:
+    """A live worker to start ahead of the next recording (live_feed.Standby), or None when recordings get none."""
+    if not live_wanted(db):
+        return None
+    return Standby(app_data_dir() / STANDBY_LOG, python=pipeline_python())
+
+
 def live_feed(db: Database, folder: Path, mode: str, engine: str = DEFAULT_ENGINE) -> LiveFeed | None:
     """What starts on the processing while the meeting is recorded, so less is left to do afterwards.
-    None when that is switched off (the `live_processing` setting), the speech model is not installed,
-    or meetings are processed on the processing server, which leaves the laptop free during the call."""
-    if db.get_setting(LIVE_SETTING, "1") != "1" or not models_ready() or remote.use_server(db):
+    None when recordings get no live worker (`live_wanted`)."""
+    if not live_wanted(db):
         return None
     return LiveFeed(
         folder,
@@ -227,6 +245,7 @@ class RecordView(QWidget):
         self._reported: set[str] = set()  # tracks whose failure during this recording has been announced
         self._folder: Path | None = None
         self._worker = None  # (folder, LiveFeed): the live worker of the meeting just recorded, until it is taken
+        self._standby: Standby | None = None  # a live worker started ahead of the next recording (`prepare_live`)
         self._engine = DEFAULT_ENGINE
         self._calendar_worker: _CalendarWorker | None = None
         self._calendar_meeting = None  # graph_calendar.CalendarMeeting for the recording, if one was found
@@ -501,6 +520,27 @@ class RecordView(QWidget):
         super().showEvent(event)
         if not self.is_recording:
             self.refresh_devices(rescan=True)  # a headset may have been plugged in since
+            self.prepare_live()  # Record may be next
+
+    # A live worker standing by
+
+    def prepare_live(self) -> None:
+        """Start a live worker ahead of the recording, so the live notes' first words show about a second
+        after Record rather than five or more. It costs about 0.75 GB of memory while it waits, and goes by
+        itself after ten minutes (live_feed.Standby). Called when this page is shown, and when Teams shows
+        its "join" screen (main_window)."""
+        if self.is_recording or (self._standby is not None and self._standby.usable):
+            return
+        self.drop_standby()
+        standby = live_standby(self._db)
+        if standby is not None and standby.start():
+            self._standby = standby
+
+    def drop_standby(self) -> None:
+        """Let the worker standing by go, if there is one (the app is quitting, or it is not wanted)."""
+        standby, self._standby = self._standby, None
+        if standby is not None:
+            standby.close()
 
     @staticmethod
     def _fill(combo: QComboBox, devices: list[Device], remembered: str | None) -> None:
@@ -576,7 +616,13 @@ class RecordView(QWidget):
 
         folder = new_meeting_folder(app_data_dir() / MEETINGS_DIR, datetime.now())  # never one already used
         engine = speech_engine(self._db)
-        recorder = Recorder(folder, mic, system, live=live_feed(self._db, folder, self.mode, engine))
+        live = live_feed(self._db, folder, self.mode, engine)
+        standby, self._standby = self._standby, None
+        if isinstance(live, LiveFeed):
+            live.use_standby(standby)  # taken over when the recording starts, if it can be used
+        elif standby is not None:
+            standby.close()
+        recorder = Recorder(folder, mic, system, live=live)
         try:
             recorder.start()
         except CaptureError as error:

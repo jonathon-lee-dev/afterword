@@ -722,3 +722,194 @@ def test_a_saved_draft_is_refused_when_it_is_not_one_this_version_wrote(tmp_path
     assert pieces.load_draft(tmp_path) is None
     (tmp_path / "live" / "draft.json").write_text("not json", encoding="utf-8")
     assert pieces.load_draft(tmp_path) is None
+
+# A worker standing by before the recording (live.standby, live_feed.Standby)
+
+
+def _begin(tmp_path, **changes):
+    command = {
+        "do": "begin", "folder": str(tmp_path / "meeting"), "mode": "own-laptop", "tracks": [["mic", 48_000], ["system", 44_100]],
+        "log": str(tmp_path / "meeting" / "live" / "worker.log"), "engine": "parakeet", "diarizer": "auto", "voiceprints": True,
+    }
+    return {**command, **changes}
+
+
+def test_a_worker_standing_by_loads_the_live_notes_model_then_waits_for_the_meeting(tmp_path, monkeypatch):
+    model = object()
+    monkeypatch.setenv("AFTERWORD_LIVE_WORDS", "streaming")
+    monkeypatch.setattr(live_module, "_streaming_model", lambda models_dir: model)
+    pipe, reports = _Pipe(), []
+    sound = np.ones(160, dtype=np.float32)
+    threading.Timer(0.3, lambda: pipe.send(live_wire.pack_command(_begin(tmp_path)) + live_wire.pack(0, sound))).start()
+
+    begin, loaded = live_module.standby(tmp_path, pipe.stream, wait=20, report=lambda **r: reports.append(r))
+
+    assert begin == _begin(tmp_path) and loaded is model
+    assert reports == [{"stage": "standing by", "live_words": "streaming"}]
+    pipe.close()
+    (track, rest), = live_wire.read_messages(pipe.stream)  # the sound after the message is left for follow
+    assert track == 0 and len(rest) == 160
+
+
+def test_a_worker_standing_by_goes_when_no_meeting_comes(tmp_path, monkeypatch):
+    monkeypatch.setenv("AFTERWORD_LIVE_WORDS", "quick")
+    pipe = _Pipe()
+    begin, model = live_module.standby(tmp_path, pipe.stream, wait=0.2)
+    assert begin is None and model is None  # the wait ran out
+
+    pipe.send(live_wire.pack_command({"do": "stop"}))  # anything but "begin" is not a meeting
+    pipe.close()
+    started = time.monotonic()
+    begin, model = live_module.standby(tmp_path, pipe.stream, wait=20)
+    assert begin is None and time.monotonic() - started < 10  # the app closed the pipe: it goes at once
+
+
+def test_the_message_naming_the_meeting_is_checked(tmp_path):
+    chosen = live_module.begun(_begin(tmp_path, voiceprints=False, diarizer="pyannote", engine="parakeet-int8"))
+    assert chosen == {
+        "folder": tmp_path / "meeting", "mode": "own-laptop", "rates": {"mic": 48_000, "system": 44_100},
+        "log": tmp_path / "meeting" / "live" / "worker.log", "engine": "parakeet-int8", "diarizer": "pyannote",
+        "voiceprints": False,
+    }
+    assert live_module.begun(_begin(tmp_path, engine="other", diarizer="other"))["engine"] == transcribe.DEFAULT_ENGINE
+    assert live_module.begun(_begin(tmp_path, diarizer="other"))["diarizer"] == "auto"
+    assert live_module.begun(_begin(tmp_path, mode="moon")) is None
+    assert live_module.begun(_begin(tmp_path, tracks=[["mic", 0]])) is None
+    assert live_module.begun(_begin(tmp_path, tracks="mic")) is None
+    assert live_module.begun({"do": "begin"}) is None
+
+
+def test_follow_uses_the_live_notes_model_already_loaded(tmp_path, models, monkeypatch):
+    class Stream:
+        def feed(self, samples):
+            pass
+
+        def words_from(self, seconds):
+            return []
+
+    class Model:
+        closed = False
+
+        def track(self):
+            return Stream()
+
+        def drop(self, stream):
+            pass
+
+        def close(self):
+            Model.closed = True
+
+    def not_again(models_dir):
+        raise AssertionError("loaded again")
+
+    monkeypatch.setattr(live_module, "_streaming_model", not_again)
+    monkeypatch.setenv("AFTERWORD_LIVE_WORDS", "quick")  # a model already loaded wins
+    stream = io.BytesIO(live_wire.pack(0, np.ones(1600, dtype=np.float32)))
+
+    (command, loaded), stages, reports = _follow(tmp_path, stream, streaming_model=Model())
+
+    assert reports[0]["stage"] == "ready" and reports[0]["live_words"] == "streaming"
+    assert Model.closed
+
+
+def test_the_output_goes_to_the_meetings_log_once_it_is_named(tmp_path):
+    log = tmp_path / "meeting" / "live" / "worker.log"
+    script = (
+        "import sys; from pathlib import Path; from app.pipeline import live;"
+        "print('before', flush=True); live.log_to(Path(sys.argv[1])); print('after', flush=True);"
+        "print('trouble', file=sys.stderr, flush=True)"
+    )
+    import subprocess
+
+    done = subprocess.run([sys.executable, "-c", script, str(log)], capture_output=True, text=True, timeout=120)
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "before"
+    assert log.read_text(encoding="utf-8").split() == ["after", "trouble"]
+
+
+def test_a_recording_takes_over_the_worker_standing_by_and_its_log_moves_to_the_meeting(tmp_path):
+    from app.capture.live_feed import Standby
+
+    models = tmp_path / "models"  # none installed: once told the meeting, the worker says so in the meeting's log
+    models.mkdir()
+    standby = Standby(tmp_path / "standby.log", models_dir=models)
+    assert standby.start()
+    deadline = time.monotonic() + 120
+    while "standing by" not in _read(standby.log_path) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert '"stage": "standing by"' in _read(standby.log_path), _read(standby.log_path)
+
+    feed = LiveFeed(tmp_path / "meeting", "board-room", models_dir=models)
+    feed.use_standby(standby)
+    assert feed.start({"mic": 48_000})
+    feed.tap("mic")(np.zeros(480, dtype=np.float32))
+    feed.close()
+    feed.wait(120)
+
+    meeting_log, standby_log = _read(feed.log_path), _read(standby.log_path)
+    seen = f"meeting log: {meeting_log!r}; standby log: {standby_log!r}"
+    assert not feed.running, seen
+    stages = [json.loads(line)["stage"] for line in meeting_log.splitlines() if line.startswith("{")]
+    assert stages == ["error"], seen  # the meeting's log, as a worker started for it writes
+    assert "standing by" in standby_log and "error" not in standby_log, seen
+    assert not standby.running  # it is the feed's now
+
+
+def _read(path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+class _Waiting:
+    """Stands in for a worker's program: it waits until its pipe closes."""
+
+    def __init__(self):
+        self.stdin, self.closed = self, False
+
+    def poll(self):
+        return 0 if self.closed else None
+
+    def close(self):
+        self.closed = True
+
+    def wait(self, timeout=None):
+        return 0
+
+
+def test_a_worker_standing_by_is_taken_once_and_only_while_it_can_be_used(tmp_path, monkeypatch):
+    from app.capture import live_feed
+
+    now = {"t": 0.0}
+    monkeypatch.setattr(live_feed, "_start_worker", lambda command, log_path: _Waiting())
+    standby = live_feed.Standby(tmp_path / "standby.log", python="python", models_dir=tmp_path, clock=lambda: now["t"])
+    assert standby._command() == ["python", "-m", "app.pipeline.live", "--standby", "600", "--models", str(tmp_path)]
+    assert standby.start() and standby.usable
+    process = standby._process
+    assert standby.take("python", tmp_path) is process and not process.closed
+    assert standby.take("python", tmp_path) is None  # once
+
+    standby.start()
+    assert standby.take("other python", tmp_path) is None and not standby.running  # not the same: let go
+
+    standby.start()
+    now["t"] += live_feed.STANDBY_SECONDS - live_feed.STANDBY_MARGIN  # about to go by itself
+    assert not standby.usable
+    assert standby.take("python", tmp_path) is None
+    standby.wait()
+
+
+def test_a_feed_starts_its_own_worker_when_the_one_standing_by_cannot_be_used(tmp_path):
+    class Gone:
+        def take(self, python, models_dir):
+            return None
+
+    feed = _EchoFeed(tmp_path, "own-laptop")
+    feed.use_standby(Gone())
+    assert feed.start({"mic": 48_000})
+    feed.tap("mic")(np.zeros(480, dtype=np.float32))
+    feed.close()
+    feed.wait()
+    assert (tmp_path / "received.txt").read_text() == "[(0, 480)]"
