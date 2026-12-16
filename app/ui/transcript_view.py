@@ -124,6 +124,14 @@ _TRACE_RANGE_DB = 60
 _TRACE_COLOURS = {"mic": "wave_mic", "system": "wave_sys"}
 # Half the record view's bars, so in the narrow card each is as thick as the record view's are.
 TRACE_BARS = 28
+# The page is laid out like the People page: cards on the page's own colour, this far from its edges and apart.
+_PAGE_MARGIN = 12
+_CARD_BORDER = 1
+# The To check card lists this many flagged lines, from the selected one on; Next flagged goes through them all.
+CHECKS_SHOWN = 6
+_EXCERPT_CHARS = 110  # how much of a flagged line the To check card quotes
+_UNSURE_SHOWN = 4  # and how many of its unsure words it names
+_LINE_TOOL_ICONS = {"play": "play", "stop": "stop", "edit": "pencil", "speaker": "user", "split": "split", "delete": "trash"}
 
 
 def _corrections_at(turn: dict) -> dict[int, dict]:
@@ -286,7 +294,7 @@ class _CellDelegate(QStyledItemDelegate):
         painter.save()
         # Every cell paints its own ground, so the view's selection colour, drawn underneath, never shows.
         background = index.data(Qt.ItemDataRole.BackgroundRole)
-        painter.fillRect(option.rect, background if background is not None else theme.colour("bg"))
+        painter.fillRect(option.rect, background if background is not None else theme.colour("panel"))  # the card's white
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         if selected:
             painter.fillRect(option.rect, theme.colour("select_wash"))  # see-through, under the words
@@ -582,6 +590,55 @@ class _LineAnswers(QWidget):
         return self._flow.heightForWidth(max(cell_width - 2 * _PAD_X, 50)) + self.GAP
 
 
+class _CheckItem(QFrame):
+    """One flagged line in the To check card. A click anywhere on it, but on its buttons, selects the line in the
+    transcript; the keyboard has Next flagged for the same."""
+
+    def __init__(self, row: int, on_pick: Callable[[int], None], parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("check_item")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.row = row
+        self._on_pick = on_pick
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            # After the click, not during it: picking a line draws the card afresh, this item included.
+            QTimer.singleShot(0, lambda row=self.row, pick=self._on_pick: pick(row))
+        super().mousePressEvent(event)
+
+
+def excerpt(text: str, limit: int = _EXCERPT_CHARS) -> str:
+    """The start of a line's words, cut at a word and marked as cut when it is longer than `limit` characters."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit].rsplit(" ", 1)[0] or text[:limit]
+    return cut.rstrip(",.;:") + "…"
+
+
+def unsure_words(turn: dict, below: float) -> list[str]:
+    """The words of a line the speech engine was unsure of, in order, each once: what "Unsure words" means here."""
+    if LOW_CONFIDENCE not in turn.get("flags", []):
+        return []
+    found = [word["w"] for word in turn.get("words") or [] if word.get("conf") is not None and word["conf"] < below]
+    return list(dict.fromkeys(word.strip(",.;:?!") for word in found if word.strip(",.;:?!")))
+
+
+def check_summary(turn: dict, names: dict[str, str], below: float) -> str:
+    """What to look at in a flagged line, in words, for the To check card: its badges, with the unsure words named."""
+    parts = []
+    for text, colour_name in check_badges(turn, names):
+        if colour_name in _FOR_INFORMATION:
+            continue
+        if text == "Unsure words":
+            words = unsure_words(turn, below)
+            if words:
+                more = len(words) - _UNSURE_SHOWN
+                text = "Unsure: " + ", ".join(words[:_UNSURE_SHOWN]) + (f" and {more} more" if more > 0 else "")
+        parts.append(text)
+    return " · ".join(parts)
+
+
 def clip_levels(path: Path, start: float, end: float) -> list[int]:
     """The loudest moment in each tenth of a second of a stretch of a track, on the record view's scale.
 
@@ -746,7 +803,7 @@ class TranscriptView(QWidget):
         self._table.setItemDelegateForColumn(SPEAKER, _NameDelegate(self._table))
         self._table.setItemDelegateForColumn(CHECK, _BadgeDelegate(self._table))
         self._table.cellDoubleClicked.connect(self._double_clicked)
-        self._table.itemSelectionChanged.connect(self._update_buttons)
+        self._table.itemSelectionChanged.connect(self._selection_changed)
         self._fitting = False
         self._rows_fitted_for = None  # what the row heights were last fitted for (_fit_rows)
         model = self._table.model()
@@ -780,14 +837,14 @@ class TranscriptView(QWidget):
             ("summary", "Summary", self.show_summary, None),
             ("export", "Copy or export…", self.export, "primary"),
         )
-        line_tools = (
-            ("play", "Play line", self.play_line, None),
-            ("stop", "Stop", self._player.stop, None),
+        line_tools = (  # flat, with an icon each, until pointed at (theme.py)
+            ("play", "Play line", self.play_line, "tool"),
+            ("stop", "Stop", self._player.stop, "tool"),
             None,
-            ("edit", "Edit words", self.edit_text, None),
-            ("speaker", "Change speaker", self.change_speaker, None),
-            ("split", "Split line", self.split_line, None),
-            ("delete", "Delete line", self.delete_line, "danger"),
+            ("edit", "Edit words", self.edit_text, "tool"),
+            ("speaker", "Change speaker", self.change_speaker, "tool"),
+            ("split", "Split line", self.split_line, "tool"),
+            ("delete", "Delete line", self.delete_line, "tool"),
         )
         flag_tools = (
             ("next", "Next flagged", self.next_flagged, "accent"),
@@ -823,6 +880,21 @@ class TranscriptView(QWidget):
                     self._buttons[key] = button
                     flow.addWidget(button)
             bars.append(bar)
+        self._buttons["delete"].setProperty("danger", True)  # red words, like a danger button, on a flat tool
+        # Stop is its square alone, beside Play line, so the line's tools keep to one row at the window's usual size.
+        stop = self._buttons["stop"]
+        stop.setText("")
+        stop.setToolTip("Stop playing")
+        stop.setAccessibleName("Stop")
+        bars[1].layout().setSpacing(4)
+        # The flags' bar is a soft yellow strip inside the transcript's card, clear of its edges (theme.py).
+        self._flagbar = bars[2]
+        self._flagbar.layout().setContentsMargins(14, 6, 8, 6)
+        strip = QWidget()
+        strip_layout = QVBoxLayout(strip)
+        strip_layout.setContentsMargins(_EDGE, 0, _EDGE, 8)
+        strip_layout.addWidget(self._flagbar)
+        bars[2] = strip
         for key in ("words", "summary"):
             self._buttons[key].hide()  # until a transcript opens with the AI service switched on (_update_buttons)
         self._buttons["words"].setToolTip("Ask the AI service to correct misheard names and words; each correction is marked and can be put back")
@@ -850,9 +922,12 @@ class TranscriptView(QWidget):
         self._summary.setWordWrap(True)
         self._summary.setIndent(0)  # a label with a border indents its words a little; these start on the view's edge
 
-        left = QWidget()
+        # The transcript is one white card with round corners, as the People page's are. Only see-through bars
+        # and the summary touch its corners, so nothing square paints over the rounding.
+        left = QFrame()
+        left.setObjectName("transcript_card")
         left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setContentsMargins(0, 0, 0, 0)  # the stylesheet's border is the card's frame (_CARD_BORDER)
         left_layout.setSpacing(0)
         for bar in bars:
             left_layout.addWidget(bar)
@@ -866,8 +941,10 @@ class TranscriptView(QWidget):
         self._naming.setSpacing(10)
         naming_box = QWidget()
         naming_layout = QVBoxLayout(naming_box)
-        naming_layout.setContentsMargins(14, 14, 14, 14)
+        naming_layout.setContentsMargins(0, 0, 0, 0)  # its cards line up with the transcript's
         naming_layout.setSpacing(10)
+        naming_layout.addWidget(self._make_check_card())
+        naming_layout.addSpacing(4)
         naming_layout.addWidget(caption)
         # Only for an online meeting found in the calendar, when the user chose it under Settings (teams_naming.py).
         self._teams_button = QPushButton("Get names from Teams")
@@ -897,7 +974,8 @@ class TranscriptView(QWidget):
 
         # Side by side in a wide window; in a narrow one the naming panel sits under the transcript.
         self._splitter = QSplitter()
-        self._splitter.setHandleWidth(1)
+        self._splitter.setObjectName("transcript_split")
+        self._splitter.setHandleWidth(_PAGE_MARGIN)  # see-through: the gap between the cards
         self._splitter.setChildrenCollapsible(False)
         self._splitter.addWidget(left)
         self._splitter.addWidget(scroll)
@@ -914,13 +992,43 @@ class TranscriptView(QWidget):
         self._page.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._page.setWidget(self._splitter)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(_PAGE_MARGIN, _PAGE_MARGIN, _PAGE_MARGIN, _PAGE_MARGIN)
         layout.addWidget(self._page)
         self.restyle()
 
+    def _make_check_card(self) -> QFrame:
+        """The To check card: the flagged lines as a list to work down, each a click from its place in the
+        transcript. Hidden while nothing is flagged."""
+        card = QFrame()
+        card.setObjectName("check_card")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(14, 12, 14, 14)
+        layout.setSpacing(8)
+        heading = QHBoxLayout()
+        heading.setSpacing(8)
+        title = QLabel("To check")
+        title.setProperty("role", "strong")
+        self._check_count = QLabel()
+        self._check_count.setProperty("role", "count")
+        heading.addWidget(title)
+        heading.addWidget(self._check_count)
+        heading.addStretch()
+        layout.addLayout(heading)
+        self._checks = QVBoxLayout()
+        self._checks.setSpacing(6)
+        layout.addLayout(self._checks)
+        self._checks_more = QLabel()
+        self._checks_more.setProperty("role", "small")
+        self._checks_more.setWordWrap(True)
+        layout.addWidget(self._checks_more)
+        self._check_card = card
+        card.hide()
+        return card
+
     def restyle(self) -> None:
         """Redraw what takes its colours from the look: called when the look is switched."""
-        self._buttons["play"].setIcon(theme.icon("play"))
+        for key, name in _LINE_TOOL_ICONS.items():
+            self._buttons[key].setIcon(theme.icon(name, "doubt_ink" if key == "delete" else "ink"))
         for column, (_, name) in enumerate(_HEADINGS):
             self._table.horizontalHeaderItem(column).setIcon(theme.icon(name, "faint"))
         if self._transcript is not None:
@@ -945,9 +1053,10 @@ class TranscriptView(QWidget):
             + _TEXT_MIN_INLINE
             + self._table.verticalScrollBar().sizeHint().width()
             + 2 * self._table.frameWidth()
+            + 2 * _CARD_BORDER
         )
         left = max(table, self._splitter.widget(0).minimumSizeHint().width())
-        return left + self._splitter.handleWidth() + _NAMING_WIDTH
+        return left + self._splitter.handleWidth() + _NAMING_WIDTH + 2 * _PAGE_MARGIN
 
     def _arrange(self) -> None:
         stacked = self.width() < max(_STACK_BELOW, self._side_by_side_width())
@@ -966,8 +1075,8 @@ class TranscriptView(QWidget):
         splitter = self._splitter
         if splitter.orientation() != Qt.Orientation.Vertical:
             return
-        width = splitter.width()
-        transcript = _TABLE_MIN_HEIGHT + sum(bar.heightForWidth(width) for bar in self._bars)
+        width = splitter.width() - 2 * _CARD_BORDER  # what is inside the transcript's card
+        transcript = _TABLE_MIN_HEIGHT + 2 * _CARD_BORDER + sum(bar.heightForWidth(width) for bar in self._bars)
         if not self._summary.isHidden():
             transcript += self._summary.heightForWidth(width)
         handle = splitter.handleWidth()
@@ -1200,12 +1309,15 @@ class TranscriptView(QWidget):
 
         flagged = len(transcript.flagged())
         self._flag_count.setText(f"{flagged} flagged for checking")
+        if self._flagbar.property("flagged") != bool(flagged):
+            theme.restyle(self._flagbar, flagged=bool(flagged))  # yellow only while there is something to check
         self._summary.setText(
             f"{len(transcript.turns)} lines, {flagged} flagged for checking. "
             "Double-click a line's time to hear it, its speaker to change it, or its text to edit it (or press F2)."
         )
         self._draw_naming(names, colours)
         self._update_buttons()
+        self._draw_checks()
         self.flags_changed.emit(flagged)
         # Longer names or times may need more width beside the naming panel, and the bars may wrap differently
         # with their buttons shown or hidden.
@@ -1320,6 +1432,80 @@ class TranscriptView(QWidget):
             layout.addWidget(trace)
             self._clip_traces[speaker["id"]] = trace
             self._naming.addWidget(card)
+
+    def _draw_checks(self) -> None:
+        """Fill the To check card: the flagged lines from the selected one on, the selected one with its answers."""
+        while self._checks.count():
+            item = self._checks.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.hide()  # a click on it may be what is drawing the card afresh: deleted afterwards
+                widget.deleteLater()
+        transcript = self._transcript
+        flagged = transcript.flagged() if transcript is not None else []
+        self._check_card.setVisible(bool(flagged))
+        if not flagged:
+            return
+        self._check_count.setText(str(len(flagged)))
+        row = self.current_row()
+        start = next((place for place, i in enumerate(flagged) if i >= row), 0) if row >= 0 else 0
+        start = max(min(start, len(flagged) - CHECKS_SHOWN), 0)  # a full card, even near the end
+        shown = flagged[start:start + CHECKS_SHOWN]
+        names = transcript.names()
+        below = transcript.low_confidence_below()
+        for i in shown:
+            turn = transcript.turns[i]
+            item = _CheckItem(i, self.select_row)
+            item.setProperty("selected", i == row)
+            layout = QVBoxLayout(item)
+            layout.setContentsMargins(10, 8, 10, 8)
+            layout.setSpacing(4)
+            when = QLabel(f"{hhmmss(turn['start'])} · {names[turn['speaker']]}")
+            when.setTextFormat(Qt.TextFormat.PlainText)  # a name may come from Teams: never read as rich text
+            when.setProperty("role", "small")
+            words = QLabel(excerpt(turn["text"]))
+            words.setTextFormat(Qt.TextFormat.PlainText)
+            words.setWordWrap(True)
+            what = QLabel(check_summary(turn, names, below))
+            what.setTextFormat(Qt.TextFormat.PlainText)
+            what.setProperty("role", "warn")
+            what.setWordWrap(True)
+            for label in (when, words, what):
+                label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)  # the click is the item's
+                layout.addWidget(label)
+            if i == row:
+                answers = FlowLayout()
+                for text, action, kind in (
+                    ("Play", self.play_line, "plain"),
+                    ("Edit", self.edit_text, "plain"),
+                    *((("Looks right", self.words_look_right, "primary"),) if LOW_CONFIDENCE in turn.get("flags", []) else ()),
+                ):
+                    button = QPushButton(text)
+                    button.setProperty("small", "true")
+                    button.setProperty("kind", kind)
+                    button.clicked.connect(lambda _=False, run=action: run())
+                    answers.addWidget(button)
+                layout.addLayout(answers)
+            self._checks.addWidget(item)
+        more = len(flagged) - len(shown)
+        self._checks_more.setText(f"{more} more flagged. Next flagged goes through them all." if more else "")
+        self._checks_more.setVisible(bool(more))
+
+    def checks_shown(self) -> list[int]:
+        """The lines the To check card lists now, in order: for the tests."""
+        return [self._checks.itemAt(i).widget().row for i in range(self._checks.count())]
+
+    def _selection_changed(self) -> None:
+        self._update_buttons()
+        self._draw_checks()
+
+    def words_look_right(self) -> None:
+        """The selected line's unsure words were heard and are right: its flag goes; Undo puts it back."""
+        row = self.current_row()
+        if self._transcript is None or not 0 <= row < len(self._transcript.turns):
+            return
+        if self._change(self._transcript.words_checked, row):
+            self.refresh()
 
     def _name_typed(self, text: str) -> None:
         """Keep what is typed in a naming card until it is saved, so making the cards afresh does not lose it."""

@@ -145,8 +145,9 @@ The **Check** column shows the lines worth a second look.
 |---|---|---|
 | Sounds like Priya? | The voice on this line matches someone else better. | Play the line. Click **Accept suggestion** or **Speaker is right**, which sit on that line. |
 | Talked over | Two people spoke at once. | Play the line and fix the words if needed. |
-| Unsure words | The highlighted words may be wrong. | Read them, and edit the line if needed. |
+| Unsure words | The highlighted words may be wrong. | Read them, and edit the line if needed. If they are right, click **Looks right** in the To check card. |
 
+- The **To check** card, on the right above Who is who, lists the flagged lines with what to look at, from the selected line on. Click one to go to it. The selected one has **Play** and **Edit**, and for unsure words **Looks right**, which takes the flag off and leaves the words as they are. **Undo** puts the flag back.
 - **Next flagged** jumps to the next line to check.
 - Double-click a line's **time** to hear it, its **speaker** to change who said it, or its **text** to edit it.
 - **Split line** cuts the selected line in two, for when a second person starts talking part way through it. Click where the second part starts, then change the speaker of either part., such as a sound the app wrote down as "Mm."
