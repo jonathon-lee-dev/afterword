@@ -257,11 +257,11 @@ def test_labels_say_who_and_where_a_voice_came_from(db):
 
 def test_a_voiceprint_tile_says_what_it_is_and_how_long_its_clip_is():
     made = "2026-12-09T01:30:00+00:00"
-    assert tile_text(SavedVoice(1, FROM_SAMPLE, made, None), 8.2)[:2] == ("VOICE SAMPLE", "Recorded here")
+    assert tile_text(SavedVoice(1, FROM_SAMPLE, made, None), 8.2)[:2] == ("Voice sample", "Recorded here")
     assert tile_text(SavedVoice(1, FROM_SAMPLE, made, None), 8.2)[2].endswith(" · 8 s")
     assert tile_text(SavedVoice(2, FROM_FILE, made, None), None)[2].endswith(" · No clip kept")
     assert tile_text(SavedVoice(3, "system", made, "2026-12-08T14:00:00+11:00"), 6.0) == (
-        "MEETING", "Tue 08 Dec 2026, 14:00", "Computer sound · 6 s"
+        "Meeting", "Tue 08 Dec 2026, 14:00", "Computer sound · 6 s"
     )
     assert tile_text(SavedVoice(4, "mic", made, None), 6.0)[1] == "A meeting since deleted"
     # Last named in a meeting: the newest meeting's date; samples and recordings do not count.
@@ -600,7 +600,7 @@ def test_the_list_can_be_searched_by_name_or_email(page, db, monkeypatch):
     page.refresh()
     rows = range(page._list.count())
     shown = lambda: [page._list.item(i).data(people_module._NAME_ROLE) for i in rows if not page._list.item(i).isHidden()]  # noqa: E731
-    assert shown() == ["Alex", "Priya", "Tom"] and page._known.text() == "3 PEOPLE"
+    assert shown() == ["Alex", "Priya", "Tom"] and page._known.text() == "3 people"
     page._search.setText("PRI")
     assert shown() == ["Priya"]
     page._search.setText("example.org")

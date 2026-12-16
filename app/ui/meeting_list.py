@@ -285,7 +285,7 @@ class MeetingCalendar(QCalendarWidget):
         if chosen:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(theme.colour("accent_soft"))
-            painter.drawRoundedRect(cell, 6, 6)
+            painter.drawRoundedRect(cell, 4, 4)
         if is_today:
             size = min(cell.width(), cell.height()) - 2
             painter.setPen(Qt.PenStyle.NoPen)
@@ -434,9 +434,8 @@ class CalendarPane(QFrame):
         self.picker = DatePicker()
         self.picker.picked.connect(self.picked)
         self.kinds: dict[str, QCheckBox] = {}
-        show = QLabel("SHOW")
+        show = QLabel("Show")
         show.setProperty("role", "caption")
-        show.setFont(theme.spaced_capitals(show.font()))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 16, 14, 14)
         layout.setSpacing(10)

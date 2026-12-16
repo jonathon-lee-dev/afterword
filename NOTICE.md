@@ -47,7 +47,6 @@ Licences are as declared by each package at the versions pinned in `uv.lock`. Py
 
 | Font | Used for | From | Licence |
 |---|---|---|---|
-| Inter 4.1 (Regular, Medium, SemiBold, Bold) | The text in the app | The Inter Project Authors | SIL Open Font License 1.1 |
-| JetBrains Mono 2.304 (Regular, SemiBold) | The recording clock and the times in a transcript | The JetBrains Mono Project Authors | SIL Open Font License 1.1 |
+| Inter 4.1 (Regular, Medium, SemiBold, Bold) | The text in the app where Windows' Segoe UI is not installed (Mac, Linux) | The Inter Project Authors | SIL Open Font License 1.1 |
 
-The font files are in `app/assets/fonts`, unchanged, with each licence text beside them in `Inter-LICENSE.txt` and `JetBrainsMono-LICENSE.txt`.
+The font files are in `app/assets/fonts`, unchanged, with the licence text beside them in `Inter-LICENSE.txt`. On Windows the app uses Segoe UI, which comes with Windows and is not bundled.

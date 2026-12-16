@@ -37,7 +37,7 @@ SIDE_BY_SIDE = (("decisions", "action items"), ("agreed", "to follow up"))
 
 _QSS = Template("""
 QWidget#preview_page { background: $bg; }
-QFrame#pcard { background: $panel; border: 1px solid $line; border-radius: 12px; }
+QFrame#pcard { background: $panel; border: 1px solid $line; border-radius: 8px; }
 QLabel#section { color: $ink_2; }
 QLabel#section_icon { background: $accent_soft; border-radius: 8px; }
 QLabel#section_icon[tone="warn"] { background: $unsure_bg; }

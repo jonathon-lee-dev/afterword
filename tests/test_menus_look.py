@@ -53,14 +53,14 @@ def test_a_plain_drop_downs_list_is_see_through_like_the_apps_own(look):
 
 
 def test_a_text_browser_has_the_same_rounded_box_as_a_text_box(look):
-    # The live notes, the draft and the summary: one 1 pixel $line border with a round corner, not
-    # Fusion's square sunken frame.
+    # The live notes, the draft and the summary: a text box's edge with a round corner, as Windows 11
+    # draws it (faint, a darker line along the bottom), not Fusion's square sunken frame.
     browser, field = QTextBrowser(), QLineEdit()
     for widget in (browser, field):
         widget.resize(200, 80)
         widget.ensurePolished()
     shot, field_shot = browser.grab().toImage(), field.grab().toImage()
-    line = theme.THEMES[look]["line"].upper()
-    assert shot.pixelColor(100, 0).name().upper() == line  # the top edge
+    assert shot.pixelColor(100, 0).name().upper() == theme.THEMES[look]["line_soft"].upper()  # the top edge
+    assert shot.pixelColor(100, 79).name().upper() == theme.THEMES[look]["faint"].upper()  # the bottom edge
     assert shot.pixelColor(0, 0) == field_shot.pixelColor(0, 0)  # the corner, as a text box's
     assert shot.pixelColor(100, 40) == field_shot.pixelColor(100, 40)  # the inside, the field colour

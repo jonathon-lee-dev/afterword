@@ -11,7 +11,7 @@ ICON_FILE = REPO_ROOT / "app" / "assets" / "afterword.ico"  # drawn by scripts/m
 # Python under Afterword's own name, so Task Manager shows "Afterword" (made in .venv\Scripts by scripts/make_exe.py).
 APP_EXE = "Afterword.exe"  # the window
 PROCESSING_EXE = "AfterwordProcessing.exe"  # the processing, which writes its progress to a console stream
-FONTS_DIR = REPO_ROOT / "app" / "assets" / "fonts"  # Inter, the typeface the whole app is set in
+FONTS_DIR = REPO_ROOT / "app" / "assets" / "fonts"  # Inter, the typeface the app is set in where Segoe UI is not installed
 
 # Inside the app's data folder.
 DB_FILE = "app.db"

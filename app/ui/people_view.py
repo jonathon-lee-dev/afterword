@@ -133,7 +133,7 @@ _SEARCH_ROLE = Qt.ItemDataRole.UserRole + 3
 _QSS = Template("""
 QListWidget#people_list { background: transparent; border: 0; outline: 0; }
 QListWidget#people_list::item { background: transparent; border: 0; padding: 0; }
-QFrame#pcard { background: $panel; border: 1px solid $line; border-radius: 12px; }
+QFrame#pcard { background: $panel; border: 1px solid $line; border-radius: 8px; }
 QFrame#pcard QPushButton { background: $raised; }
 QFrame#pcard QPushButton[kind="primary"] { background: $accent; }
 QFrame#pcard QPushButton[kind="primary"]:disabled { background: $line; }
@@ -141,9 +141,9 @@ QFrame#pcard QPushButton[kind="ghost"] { background: transparent; border-color: 
 QFrame#pcard QPushButton[kind="ghost"]:hover { background: $raised; border-color: $line; }
 QFrame#pcard QPushButton[kind="tileplay"] { background: $accent; border: 0; border-radius: 18px; padding: 0; }
 QFrame#pcard QPushButton[kind="tileplay"]:disabled { background: $faint; }
-QFrame#tile { background: $panel; border: 1px solid $line; border-radius: 10px; }
+QFrame#tile { background: $panel; border: 1px solid $line; border-radius: 8px; }
 QLabel#passage {
-    background: $raised; color: $ink_2; border: 0; border-left: 3px solid $accent; border-radius: 6px; padding: 10px 12px;
+    background: $raised; color: $ink_2; border: 0; border-left: 3px solid $accent; border-radius: 4px; padding: 10px 12px;
 }
 QLabel#tile_kind { color: $accent_ink; font-size: 8.25pt; font-weight: 600; }
 """)
@@ -193,15 +193,15 @@ def tile_text(voice: SavedVoice, seconds: float | None) -> tuple[str, str, str]:
     length = f"{seconds:.0f} s" if seconds else "No clip kept"
     made = _day(voice.created_at)
     if voice.source == FROM_SAMPLE:
-        return "VOICE SAMPLE", "Recorded here", f"{made} · {length}"
+        return "Voice sample", "Recorded here", f"{made} · {length}"
     if voice.source == FROM_FILE:
-        return "IMPORTED RECORDING", "From a sound file", f"{made} · {length}"
+        return "Imported recording", "From a sound file", f"{made} · {length}"
     try:
         title = datetime.fromisoformat(voice.meeting_started_at).strftime("%a %d %b %Y, %H:%M")
     except (TypeError, ValueError):
         title = "A meeting since deleted"
     track = _TRACK_WORDS.get(voice.source)
-    return "MEETING", title, f"{track} · {length}" if track else length
+    return "Meeting", title, f"{track} · {length}" if track else length
 
 
 def person_label(person: Person, voices: int) -> str:
@@ -512,7 +512,7 @@ class RailDelegate(QStyledItemDelegate):
         if selected or hovered:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(theme.colour("accent_soft" if selected else "raised"))
-            painter.drawRoundedRect(box, 6, 6)
+            painter.drawRoundedRect(box, 4, 4)
         name = index.data(_NAME_ROLE) or ""
         person_id = index.data(Qt.ItemDataRole.UserRole) or 0
         avatar = QRectF(box.left() + 10, box.center().y() - self.AVATAR / 2, self.AVATAR, self.AVATAR)
@@ -771,11 +771,11 @@ class ActionRow(QPushButton):
         if enabled and (self.underMouse() or self.isDown()):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(theme.colour("line" if self.isDown() else "raised"))
-            painter.drawRoundedRect(box, 8, 8)
+            painter.drawRoundedRect(box, 4, 4)
         if self.hasFocus():
             painter.setPen(QPen(theme.colour("accent"), 1))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(box, 8, 8)
+            painter.drawRoundedRect(box, 4, 4)
         ink = theme.colour("faint") if not enabled else theme.colour("doubt_ink" if self._danger else "ink")
         tile = QRectF(box.left() + 6, box.center().y() - 16, 32, 32)
         painter.setPen(Qt.PenStyle.NoPen)
@@ -1139,7 +1139,6 @@ class PeopleView(QWidget):
         self._list.itemActivated.connect(lambda *_: self.person_picked.emit())
         self._known = QLabel()
         self._known.setProperty("role", "caption")
-        self._known.setFont(theme.spaced_capitals(self._known.font()))
         # The page's child until the main window takes it, and hidden so it never lies over the page.
         self.side_panel = QWidget(self)
         self.side_panel.hide()
@@ -1406,7 +1405,7 @@ class PeopleView(QWidget):
         if people:
             self._list.setCurrentRow(ids.index(wanted) if wanted in ids else 0)
         self._list.blockSignals(False)
-        self._known.setText(f"{len(people)} {'person' if len(people) == 1 else 'people'}".upper())
+        self._known.setText(f"{len(people)} {'person' if len(people) == 1 else 'people'}")
         self._filter()
         self._fill_microphones()
         self._fill_faces(people, counts)

@@ -145,7 +145,7 @@ _SPEAKING_SECONDS = 3.0
 # The page in the People page's look: white cards with round corners on the page's pale colour.
 _QSS = Template("""
 QWidget#record_page { background: $bg; }
-QFrame#rec_card { background: $panel; border: 1px solid $line; border-radius: 12px; }
+QFrame#rec_card { background: $panel; border: 1px solid $line; border-radius: 8px; }
 QFrame#rec_rule { background: $line_soft; border: 0; }
 QFrame#rec_chip { background: $raised; border: 0; border-radius: 13px; }
 QFrame#rec_chip QLabel { color: $ink_2; }
@@ -153,7 +153,7 @@ QLabel#rec_title { font-size: 15pt; font-weight: 600; }
 QLabel#rec_notes_title { font-size: 11pt; font-weight: 600; }
 QLabel#rec_clock[recording="false"] { color: $muted; }
 QTextBrowser#rec_notes { background: transparent; border: 0; }
-QFrame#rec_person { background: transparent; border: 0; border-radius: 8px; }
+QFrame#rec_person { background: transparent; border: 0; border-radius: 4px; }
 QFrame#rec_person[speaking="true"] { background: $accent_soft; }
 QLabel#rec_person_note { color: $muted; font-size: 8.25pt; }
 QLabel#rec_person_note[speaking="true"] { color: $accent_ink; font-weight: 600; }
@@ -491,9 +491,8 @@ class RecordView(QWidget):
         clock_row.setSpacing(12)
         clock_row.addWidget(self._clock, 1, Qt.AlignmentFlag.AlignVCenter)
         clock_row.addWidget(self._button, 0, Qt.AlignmentFlag.AlignVCenter)
-        self._people_caption = QLabel("ATTENDEES")
+        self._people_caption = QLabel("Attendees")
         self._people_caption.setProperty("role", "caption")
-        self._people_caption.setFont(theme.spaced_capitals(self._people_caption.font()))
         self._people = PeopleList(_METER_RANGE_DB)
         self._people_note = QLabel("Speakers are numbered about 30 seconds after they first speak, and named after the meeting.")
         self._people_note.setProperty("role", "small")
@@ -766,7 +765,7 @@ class RecordView(QWidget):
 
     def _show_attendees(self) -> None:
         """Before recording, the sidebar lists you and the attendees typed in."""
-        self._people_caption.setText("ATTENDEES")
+        self._people_caption.setText("Attendees")
         self._people_note.hide()
         owner = self._owner_name()
         people = [Person("owner", owner, 0, "You" if owner != "You" else "")]
@@ -1015,7 +1014,7 @@ class RecordView(QWidget):
         self._live_badge.set_live(live)
         if live:
             # Who is speaking comes from the live notes: without them the sidebar keeps the attendees.
-            self._people_caption.setText("SPEAKING NOW")
+            self._people_caption.setText("Speaking now")
             self._people_note.show()
             self._show_heard([])
             self._notes_timer.start()

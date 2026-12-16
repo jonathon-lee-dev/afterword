@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import numpy as np  # noqa: E402
+from PySide6.QtGui import QFontDatabase  # noqa: E402
 from PySide6.QtWidgets import QApplication, QInputDialog  # noqa: E402
 
 from app.capture import Device  # noqa: E402
@@ -139,6 +140,15 @@ def _meeting_folder(data: Path, owner_id: int) -> Path:
     return folder
 
 
+def _windows_fonts() -> None:
+    """Drawn off screen, Qt sees none of the computer's fonts: load Windows' Segoe UI, so the pictures show
+    the typeface the app has on Windows rather than Inter, which it falls back to without it."""
+    fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+    for name in ("SegUIVar.ttf", "segoeui.ttf", "seguisb.ttf", "segoeuib.ttf", "seguisym.ttf"):
+        if (fonts / name).exists():
+            QFontDatabase.addApplicationFont(str(fonts / name))
+
+
 def _settle(application: QApplication) -> None:
     for _ in range(4):  # layouts settle over a few passes: the column widths, then the row heights
         application.processEvents()
@@ -235,6 +245,16 @@ def draw_check(application, window, folder: Path, out: Path) -> None:
         _shot(application, window, out / f"{look}-sidebar-420x780.png", 420, 780)
         window.show_record()
         _recording(window, False)
+        # The meetings list with one meeting's summary, a week picked in the calendar (its chip has a close
+        # icon), and the People page: with the pages above, every page of the app in each look.
+        window.show_meetings()
+        window.open_preview(str(folder))
+        window.show_dates((date(2026, 11, 23), date(2026, 11, 29)))
+        _shot(application, window, out / f"{look}-meetings-summary-1366x768.png", 1366, 768)
+        window.show_dates(None)
+        window.show_people()
+        _shot(application, window, out / f"{look}-people-1366x768.png", 1366, 768)
+        window.show_record()
     panel.hide()
 
     # Each settings page, and the narrow window, where a drop-down stands in for the list of pages.
@@ -260,6 +280,7 @@ def main() -> int:
         os.environ["AFTERWORD_DATA"] = str(data)  # the app's database, settings and meetings, for this run only
         _stand_ins()
         application = QApplication(sys.argv)
+        _windows_fonts()
         window = MainWindow()
         window.db.set_owner("Alex Chen")
         folder = _meeting_folder(data, window.db.owner().id)

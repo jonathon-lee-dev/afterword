@@ -17,10 +17,9 @@ from . import theme
 
 
 def section(heading: str, *contents) -> QWidget:
-    """A small heading in capitals over a card holding the widgets and layouts given."""
-    caption = QLabel(heading.upper())
+    """A small heading, in sentence case, over a card holding the widgets and layouts given."""
+    caption = QLabel(heading)
     caption.setProperty("role", "caption")
-    caption.setFont(theme.spaced_capitals(caption.font()))
     card = QFrame()
     card.setObjectName("card")
     card_layout = QVBoxLayout(card)
@@ -187,7 +186,7 @@ class LevelTrace(QWidget):
         frame = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         painter.setPen(QPen(theme.colour("line"), 1))
         painter.setBrush(theme.colour("bg"))
-        painter.drawRoundedRect(frame, 10, 10)
+        painter.drawRoundedRect(frame, 8, 8)
 
         inner = frame.adjusted(10, 6, -10, -6)
         step = inner.width() / self._bars

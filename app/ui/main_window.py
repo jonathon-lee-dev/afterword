@@ -396,7 +396,7 @@ def show_menu(menu: QMenu, position: QPoint) -> None:
 
 
 class _MeetingDelegate(QStyledItemDelegate):
-    """Draws the list. A group's heading: its name in small capitals, how many meetings it holds, and
+    """Draws the list. A group's heading: its name in semibold, how many meetings it holds, and
     an arrow showing whether it is open or folded. A meeting: its subject (or when it was) in bold,
     under it when it was, what kind and how long, a badge while it is not yet processed, and a "⋯"
     button at the right that opens the meeting's menu."""
@@ -424,7 +424,7 @@ class _MeetingDelegate(QStyledItemDelegate):
             shade.setAlphaF(0.1)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(shade)
-            painter.drawRoundedRect(area, 6, 6)
+            painter.drawRoundedRect(area, 4, 4)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(theme.colour("ink" if active else "muted"))
         centre = area.center()
@@ -445,7 +445,7 @@ class _MeetingDelegate(QStyledItemDelegate):
         if foldable and option.state & QStyle.StateFlag.State_MouseOver:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(theme.colour("raised"))
-            painter.drawRoundedRect(box, 6, 6)
+            painter.drawRoundedRect(box, 4, 4)
         ink = theme.colour("muted")
         left = box.left() + 10
         if foldable:  # an arrow: down while open, right while folded
@@ -460,8 +460,7 @@ class _MeetingDelegate(QStyledItemDelegate):
                 points = [QPointF(x - 1.8, y - 3.5), QPointF(x + 1.8, y), QPointF(x - 1.8, y + 3.5)]
             painter.drawPolyline(points)
             left += 16
-        font = theme.spaced_capitals(option.font)
-        font.setPointSizeF(max(option.font.pointSizeF() - 1.5, 7))
+        font = QFont(option.font)  # in sentence case and semibold, as Outlook heads its groups
         font.setWeight(QFont.Weight.DemiBold)
         metrics = QFontMetrics(font)
         painter.setFont(font)
@@ -470,8 +469,9 @@ class _MeetingDelegate(QStyledItemDelegate):
         right = box.right() - 10 - metrics.horizontalAdvance(number)
         painter.drawText(QRectF(right, box.top(), box.right() - right, box.height()), Qt.AlignmentFlag.AlignVCenter, number)
         room = int(right - 8 - left)
+        painter.setPen(theme.colour("ink"))
         painter.drawText(QRectF(left, box.top(), room, box.height()), Qt.AlignmentFlag.AlignVCenter,
-                         metrics.elidedText(name.upper(), Qt.TextElideMode.ElideRight, room))
+                         metrics.elidedText(name, Qt.TextElideMode.ElideRight, room))
         painter.restore()
 
     def paint(self, painter: QPainter, option, index) -> None:
@@ -486,11 +486,11 @@ class _MeetingDelegate(QStyledItemDelegate):
         if option.state & QStyle.StateFlag.State_Selected:
             painter.setPen(QPen(theme.colour("accent_line"), 1))
             painter.setBrush(theme.colour("accent_soft"))
-            painter.drawRoundedRect(box, 8, 8)
+            painter.drawRoundedRect(box, 4, 4)
         elif option.state & QStyle.StateFlag.State_MouseOver:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(theme.colour("raised"))
-            painter.drawRoundedRect(box, 8, 8)
+            painter.drawRoundedRect(box, 4, 4)
 
         left = box.left() + 10
         more = self.more_rect(option.rect)
@@ -651,13 +651,15 @@ class MainWindow(QMainWindow):
         self._shown_dates.hide()
         # Says that the boxes under the calendar leave meetings out, even while the calendar's column is
         # hidden; clicking it shows them all again.
-        self._filtered = QPushButton("Filtered · Show all   ×")
+        self._filtered = QPushButton("Filtered · Show all")
         self._filtered.setProperty("kind", "accent")
         self._filtered.setProperty("small", "true")
         self._filtered.setAccessibleName("Some meetings are hidden by the boxes under the calendar. Show all")
         self._filtered.setToolTip("Show every kind of meeting again, not only some")
         self._filtered.clicked.connect(self._clear_filters)
         self._filtered.hide()
+        for chip in (self._shown_dates, self._filtered):
+            chip.setLayoutDirection(Qt.LayoutDirection.RightToLeft)  # the close icon (_refresh_icons) after the words
         # Beside it, as in Outlook: how many meetings the list holds, and a step to today, earlier or later.
         self._count = QLabel()
         self._count.setProperty("role", "small")
@@ -893,6 +895,8 @@ class MainWindow(QMainWindow):
         self._dates.setIcon(theme.icon("calendar", "accent_ink" if self._dates_shown else "ink_2"))
         self._earlier.setIcon(theme.icon("back", "ink_2"))
         self._later.setIcon(theme.icon("next", "ink_2"))
+        for chip in (self._shown_dates, self._filtered):  # a drawn cross at the end, not a typed "×"
+            chip.setIcon(theme.icon("close", "accent_ink", size=12))
 
     # Fitting the window
 
@@ -1137,7 +1141,7 @@ class MainWindow(QMainWindow):
         self._count.setText(counted)
         if self._dates_shown is not None:
             words = meeting_list.range_words(self._dates_shown)
-            self._shown_dates.setText(f"{meeting_list.short_range(self._dates_shown, now)} · {matching} ×")
+            self._shown_dates.setText(f"{meeting_list.short_range(self._dates_shown, now)} · {matching}")
             self._shown_dates.setAccessibleName(f"Showing {words}, {counted}. Show every meeting")
         # The steps say what they lead to; nothing is recorded later than today, so "later" stops there.
         span = meeting_list.span_of(self._dates_shown)

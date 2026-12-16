@@ -318,9 +318,8 @@ class ProcessingView(QFrame):
         self._recording_seconds: float | None = None
         self.steps = Steps()  # step by step, for the meeting's own page (pending_view.py)
 
-        caption = QLabel("PROCESSING")
+        caption = QLabel("Processing")
         caption.setProperty("role", "caption")
-        caption.setFont(theme.spaced_capitals(caption.font()))
         self._title = QLabel()
         self._title.setProperty("role", "strong")
         self._stage = QLabel()

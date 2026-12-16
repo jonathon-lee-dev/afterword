@@ -58,12 +58,8 @@ def button_red() -> QColor:
 
 
 def clock_font(points: float = 28) -> QFont:
-    """The timer's typeface: the system's display face with digits of one width, so the time does not jitter."""
-    font = QFont()
-    font.setFamilies(["Segoe UI Variable Display", "Segoe UI", "SF Pro Display", theme.FONT_FAMILY])
-    font.setPointSizeF(points)
-    font.setWeight(QFont.Weight.DemiBold)
-    return theme.tabular(font)
+    """The timer's typeface: the app's own, semibold, with digits of one width, so the time does not jitter."""
+    return theme.mono(points, QFont.Weight.DemiBold)
 
 
 def draw_speaker(painter: QPainter, box: QRectF, ink: QColor) -> None:

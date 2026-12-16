@@ -316,7 +316,7 @@ As built, layout 4 adds a permanent id (`uid`) to each person, voiceprint and me
 ```
 app/
   main.py     starts the app and sets its icon; unexpected errors go to afterword.log in the data folder
-  assets/     afterword.ico, the app icon, drawn by scripts/make_icon.py; fonts/, the Inter and JetBrains Mono typefaces and their licences
+  assets/     afterword.ico, the app icon, drawn by scripts/make_icon.py; fonts/, the Inter typeface and its licence (used where Segoe UI is not installed)
   ui/         main_window.py, record_view.py, processing.py, transcript_view.py (with the naming panel), people_view.py (the People page: people, their voiceprints, voice samples), settings_dialog.py, recording_notice.py (the note when a Teams meeting starts recording), theme.py (light and dark looks), widgets.py (level trace, Record button, wrapping row), badges.py (the one badge painter: a small box with 5 pixel corners, a light wash and thin edge of one colour, and an optional drawn icon; every meeting in the list has one, with an icon: recording, waiting, not processed yet, processing, processed, processing failed, interrupted)
   capture/    recorder.py, mic.py, system_win.py, system_mac.py (written, not yet run on a Mac), mic_check.py, sample.py (a voice sample for the People page), teams.py (notices Teams meetings, Windows)
   pipeline/   __main__.py, run.py, audio.py, transcribe.py, diarize.py, align.py, bleed.py, voiceprints.py, enroll.py (a voiceprint from a recording of one person), flags.py, vocabulary.py, offline.py
