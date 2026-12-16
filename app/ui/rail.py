@@ -1,5 +1,5 @@
 """The rail down the window's left edge, as in Outlook: the app's mark, its two pages (Meetings and
-People), and at the foot the look and Settings."""
+People), and at the foot Settings."""
 
 from string import Template
 
@@ -48,16 +48,14 @@ class Rail(QFrame):
             button.setCheckable(True)
             pages.addButton(button)
         self.meetings.setChecked(True)
-        self.look = self._button("Look", "")  # opens Match Windows, Light and Dark: see restyle()
-        self.settings = self._button("Settings", "Microphones, the AI service, Microsoft 365 and updates")
+        self.settings = self._button("Settings", "The look, recording, the AI service, Microsoft 365 and updates")
 
         layout.addWidget(self.mark, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addSpacing(12)
         for button in (self.meetings, self.people):
             layout.addWidget(button, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addStretch(1)
-        for button in (self.look, self.settings):
-            layout.addWidget(button, 0, Qt.AlignmentFlag.AlignHCenter)
+        layout.addWidget(self.settings, 0, Qt.AlignmentFlag.AlignHCenter)
         self.set_compact(False)
         self.restyle()
 
@@ -72,7 +70,7 @@ class Rail(QFrame):
         return button
 
     def _buttons(self) -> tuple[QToolButton, ...]:
-        return self.meetings, self.people, self.look, self.settings
+        return self.meetings, self.people, self.settings
 
     def show_page(self, people: bool) -> None:
         """Mark the page in front: People, or Meetings for everything else."""
@@ -92,18 +90,11 @@ class Rail(QFrame):
     def compact(self) -> bool:
         return self._compact
 
-    def restyle(self, choice: str | None = None) -> None:
-        """Pictures in the look's colours. The look button shows the look in use, and says what was
-        chosen: theme.LIGHT, theme.DARK, or theme.SYSTEM (or None) to match Windows."""
+    def restyle(self) -> None:
+        """Pictures in the look's colours."""
         self.setStyleSheet(_QSS.substitute(theme.tokens()))
         self.meetings.setIcon(theme.icon("calendar", "ink_2", checked="accent_ink", size=18))
         self.people.setIcon(theme.icon("user", "ink_2", checked="accent_ink", size=18))
         self.settings.setIcon(theme.icon("settings", "ink_2", size=18))
-        now = "light" if theme.current() == theme.LIGHT else "dark"
-        said = f"Look: {now}" + ("" if choice in (theme.LIGHT, theme.DARK) else ", matching Windows")
-        self.look.setText("Look")
-        self.look.setAccessibleName(said)
-        self.look.setToolTip(f"{said}. Click to choose light, dark, or to match Windows.")
-        self.look.setIcon(theme.icon("sun" if now == "light" else "moon", "ink_2", size=18))
         for button in self._buttons():
             button.setIconSize(QSize(18, 18))

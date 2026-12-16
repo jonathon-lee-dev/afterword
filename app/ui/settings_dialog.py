@@ -218,6 +218,16 @@ NAMING_CHOICES = (
     ("Looser: name more voices, and more wrongly", 0.6, 0.1),
 )
 
+# The look (theme.THEME_SETTING): Windows' own until Light or Dark is picked.
+LOOK_QUESTION = "How should Afterword look?"
+LOOK_CHOICES = (("Match Windows", theme.SYSTEM), ("Light", theme.LIGHT), ("Dark", theme.DARK))
+
+
+def look_choice(db: Database) -> str:
+    """The saved look as one of LOOK_CHOICES' keys: theme.SYSTEM when none, or something else, is saved."""
+    saved = db.get_setting(theme.THEME_SETTING)
+    return saved if saved in (theme.LIGHT, theme.DARK) else theme.SYSTEM
+
 
 KEEP_QUESTION = "How long should this computer keep each meeting's recording?"
 
@@ -258,12 +268,15 @@ class SettingsDialog(QDialog):
     NARROW = 560  # narrower than this, the list of pages becomes a drop-down above the page
     _last_page = 0  # the page shown last, opened again the next time in this run
 
-    def __init__(self, db: Database, parent: QWidget | None = None, busy=None, library_status: str = ""):
+    def __init__(self, db: Database, parent: QWidget | None = None, busy=None, library_status: str = "", preview_look=None):
         """`busy` says why the app cannot restart to update just now (a meeting is being recorded, say), or None.
-        `library_status` is how keeping in step with the shared library stands (app/library_sync.py)."""
+        `library_status` is how keeping in step with the shared library stands (app/library_sync.py).
+        `preview_look`, given a look picked here (a key of LOOK_CHOICES), shows the app in it at once; the
+        main window puts the saved look back once Settings closes, so Cancel undoes it."""
         super().__init__(parent)
         self._db = db
         self._busy = busy or (lambda: None)
+        self._preview_look = preview_look
         # Set by Restart to update: (the downloaded zip, its version), for the main window to install once Settings closes.
         self.update_to_install: tuple[Path, str] | None = None
         self.setWindowTitle("Settings")
@@ -691,6 +704,25 @@ class SettingsDialog(QDialog):
             ),
         )
 
+        # The look: shown at once when picked, kept with Save (see preview_look above).
+        self._look = theme.DropDown()
+        self._look.setAccessibleName(LOOK_QUESTION)
+        for label, key in LOOK_CHOICES:
+            self._look.addItem(label, key)
+        self._look.setCurrentIndex(self._look.findData(look_choice(db)))
+        self._look.currentIndexChanged.connect(self._look_picked)
+        look_question = QLabel(LOOK_QUESTION)
+        look_question.setWordWrap(True)
+        look_section = self._section(
+            "Light or dark",
+            look_question,
+            self._look,
+            self._note(
+                "Match Windows follows the light or dark mode set in Windows, also when it changes while Afterword "
+                "is open. The look changes as soon as you pick one; Cancel puts it back."
+            ),
+        )
+
         title = QLabel("Settings")
         title.setProperty("role", "title")
         top = QFrame()
@@ -712,6 +744,7 @@ class SettingsDialog(QDialog):
         # The pages: a name, its icon, a line on what it holds, and its sections.
         pages = (
             ("General", "user", "Your name, starting up, and updates.", (owner_section, login_section, updates_section)),
+            ("Look", "sun", "Light, dark, or matching Windows.", (look_section,)),
             (
                 "Recording", "mic", "Teams meetings, how meetings are processed, and how long recordings are kept.",
                 (detect_section, live_section, keep_section),
@@ -739,8 +772,9 @@ class SettingsDialog(QDialog):
         picker_layout.addWidget(self._picker)
         self._picker_bar = picker_bar
         self._stack = QStackedWidget()
+        self._nav_icons = [icon_name for _, icon_name, _, _ in pages]  # drawn again in a look picked here
         for name, icon_name, about, page_sections in pages:
-            item = QListWidgetItem(theme.icon(icon_name, "ink_2", selected="accent_ink"), name)
+            item = QListWidgetItem(self._nav_icon(icon_name), name)
             item.setToolTip(about)
             self._nav.addItem(item)
             self._picker.addItem(name)
@@ -793,6 +827,18 @@ class SettingsDialog(QDialog):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(inside)
         return scroll
+
+    @staticmethod
+    def _nav_icon(name: str):
+        return theme.icon(name, "ink_2", selected="accent_ink")
+
+    def _look_picked(self) -> None:
+        """Show the look picked at once, and the list of pages' pictures in its colours."""
+        if self._preview_look is None:
+            return
+        self._preview_look(self._look.currentData())
+        for row, name in enumerate(self._nav_icons):
+            self._nav.item(row).setIcon(self._nav_icon(name))
 
     def page(self) -> int:
         """The page shown, counted from 0."""
@@ -1346,6 +1392,8 @@ class SettingsDialog(QDialog):
         threshold, margin = self._naming.currentData()
         self._db.set_setting("match_threshold", round(threshold, 2))
         self._db.set_setting("match_margin", round(margin, 2))
+        if self._look.currentData() != look_choice(self._db):  # nothing saved yet still means Match Windows
+            self._db.set_setting(theme.THEME_SETTING, self._look.currentData())
         if autostart.available() and self._at_login.isChecked() != autostart.is_on():
             try:
                 (autostart.turn_on if self._at_login.isChecked() else autostart.turn_off)(self._db)
