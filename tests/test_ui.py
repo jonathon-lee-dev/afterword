@@ -1693,7 +1693,9 @@ def test_the_look_is_picked_in_settings_shown_at_once_and_kept_with_save(window,
 
     def pick(words, then):
         def run(dialog):  # stands in for the user picking a look, then clicking Save or Cancel
-            assert dialog._stack.widget([dialog._nav.item(r).text() for r in range(dialog._nav.count())].index("Look")).isAncestorOf(dialog._look)
+            page = [dialog._nav.item(r).text() for r in range(dialog._nav.count())].index("Look")
+            dialog._show_page(page)  # each page is put together the first time it is shown
+            assert dialog._stack.widget(page).isAncestorOf(dialog._look)
             assert dialog._look.currentText() == shown[0]  # the saved choice
             dialog._look.setCurrentIndex(dialog._look.findText(words))
             seen.append(theme.current())  # the look while Settings is still open

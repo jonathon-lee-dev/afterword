@@ -165,6 +165,7 @@ class MeetingPreview(QWidget):
         self._transcript: MeetingTranscript | None = None
         self._cards: list[tuple[str, Card]] = []
         self._two_columns: bool | None = None
+        self._cards_for: str | None = None  # the words the cards show (refresh)
 
         self.summarise_button = QPushButton("Summarise")
         self.summarise_button.setProperty("small", "true")
@@ -250,23 +251,24 @@ class MeetingPreview(QWidget):
 
     def refresh(self) -> None:
         """Show the saved summary as cards, and say where it stands."""
+        saved = summary.saved(Path(self.folder)) if self.folder is not None else None
+        busy = self.folder is not None and self._service.busy(SUMMARY, self.folder)
+        draft = self._service.draft(self.folder) if busy else ""  # the summary being written, shown as it comes
+        # The cards are made again only when their words change: making them is most of the wait for a
+        # meeting's Summary tab, and going between its two tabs, or to a meeting with no summary either, keeps them.
+        shown = None if self.folder is None else (draft or (saved.text if saved else ""))
+        if shown is not None and shown == self._cards_for and self._cards:
+            self._show_state(saved, busy, draft)
+            return
         for _, card in self._cards:
             self._grid.removeWidget(card)
             _discard(card)
         self._cards = []
+        self._cards_for = None
         if self.folder is None:
             return
-        saved = summary.saved(Path(self.folder))
-        ready = self._service.ready()
-        busy = self._service.busy(SUMMARY, self.folder)
-        error = self._service.errors.get((SUMMARY, self.folder))
-        draft = self._service.draft(self.folder) if busy else ""  # the summary being written, shown as it comes
-        self.summarise_button.setText("Summarise again" if saved else "Summarise")
-        self.summarise_button.setEnabled(ready and not busy and self._transcript is not None)
-        self.summarise_button.setVisible(ready or saved is None)
-        self.copy_button.setVisible(saved is not None and not draft)  # Copy takes the saved one, not the one on show
-        self.prompt_button.setVisible(ready)
-
+        self._show_state(saved, busy, draft)
+        self._cards_for = shown
         if draft or saved:
             for heading, markdown in split_sections(draft or saved.text):
                 card = Card(heading)
@@ -289,6 +291,15 @@ class MeetingPreview(QWidget):
         self._two_columns = None
         self._lay_out_cards()
 
+    def _show_state(self, saved, busy: bool, draft: str) -> None:
+        """The buttons over the summary, and the line saying where it stands (refresh)."""
+        ready = self._service.ready()
+        error = self._service.errors.get((SUMMARY, self.folder))
+        self.summarise_button.setText("Summarise again" if saved else "Summarise")
+        self.summarise_button.setEnabled(ready and not busy and self._transcript is not None)
+        self.summarise_button.setVisible(ready or saved is None)
+        self.copy_button.setVisible(saved is not None and not draft)  # Copy takes the saved one, not the one on show
+        self.prompt_button.setVisible(ready)
         if busy and self._service.waiting_behind(SUMMARY, self.folder):
             words, role = "Waiting for the AI service to finish another request…", "small"
         elif busy and draft:
@@ -393,5 +404,6 @@ class MeetingPreview(QWidget):
     def restyle(self) -> None:
         """Redraw what takes its colours from the look: called when the look is switched."""
         self.setStyleSheet(_QSS.substitute(theme.tokens()))
+        self._cards_for = None  # made again in the new look's colours
         if self.folder is not None:
             self.refresh()

@@ -2695,6 +2695,49 @@ scripts/summary_check.py --make --plant on the hour test meeting and on copies o
 - Note: Without the request, about 2 decisions or tasks are left out at any length from 15 to 45 minutes, then 8-11 at an hour. Asking for every one does nothing at 30 minutes (1 and 4 left out; 4 wrong details against 1; 30% longer), helps a little at 45 (3 and 3 down to 1 and 2; 20% longer) and a lot at the hour (11 and 8 down to 3 and 1; 45% longer). So the app asks from 45 minutes (LONG_MEETING_MINUTES). Nothing invented in any run; 64 of 64 planted statements caught. One meeting cut to lengths, synthetic voices: real meetings may differ.
 - Note: Tokens are the four new files' (32 requests): 337,814 read, 68,460 written.
 
+### Window freezes (scripts/ui_speed.py, longest gap in a 1 ms timer), 15 real meetings, biggest transcript 533 lines/1.2 MB: 0.2.46 vs branch ui-speed (long transcripts fit rows in sight first, rest in 10 ms slices; cheap cached cell sizes)
+
+`2026-12-16-window-freezes-scripts-ui-speed.py-longest-gap-in-a-1-ms-timer-15-real-meetings-biggest-transcript-533-lines-1.2-mb-0.2.46-vs-branch-ui-speed-long-transcripts-fit-rows-in-sight-first-rest-in-10-ms-slices-cheap-cached-cell-sizes` · 2026-12-16
+
+- before resize big open ms: 783
+- after resize big open ms: 123
+- before open big transcript ms: 613
+- after open big transcript ms: 217
+- before transcript tab worst ms: 1455
+- after transcript tab worst ms: 450
+- before look switch big open ms: 2770
+- after look switch big open ms: 1021
+- before focus on ms: 182
+- after focus on ms: 78
+- settings open ms: 361
+- look switch no transcript ms: 388
+- cpu load percent at start: 91
+
+### Window freezes, second round (scripts/ui_speed.py, branch ui-speed-2): Settings builds pages when first shown, Summary cards kept, transcript sizes its own fixed columns, look switch defers a hidden transcript, device scan off the window's thread; plus Record, live notes and pop-ups
+
+`2026-12-16-window-freezes-second-round-scripts-ui-speed.py-branch-ui-speed-2-settings-builds-pages-when-first-shown-summary-cards-kept-transcript-sizes-its-own-fixed-columns-look-switch-defers-a-hidden-transcript-device-scan-off-the-window-s-thread-plus-record-live-notes-and-pop-ups` · 2026-12-16
+
+- settings open ms before: 361
+- settings open ms after: 111
+- summary tab median ms before: 71
+- summary tab median ms after: 37
+- new recording page ms before: 100
+- new recording page ms after: 24
+- resize big open ms after: 45
+- focus on ms after: 32
+- look switch ms: 416
+- look switch big open ms: 578
+- press record ms: 38
+- press stop ms: 19
+- live notes update ms: 15
+- live notes update worst ms: 23
+- meeting menu ms: 38
+- dates popup ms: 26
+- process question ms: 36
+- clock note ms: 14
+- back to recording ms: 120
+- cpu load percent at start: 59
+
 ## Notes on runs
 
 - `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).
