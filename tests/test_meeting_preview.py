@@ -495,6 +495,143 @@ def test_the_calendar_slides_away_and_back_between_the_tabs(window, qapp, tmp_pa
     window.hide()
 
 
+def _long_meeting(window, tmp_path, lines=80):
+    meeting_id, folder = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", summary_text=SUMMARY)
+    path = Path(folder, "transcript.json")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    words = "Went through the November figures and agreed to move the audit to February, after the board meets."
+    data["turns"] = [dict(_turn(("S1", "S2", "S3")[i % 3], i), text=words * (1 + i % 4)) for i in range(lines)]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return meeting_id
+
+
+def _settle(qapp, view):
+    for _ in range(200):
+        qapp.processEvents()
+        if not view._rows_to_fit:
+            return
+        QTest.qWait(5)
+
+
+def test_the_transcript_is_not_fitted_all_over_again_each_time_its_tab_comes_back(window, qapp, tmp_path, monkeypatch):
+    """The Summary's page is narrower (the calendar is beside it), and the transcript passes through other widths on its
+    way back: only the lines fitted on the way are fitted again, not the whole transcript a slice at a time."""
+    from app.ui import slide
+    from app.ui import transcript_view as transcript_module
+
+    monkeypatch.setattr(slide, "motion_on", lambda: False)
+    monkeypatch.setattr(transcript_module, "_FIT_AT_ONCE", 10)  # a long transcript, fitted in slices
+    meeting_id = _long_meeting(window, tmp_path)
+    window.show()
+    window.resize(1400, 800)
+    window._meeting_clicked(_item(window, meeting_id))
+    header, view = window._meeting_header, window.transcript_view
+    table = view._table
+    header.transcript_tab.click()
+    _settle(qapp, view)
+    heights = [table.rowHeight(row) for row in range(table.rowCount())]
+    assert view._rows_settled_for is not None
+
+    fitted = []
+    original = table.resizeRowToContents
+    monkeypatch.setattr(table, "resizeRowToContents", lambda row: (fitted.append(row), original(row)))
+    for _ in range(2):
+        header.summary_tab.click()
+        qapp.processEvents()
+        header.transcript_tab.click()
+        _settle(qapp, view)
+    assert len(fitted) < table.rowCount() // 2  # the lines in sight on the way, not every line
+    assert [table.rowHeight(row) for row in range(table.rowCount())] == heights
+
+    # Through another width and straight back (as the page does while it settles): the lines fitted for the other
+    # width are fitted again, and no others.
+    fitted.clear()
+    view.hold_fitting(True)  # the rest of the lines wait, as they do while the columns slide
+    window.resize(1250, 800)
+    qapp.processEvents()
+    on_the_way = len(fitted)
+    assert 0 < on_the_way < table.rowCount() // 2
+    window.resize(1400, 800)
+    qapp.processEvents()
+    view.hold_fitting(False)
+    _settle(qapp, view)
+    assert len(fitted) <= 2 * on_the_way
+    assert [table.rowHeight(row) for row in range(table.rowCount())] == heights
+
+    # A narrower window is new: every line is fitted for it, and fitted back when the window is wide again.
+    fitted.clear()
+    window.resize(1100, 800)
+    _settle(qapp, view)
+    assert len(fitted) >= table.rowCount()
+    window.resize(1400, 800)
+    _settle(qapp, view)
+    assert [table.rowHeight(row) for row in range(table.rowCount())] == heights
+    window.hide()
+
+
+def test_the_lines_out_of_sight_wait_while_the_columns_slide(window, qapp, tmp_path, monkeypatch):
+    from app.ui import slide
+    from app.ui import transcript_view as transcript_module
+
+    monkeypatch.setattr(slide, "motion_on", lambda: True)
+    monkeypatch.setattr(transcript_module, "_FIT_AT_ONCE", 10)
+    meeting_id = _long_meeting(window, tmp_path)
+    window.show()
+    window.resize(1400, 800)
+    window._meeting_clicked(_item(window, meeting_id))
+    qapp.processEvents()
+    view = window.transcript_view
+    window._meeting_header.transcript_tab.click()  # a transcript not open yet: all its lines to fit
+    assert window._slide is not None and view._fitting_held and view._rows_to_fit
+    waiting = len(view._rows_to_fit)
+    qapp.processEvents()
+    assert len(view._rows_to_fit) == waiting  # none fitted while the picture moves
+    window._slide.end()
+    assert not view._fitting_held
+    _settle(qapp, view)
+    assert not view._rows_to_fit
+    window.hide()
+
+
+def test_a_slide_that_never_gets_drawn_still_ends(qapp):
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QPixmap
+    from PySide6.QtWidgets import QWidget
+
+    from app.ui import slide
+
+    page = QWidget()
+    moving = slide.ColumnSlide(page, QRect(0, 0, 100, 100), QPixmap(100, 100), QPixmap(104, 100), 50, False)
+    ended = []
+    moving.ended.connect(lambda: ended.append(True))
+    QTest.qWait(slide._LONGEST_MS + 200)  # its page was never shown, so it was never drawn
+    assert ended
+
+
+def test_switching_tabs_leaves_the_people_in_the_heading_as_they_are(window, qapp, tmp_path):
+    meeting_id, folder = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", summary_text=SUMMARY)
+    window._meeting_clicked(_item(window, meeting_id))
+    header = window._meeting_header
+    people = header._people
+
+    def shown():
+        return [people.itemAt(i).widget() for i in range(people.count())]
+
+    before = shown()
+    header.transcript_tab.click()
+    header.summary_tab.click()
+    assert shown() == before  # not rebuilt: the same badges, nothing shifting under the tabs
+
+    # A voice named since (here, in the file) shows at the next switch.
+    path = Path(folder, "transcript.json")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["speakers"][1]["name"] = "Sam Lee"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    header.transcript_tab.click()
+    names = [w.findChildren(type(header.title))[1].text() for w in shown() if hasattr(w, "label")]
+    assert "Sam Lee" in names
+
+
 def test_the_pane_filters_by_kind_and_by_what_needs_attention(window, tmp_path):
     _add(window, tmp_path, "2026-12-11T14:33:00+11:00")
     _add(window, tmp_path, "2026-12-11T11:25:00+11:00", mode="own-laptop")

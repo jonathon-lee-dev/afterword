@@ -911,7 +911,9 @@ class MainWindow(QMainWindow):
         self._end_slide()
         splitter = self._splitter
         before = self._content.x()
-        picture = splitter.grab() if self.isVisible() and self._content.isVisible() and slide.motion_on() else None
+        # Only the columns are pictured, not the meeting beside them: drawing all of it would add to the wait.
+        moving = self.isVisible() and self._content.isVisible() and slide.motion_on()
+        picture = splitter.grab(QRect(0, 0, before, splitter.height())) if moving else None
         self._sliding_depth += 1
         try:
             change()
@@ -924,13 +926,15 @@ class MainWindow(QMainWindow):
         if after == before or not self._content.isVisible():
             return
         showing = after > before
-        now = splitter.grab()
+        now = splitter.grab(QRect(0, 0, max(before, after) + slide.MARGIN_ROOM, splitter.height()))
         wide = now if showing else picture  # the columns shown: as they will be, or as they were
         at = QRect(splitter.mapTo(self.centralWidget(), QPoint(0, 0)), QSize(max(before, after), splitter.height()))
         self._slide = slide.ColumnSlide(self.centralWidget(), at, wide, now, abs(after - before), showing)
         self._slide.ended.connect(self._slide_ended)
+        self.transcript_view.hold_fitting(True)  # its lines out of sight wait: fitting them would hold frames back
 
     def _slide_ended(self) -> None:
+        self.transcript_view.hold_fitting(False)
         if self._slide is self.sender():
             self._slide = None
 
@@ -939,9 +943,10 @@ class MainWindow(QMainWindow):
             self._slide.end()  # its ended clears _slide
             self._slide = None
 
-    def _apply_layout(self) -> None:
+    def _apply_layout(self, current: QWidget | None = None) -> None:
+        """Show or hide the columns for the page in front, or for `current`, the page about to be."""
         narrow = self.width() < NARROW_BELOW
-        current = self._stack.currentWidget()
+        current = self._stack.currentWidget() if current is None else current
         # A processed meeting's summary or transcript: the heading with its tabs goes over it, and Focus
         # can hide the calendar and the meetings list. A narrow window shows one thing at a time anyway.
         meeting_shown = current in (self.meeting_preview, self.transcript_view)
@@ -954,7 +959,7 @@ class MainWindow(QMainWindow):
         wide = self.width() >= CALENDAR_PANE_FROM and browsing and not focused
         self._calendar_pane.setVisible(wide)
         self._dates.setVisible(not wide)  # the pane's calendar is always in view
-        people = self._stack.currentWidget() is self.people_view
+        people = current is self.people_view
         self._side_pages.setCurrentIndex(1 if people else 0)  # on People, the column lists the people
         self._side.setMaximumWidth(_NO_LIMIT if narrow else SIDEBAR_MAX)
         self._side.setVisible((not narrow or self._show_side) and not focused)
@@ -1005,6 +1010,12 @@ class MainWindow(QMainWindow):
         elif self._focus:
             self._set_focus(False)  # Focus is for a meeting: any other page has the meetings list beside it
         self._show_side = False
+        if view is self.transcript_view and self._stack.currentWidget() is not view:
+            # The transcript is the costly page to lay out: the columns it gives up go first, so that it is laid out
+            # once, at the width it keeps, and not first squeezed beside the calendar (another layout, and its lines
+            # fitted again).
+            self._apply_layout(view)
+            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
         self._stack.setCurrentWidget(view)
         self._apply_layout()
 
