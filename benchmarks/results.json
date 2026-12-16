@@ -27052,6 +27052,190 @@
    "notes": [
     "Kept: the punctuation model's sentence ends (F1 0.43-0.52 -> 0.70-0.72 on the call and board room, 0.67 -> 0.56 on the real recording, which one person reads and was already punctuated), for 2-4% of a core; word errors unchanged. Not kept: its commas and capitals; the January checkpoint (better punctuation on the board room, but 6.6-6.9% word errors there against 4.1%)."
    ]
+  },
+  {
+   "id": "2026-12-16-live-notes-with-full-stops-safer-restarts-and-the-busy-note-pr-161-in-real-time",
+   "when": "2026-12-16T01:12:09+00:00",
+   "kind": "live-lag",
+   "name": "Live notes with full stops, safer restarts and the busy note (PR #161) in real time",
+   "solution": "streaming-live-notes",
+   "recording": "02-board-room, 01-teams-call, 03-board-room-5min",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "5654911",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "lag_words.py, real time, draft read every 0.2 s, branch live-notes-followup (before merging the standby worker); rebased-stopfast is the same night's run of the code without these changes. The 5-minute meeting was played twice: the first run fell while other programs kept 9-12 of the 12 cores busy.",
+   "results": {
+    "rebased-stopfast": {
+     "02-board-room": {
+      "turn_shown_after_s_median_p90_max": [
+       0.3,
+       0.8,
+       11.4
+      ],
+      "turn_named_after_s_median_p90_max": [
+       29.5,
+       46.7,
+       48.7
+      ],
+      "first_words_shown_at_s": 6.5,
+      "worker_cpu_cores": 1.494,
+      "worker_peak_memory_mb": 4525,
+      "stop_to_done_s": 7.79,
+      "wer_percent": 3.79,
+      "wrong_speaker_percent": 0.0,
+      "cores_busy_before": 1.3
+     },
+     "01-teams-call": {
+      "turn_shown_after_s_median_p90_max": [
+       0.7,
+       2.2,
+       2.8
+      ],
+      "turn_named_after_s_median_p90_max": [
+       11.1,
+       28.9,
+       31.8
+      ],
+      "first_words_shown_at_s": 7.3,
+      "worker_cpu_cores": 2.591,
+      "worker_peak_memory_mb": 4592,
+      "stop_to_done_s": 2.92,
+      "wer_percent": 3.95,
+      "wrong_speaker_percent": 0.0,
+      "cores_busy_before": 1.4
+     },
+     "03-board-room-5min": {
+      "turn_shown_after_s_median_p90_max": [
+       0.5,
+       2.8,
+       6.5
+      ],
+      "turn_named_after_s_median_p90_max": [
+       26.9,
+       34.7,
+       41.2
+      ],
+      "first_words_shown_at_s": 7.5,
+      "worker_cpu_cores": 1.647,
+      "worker_peak_memory_mb": 5073,
+      "stop_to_done_s": 4.96,
+      "wer_percent": 2.25,
+      "wrong_speaker_percent": 6.93,
+      "cores_busy_before": 0.4
+     },
+     "03-board-room-30min": {
+      "turn_shown_after_s_median_p90_max": [
+       0.5,
+       1.5,
+       23.8
+      ],
+      "turn_named_after_s_median_p90_max": [
+       25.0,
+       33.1,
+       45.0
+      ],
+      "first_words_shown_at_s": 7.5,
+      "worker_cpu_cores": 1.645,
+      "worker_peak_memory_mb": 5618,
+      "stop_to_done_s": 6.82,
+      "wer_percent": 2.55,
+      "wrong_speaker_percent": 0.34,
+      "cores_busy_before": 1.6
+     }
+    },
+    "followup-quiet": {
+     "02-board-room": {
+      "turn_shown_after_s_median_p90_max": [
+       0.5,
+       2.2,
+       3.8
+      ],
+      "turn_named_after_s_median_p90_max": [
+       23.7,
+       32.7,
+       32.7
+      ],
+      "first_words_shown_at_s": 7.3,
+      "worker_cpu_cores": 1.581,
+      "worker_peak_memory_mb": 4625,
+      "stop_to_done_s": 8.24,
+      "wer_percent": 3.79,
+      "wrong_speaker_percent": 0.0,
+      "cores_busy_before": 1.6
+     },
+     "01-teams-call": {
+      "turn_shown_after_s_median_p90_max": [
+       0.6,
+       1.3,
+       12.6
+      ],
+      "turn_named_after_s_median_p90_max": [
+       12.2,
+       33.6,
+       45.3
+      ],
+      "first_words_shown_at_s": 7.1,
+      "worker_cpu_cores": 2.65,
+      "worker_peak_memory_mb": 4662,
+      "stop_to_done_s": 3.47,
+      "wer_percent": 3.95,
+      "wrong_speaker_percent": 0.0,
+      "cores_busy_before": 5.2
+     },
+     "03-board-room-5min": {
+      "turn_shown_after_s_median_p90_max": [
+       5.5,
+       35.6,
+       48.1
+      ],
+      "turn_named_after_s_median_p90_max": [
+       35.3,
+       47.2,
+       49.9
+      ],
+      "first_words_shown_at_s": 8.1,
+      "worker_cpu_cores": 1.778,
+      "worker_peak_memory_mb": 5077,
+      "stop_to_done_s": 6.49,
+      "wer_percent": 2.25,
+      "wrong_speaker_percent": 6.93,
+      "cores_busy_before": 1.9
+     }
+    },
+    "followup-quiet-2": {
+     "03-board-room-5min": {
+      "turn_shown_after_s_median_p90_max": [
+       0.6,
+       2.8,
+       37.8
+      ],
+      "turn_named_after_s_median_p90_max": [
+       28.0,
+       37.8,
+       51.4
+      ],
+      "first_words_shown_at_s": 10.7,
+      "worker_cpu_cores": 1.685,
+      "worker_peak_memory_mb": 5142,
+      "stop_to_done_s": 4.6,
+      "wer_percent": 2.25,
+      "wrong_speaker_percent": 6.93,
+      "cores_busy_before": 4.2
+     }
+    }
+   },
+   "notes": [
+    "Turns shown 0.5/0.6 s after they end on the board room and call (p90 2.2/1.3 s; before 0.3/0.7 s, p90 0.8/2.2 s), first words 7.1-7.3 s, worker 1.58/2.65 cores, wait after Stop 8.2/3.5 s; transcripts and speakers identical. 5-minute meeting: first run 5.5 s (p90 35.6 s) with speaker numbers late too (35 s), under the other load; repeat 0.6 s (p90 2.8 s, one turn at 37.8 s), speaker numbers 28 s, 1.69 cores, wait 4.6 s: as before the change."
+   ]
   }
  ]
 }
