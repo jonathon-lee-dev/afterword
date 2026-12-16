@@ -310,7 +310,7 @@ class MeetingCalendar(QCalendarWidget):
         if chosen:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(theme.colour("accent_soft"))
-            painter.drawRoundedRect(cell, 6, 6)
+            painter.drawRoundedRect(cell, 4, 4)
         if is_today:
             size = min(cell.width(), cell.height()) - 2
             painter.setPen(Qt.PenStyle.NoPen)
@@ -493,7 +493,8 @@ class DatePopup(QFrame):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent, Qt.WindowType.Popup)
         # A see-through window round a panel with rounded corners and a soft shadow, as the drop-downs' lists are.
-        theme.shadowed(self, radius=10)  # the panel's corner, as QFrame#date_popup in the stylesheet
+        theme.shadowed(self, radius=8)  # the panel's corner, as QFrame#date_popup in the stylesheet
+        self._button: QWidget | None = None  # the button it opened under
         self.setObjectName("date_popup_window")
         panel = QFrame()
         panel.setObjectName("date_popup")
@@ -511,9 +512,18 @@ class DatePopup(QFrame):
         self.hide()
         self.picked.emit(chosen)
 
+    def mousePressEvent(self, event) -> None:
+        # A click on the calendar button while open closes the picker, and only that: Qt would otherwise
+        # pass the click on to the button, which would open it again at once.
+        button = self._button
+        if button is not None and button.rect().contains(button.mapFromGlobal(event.globalPosition().toPoint())):
+            self.setAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)
+        super().mousePressEvent(event)
+
     def open_under(self, button: QWidget, days: set[date], shown: DateRange | None) -> None:
         """Open below `button`, lined up with its right edge and kept on the screen. The panel is placed;
         the window round it is SHADOW larger on every side, room for the shadow, which may run off the screen."""
+        self._button = button
         self.calendar.restyle()
         self.picker.show_days(days, shown)
         self.adjustSize()

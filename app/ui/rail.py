@@ -17,7 +17,7 @@ COMPACT_WIDTH = 52  # a narrow window: the pictures alone, the words in the tool
 _QSS = Template("""
 QFrame#rail { background: $panel; border: 0; border-right: 1px solid $line; }
 QToolButton[rail="true"] {
-    background: transparent; color: $ink_2; border: 0; border-radius: 8px; padding: 6px 2px;
+    background: transparent; color: $ink_2; border: 0; border-radius: 4px; padding: 6px 2px;
     font-size: 8.25pt; font-weight: 500;
 }
 QToolButton[rail="true"]:hover { background: $raised; }

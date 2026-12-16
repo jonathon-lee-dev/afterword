@@ -47,7 +47,7 @@ uv run python -m app.main                       # start the app
 uv run python scripts/run_tests.py              # run the tests, several files at once (two or three minutes)
 ```
 
-The two typefaces the app is set in, Inter and JetBrains Mono, are in `app/assets/fonts` and are loaded from there, so nothing needs installing on the computer.
+The app is set in Windows' own typeface, Segoe UI Variable (Segoe UI on Windows 10), as Outlook and Teams are. Where Segoe UI is not installed (Mac, Linux) it uses Inter, which is in `app/assets/fonts` and loaded from there, so nothing needs installing on the computer.
 
 The speaker-separation model ([pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1)) is gated on Hugging Face. Accept its terms on the model page, then sign in with `hf auth login` or set `HF_TOKEN` before running `setup_models.py`. People installing from the packaged zip do not need an account, because the zip includes that model.
 

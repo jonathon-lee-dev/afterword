@@ -427,7 +427,7 @@ class _MeetingDelegate(QStyledItemDelegate):
             shade.setAlphaF(0.1)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(shade)
-            painter.drawRoundedRect(area, 6, 6)
+            painter.drawRoundedRect(area, 4, 4)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(theme.colour("ink" if active else "muted"))
         centre = area.center()
@@ -681,13 +681,15 @@ class MainWindow(QMainWindow):
         self._shown_dates.hide()
         # Says that the boxes under the calendar leave meetings out, even while the calendar's column is
         # hidden; clicking it shows them all again.
-        self._filtered = QPushButton("Filtered · Show all   ×")
+        self._filtered = QPushButton("Filtered · Show all")
         self._filtered.setProperty("kind", "accent")
         self._filtered.setProperty("small", "true")
         self._filtered.setAccessibleName("Some meetings are hidden by the boxes under the calendar. Show all")
         self._filtered.setToolTip("Show every kind of meeting again, not only some")
         self._filtered.clicked.connect(self._clear_filters)
         self._filtered.hide()
+        for chip in (self._shown_dates, self._filtered):
+            chip.setLayoutDirection(Qt.LayoutDirection.RightToLeft)  # the close icon (_refresh_icons) after the words
         # Beside it, as in Outlook: how many meetings the list holds, and a step to today, earlier or later.
         self._count = QLabel()
         self._count.setProperty("role", "small")
@@ -931,6 +933,8 @@ class MainWindow(QMainWindow):
         self._dates.setIcon(theme.icon("calendar", "accent_ink" if self._dates_shown else "ink_2"))
         self._earlier.setIcon(theme.icon("back", "ink_2"))
         self._later.setIcon(theme.icon("next", "ink_2"))
+        for chip in (self._shown_dates, self._filtered):  # a drawn cross at the end, not a typed "×"
+            chip.setIcon(theme.icon("close", "accent_ink", size=12))
 
     # Fitting the window
 
@@ -1192,7 +1196,7 @@ class MainWindow(QMainWindow):
         self._count.setText(counted)
         if self._dates_shown is not None:
             words = meeting_list.range_words(self._dates_shown)
-            self._shown_dates.setText(f"{meeting_list.short_range(self._dates_shown, now)} · {matching} ×")
+            self._shown_dates.setText(f"{meeting_list.short_range(self._dates_shown, now)} · {matching}")
             self._shown_dates.setAccessibleName(f"Showing {words}, {counted}. Show every meeting")
         # The steps say what they lead to; nothing is recorded later than today, so "later" stops there.
         span = meeting_list.span_of(self._dates_shown)

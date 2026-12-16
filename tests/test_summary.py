@@ -463,7 +463,7 @@ def test_settings_test_the_key_and_load_models_in_the_background(qapp, db, data,
 
 def test_settings_section_is_present(qapp, db):
     dialog = SettingsDialog(db)
-    assert any(label.text() == "AI SUMMARIES AND CORRECTIONS (OPTIONAL)" for label in dialog.findChildren(QLabel))
+    assert any(label.text() == "AI summaries and corrections (optional)" for label in dialog.findChildren(QLabel))
 
 
 # ---------------------------------------------------------------- the prompt editor and the summary

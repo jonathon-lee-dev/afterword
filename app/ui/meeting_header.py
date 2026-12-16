@@ -30,7 +30,7 @@ PERSON = 30  # a speaker's badge in the heading
 
 _QSS = Template("""
 QFrame#meeting_header { background: $bg; border: 0; }
-QFrame#meeting_card { background: $panel; border: 1px solid $line; border-radius: 12px; }
+QFrame#meeting_card { background: $panel; border: 1px solid $line; border-radius: 8px; }
 QFrame#meeting_rule { background: $line_soft; border: 0; }
 QLabel#meeting_title { font-size: 15pt; font-weight: 600; }
 QLabel#meeting_badge { background: $accent_soft; border-radius: 14px; }

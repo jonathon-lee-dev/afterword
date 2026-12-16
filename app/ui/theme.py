@@ -22,8 +22,13 @@ from . import title_bar
 THEME_SETTING = "theme"
 DARK, LIGHT = "dark", "light"
 SYSTEM = "system"  # stored in THEME_SETTING: the look follows Windows' own setting, as it does until one is picked
-FONT_FAMILY = "Inter"  # the files are in app/assets/fonts, under the SIL Open Font License
-MONO_FAMILY = "JetBrains Mono"  # likewise; for the clock and the times
+# Windows' own typeface, as in Outlook and Teams: Segoe UI Variable on Windows 11, Segoe UI on Windows 10.
+# Its licence does not let it be bundled, so where neither is installed (Mac, Linux) the app uses Inter,
+# whose files are in app/assets/fonts under the SIL Open Font License. One typeface for every page:
+# widgets take it from the application's font, and the few that pick a family ask font_family().
+# "Segoe UI Variable", not "Segoe UI Variable Text": Qt finds only Regular and Bold under the latter,
+# so its semibold headings came out bold.
+FONT_FAMILIES = ("Segoe UI Variable", "Segoe UI", "Inter")
 FONT_POINTS = 9.75  # 13 pixels on a screen at normal scaling
 
 THEMES: dict[str, dict[str, str]] = {
@@ -82,10 +87,10 @@ AVATAR_COLOURS = {
 }
 
 # Two surfaces: the page ($bg) holds the content, and the bars and side panels ($panel) sit around it.
-# Every control is 34 pixels high with an 8 pixel corner and a 1 pixel $line border.
+# Every control is 34 pixels high with a 4 pixel corner and a 1 pixel border, as in Windows 11.
 _QSS = Template("""
 QMainWindow, QDialog { background: $bg; }
-QToolTip { background: $raised; color: $ink; border: 1px solid $line; border-radius: 6px; padding: 5px 8px; }
+QToolTip { background: $raised; color: $ink; border: 1px solid $line; border-radius: 4px; padding: 5px 8px; }
 QSplitter::handle { background: $line; }
 QScrollArea { background: transparent; border: 0; }
 QScrollArea > QWidget > QWidget { background: transparent; }
@@ -95,13 +100,13 @@ QFrame#bar { border: 0; border-bottom: 1px solid $line; }
 
 /* The transcript page, in the People page's look: white cards with round corners on the light blue page. */
 QSplitter#transcript_split::handle { background: transparent; }
-QFrame#transcript_card, QFrame#check_card { background: $panel; border: 1px solid $line; border-radius: 12px; }
+QFrame#transcript_card, QFrame#check_card { background: $panel; border: 1px solid $line; border-radius: 8px; }
 QFrame#transcript_card QFrame#bar { border: 0; }
-QFrame#flagbar { background: transparent; border: 0; border-radius: 10px; }
+QFrame#flagbar { background: transparent; border: 0; border-radius: 4px; }
 QFrame#flagbar[flagged="true"] { background: $notice_bg; }
 QFrame#flagbar[flagged="true"] QLabel { color: $unsure_ink; }
-QScrollArea#naming QFrame#card { background: $panel; border-radius: 12px; }
-QFrame#check_item { background: $panel; border: 1px solid $line_soft; border-radius: 8px; }
+QScrollArea#naming QFrame#card { background: $panel; border-radius: 8px; }
+QFrame#check_item { background: $panel; border: 1px solid $line_soft; border-radius: 4px; }
 QFrame#check_item:hover { border-color: $line; }
 QFrame#check_item[selected="true"] { background: $accent_soft; border-color: $accent_line; }
 QLabel[role="count"] { background: $unsure_bg; color: $unsure_ink; border-radius: 9px; padding: 1px 8px; font-size: 9pt; font-weight: 600; }
@@ -119,7 +124,7 @@ QFrame#rule { background: $line; border: 0; }
 QLabel#summary { color: $muted; font-size: 9pt; padding: 10px 16px; border-top: 1px solid $line; }
 QLabel[role="appname"] { font-size: 11.25pt; font-weight: 700; }
 QLabel[role="title"] { font-size: 12pt; font-weight: 700; }
-QLabel[role="caption"] { color: $muted; font-size: 8.25pt; font-weight: 600; }
+QLabel[role="caption"] { color: $ink; font-weight: 600; }  /* a small heading, in sentence case as in Outlook */
 QLabel[role="strong"] { font-weight: 600; }
 QLabel[role="field"] { color: $muted; font-weight: 600; }
 QLabel[role="muted"] { color: $muted; }
@@ -127,11 +132,12 @@ QLabel[role="small"] { color: $muted; font-size: 9pt; }
 QLabel[role="warn"] { color: $cross_ink; font-size: 9pt; }
 QLabel[role="ok"] { color: $ok_ink; font-size: 9pt; }
 
+/* As Windows 11 draws a button: a 4 pixel corner and a faint edge, a shade darker along the bottom. */
 QPushButton {
-    background: $raised; color: $ink; border: 1px solid $line; border-radius: 6px;
+    background: $raised; color: $ink; border: 1px solid $line_soft; border-bottom-color: $line; border-radius: 4px;
     padding: 7px 10px; min-height: 18px; font-weight: 500;
 }
-QPushButton:hover { border-color: $muted; }
+QPushButton:hover { border-color: $line; border-bottom-color: $faint; }
 QPushButton:pressed { background: $line; }
 QPushButton:focus { border-color: $accent; }
 QPushButton:disabled { color: $faint; }
@@ -174,13 +180,20 @@ QPushButton[seg="right"] { border-top-left-radius: 0; border-bottom-left-radius:
 QPushButton[seg="top"] { border-bottom-left-radius: 0; border-bottom-right-radius: 0; text-align: left; }
 QPushButton[seg="bottom"] { border-top-left-radius: 0; border-top-right-radius: 0; border-top: 0; text-align: left; }
 
+/* Text boxes as in Windows 11: a faint edge with a darker line along the bottom, which turns into a blue
+   line 2 pixels deep while you type. One pixel less padding under it then, so the words do not move.
+   A drop-down is edged like a button, and goes blue all round while it has the focus. */
 QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QDoubleSpinBox {
-    background: $field; color: $ink; border: 1px solid $line; border-radius: 6px;
+    background: $field; color: $ink; border: 1px solid $line_soft; border-bottom-color: $faint; border-radius: 4px;
     selection-background-color: $accent; selection-color: $on_accent;
 }
+QComboBox { border-bottom-color: $line; }
 QLineEdit, QComboBox, QDoubleSpinBox { padding: 7px 10px; min-height: 18px; }
 QPlainTextEdit, QTextEdit { padding: 6px 8px; }
-QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus, QComboBox:on, QDoubleSpinBox:focus { border-color: $accent; }
+QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QDoubleSpinBox:focus { border-bottom: 2px solid $accent; }
+QLineEdit:focus, QDoubleSpinBox:focus { padding-bottom: 6px; }
+QPlainTextEdit:focus, QTextEdit:focus { padding-bottom: 5px; }
+QComboBox:focus, QComboBox:on { border-color: $accent; }
 QComboBox:disabled, QLineEdit:disabled, QDoubleSpinBox:disabled { color: $faint; background: $raised; }
 QComboBox QLineEdit { background: transparent; border: 0; padding: 0; min-height: 0; }
 QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 30px; border: 0; }
@@ -189,9 +202,9 @@ QComboBox::down-arrow { image: url($down); width: 12px; height: 12px; }
    item), and its items look like those in a meeting's menu. */
 QComboBox { combobox-popup: 0; }
 QComboBox QAbstractItemView {
-    background: $panel; color: $ink; border: 1px solid $line; border-radius: 6px; outline: 0; padding: 4px;
+    background: $panel; color: $ink; border: 1px solid $line; border-radius: 8px; outline: 0; padding: 4px;
 }
-QComboBox QAbstractItemView::item { padding: 6px 8px; border-radius: 5px; color: $ink; }
+QComboBox QAbstractItemView::item { padding: 6px 8px; border-radius: 4px; color: $ink; }
 QComboBox QAbstractItemView::item:selected, QComboBox QAbstractItemView::item:hover { background: $raised; color: $ink; }
 /* The window a list sits in is see-through (see_through), so only the list's rounded panel and its shadow show. */
 QComboBoxPrivateContainer { background: transparent; border: 0; }
@@ -215,11 +228,11 @@ QDoubleSpinBox::up-arrow, QSpinBox::up-arrow { image: url($up); width: 10px; hei
 QDoubleSpinBox::down-arrow, QSpinBox::down-arrow { image: url($down); width: 10px; height: 10px; }
 
 QCheckBox { spacing: 8px; }
-QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid $muted; border-radius: 5px; background: $field; }
+QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid $muted; border-radius: 4px; background: $field; }
 QCheckBox::indicator:checked { background: $accent; border-color: $accent; image: url($tick); }
 
 QFrame#sidebar QListWidget { background: transparent; border: 0; outline: 0; }
-QFrame#date_popup { background: $panel; border: 1px solid $line; border-radius: 10px; }
+QFrame#date_popup { background: $panel; border: 1px solid $line; border-radius: 8px; }
 QFrame#calendar_pane { background: $pane; border: 0; border-right: 1px solid $line_soft; }
 QCalendarWidget#meeting_calendar QWidget#qt_calendar_navigationbar { background: $panel; }
 QCalendarWidget#meeting_calendar[surface="pane"] QWidget#qt_calendar_navigationbar { background: $pane; }
@@ -243,14 +256,14 @@ QPushButton[sectionhead="true"] {
 QPushButton[sectionhead="true"]:hover { background: $raised; border-color: transparent; }
 QPushButton[sectionhead="true"]:focus { border-color: $accent; }
 QCalendarWidget#meeting_calendar QToolButton {
-    background: transparent; color: $ink; border: 0; border-radius: 6px; padding: 4px 6px; font-weight: 600;
+    background: transparent; color: $ink; border: 0; border-radius: 4px; padding: 4px 6px; font-weight: 600;
 }
 QCalendarWidget#meeting_calendar QToolButton:hover { background: $raised; }
 QCalendarWidget#meeting_calendar QToolButton::menu-indicator { image: none; width: 0; }
 QCalendarWidget#meeting_calendar QAbstractItemView {
     background: $panel; border: 0; outline: 0; selection-background-color: transparent; selection-color: $ink;
 }
-QCalendarWidget#meeting_calendar QSpinBox { background: $field; color: $ink; border: 1px solid $line; border-radius: 6px; padding: 2px 4px; }
+QCalendarWidget#meeting_calendar QSpinBox { background: $field; color: $ink; border: 1px solid $line; border-radius: 4px; padding: 2px 4px; }
 QTableWidget { background: $bg; border: 0; outline: 0; }
 QHeaderView { background: $bg; }
 QHeaderView::section {
@@ -281,14 +294,14 @@ QFrame#message_card { background: $bg; border: 1px solid $line_soft; border-radi
 QFrame#message_chip { background: $panel; border: 1px solid $line_soft; border-radius: 12px; }
 QFrame#message_chip QLabel { font-size: 9pt; }
 QListWidget#message_choices { background: transparent; border: 0; outline: 0; }
-QListWidget#message_choices::item { border: 1px solid $line_soft; border-radius: 8px; margin-bottom: 4px; color: $ink; }
+QListWidget#message_choices::item { border: 1px solid $line_soft; border-radius: 4px; margin-bottom: 4px; color: $ink; }
 QListWidget#message_choices::item:hover { border-color: $line; }
 QListWidget#message_choices::item:selected { background: $accent_soft; border-color: $accent_line; color: $ink; }
 QListWidget#settings_nav { background: $panel; border: 0; border-right: 1px solid $line; outline: 0; padding: 12px 8px; }
-QListWidget#settings_nav::item { color: $ink_2; padding: 8px 10px; margin-bottom: 2px; border: 0; border-radius: 6px; }
+QListWidget#settings_nav::item { color: $ink_2; padding: 8px 10px; margin-bottom: 2px; border: 0; border-radius: 4px; }
 QListWidget#settings_nav::item:hover { background: $raised; }
 QListWidget#settings_nav::item:selected { background: $accent_soft; color: $accent_ink; }
-QFrame#card QListWidget, QFrame#card QTableWidget { background: $field; border: 1px solid $line; border-radius: 6px; outline: 0; }
+QFrame#card QListWidget, QFrame#card QTableWidget { background: $field; border: 1px solid $line; border-radius: 4px; outline: 0; }
 QFrame#card QListWidget { padding: 4px; }
 QFrame#card QListWidget::item { padding: 6px 8px; border-radius: 4px; }
 QFrame#card QTableWidget::item { padding: 0 10px; border-bottom: 1px solid $line_soft; }
@@ -296,12 +309,15 @@ QFrame#card QListWidget::item:selected, QFrame#card QTableWidget::item:selected 
 QFrame#card QHeaderView, QFrame#card QHeaderView::section { background: $field; }
 QFrame#card QTableWidget QLineEdit { border: 1px solid $accent; border-radius: 0; padding: 0 9px; min-height: 0; }
 
-QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
-QScrollBar:horizontal { background: transparent; height: 10px; margin: 0; }
-QScrollBar::handle { background: $line; border-radius: 4px; margin: 1px; }
-QScrollBar::handle:vertical { min-height: 28px; }
-QScrollBar::handle:horizontal { min-width: 28px; }
-QScrollBar::handle:hover { background: $muted; }
+/* Thin scroll bars, as in Windows 11: a narrow handle that grows wider under the pointer. The bar keeps
+   its width, so the list beside it never moves; only the handle's margin changes. */
+QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
+QScrollBar:horizontal { background: transparent; height: 8px; margin: 0; }
+QScrollBar::handle { background: $faint; }
+QScrollBar::handle:vertical { min-height: 28px; margin: 2px 2px 2px 3px; border-radius: 1px; }
+QScrollBar::handle:horizontal { min-width: 28px; margin: 3px 2px 2px 2px; border-radius: 1px; }
+QScrollBar::handle:vertical:hover, QScrollBar::handle:vertical:pressed { margin: 1px; border-radius: 3px; background: $muted; }
+QScrollBar::handle:horizontal:hover, QScrollBar::handle:horizontal:pressed { margin: 1px; border-radius: 3px; background: $muted; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 """)
@@ -332,6 +348,7 @@ QFrame#flagbar[flagged="true"] { background: transparent; }
 _current = DARK
 _prepared = False
 _families: set[str] = set()  # the typefaces loaded from app/assets/fonts
+_family = FONT_FAMILIES[0]  # the one in use, settled when the app starts (_prepare)
 
 
 def current() -> str:
@@ -375,22 +392,16 @@ def chosen_look(setting: str | None) -> str:
     return setting if setting in (LIGHT, DARK) else system_theme()
 
 
+def font_family() -> str:
+    """The typeface the whole app is set in: the first of FONT_FAMILIES this computer has."""
+    return _family
+
+
 def mono(points: float, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
-    """The fixed-width typeface, for the clock and the times: digits of one width line up and do not jitter."""
-    font = QFont(QApplication.font())
-    if MONO_FAMILY in _families:
-        font.setFamily(MONO_FAMILY)
-    else:  # without the files: the app's own typeface, with its digits set to one width
-        font.setFeature(QFont.Tag("tnum"), 1)
+    """For the clock and the times: the app's own typeface with every digit one width, so they line up and do not jitter."""
+    font = tabular(QApplication.font())
     font.setPointSizeF(points)
     font.setWeight(weight)
-    return font
-
-
-def spaced_capitals(font: QFont) -> QFont:
-    """A font for small headings in capitals, which read better with a little air between the letters."""
-    font = QFont(font)
-    font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 106)
     return font
 
 
@@ -416,14 +427,19 @@ def _prepare(application: QApplication) -> None:
     # Fusion draws the same controls on Windows and Mac, coloured by the palette and the stylesheet.
     application.setStyle("Fusion")
     application.installEventFilter(_round_popups)
+    global _family
     for file in sorted(FONTS_DIR.glob("*.ttf")):
         _families.update(QFontDatabase.applicationFontFamilies(QFontDatabase.addApplicationFont(str(file))))
+    installed = set(QFontDatabase.families())
+    _family = next((family for family in FONT_FAMILIES if family in installed), _family)
     font = QFont(application.font())
-    if FONT_FAMILY in _families:  # without the files, the computer's own font is used
-        font.setFamily(FONT_FAMILY)
+    if _family in installed:  # with none of them, the computer's own font is used
+        font.setFamily(_family)
     font.setPointSizeF(FONT_POINTS)
-    # Draw the letters as designed, smoothed, not snapped to the pixel grid: snapping makes small text look uneven.
-    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    if _family in _families:
+        # Inter, from the app's files: drawn as designed, smoothed, not snapped to the pixel grid, where
+        # snapping makes small text look uneven. Segoe is made for Windows' own snapping, so it keeps it.
+        font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
     application.setFont(font)
 
@@ -527,7 +543,7 @@ def _paint_shadow(window: QWidget) -> None:
     rings = SHADOW - _SHADOW_DROP
     shade = QColor(0, 0, 0, max(1, _SHADOW_ALPHA.get(_current, 60) // rings))
     painter.setBrush(shade)
-    radius = window.property("panel_radius") or (8 if isinstance(window, QMenu) else 6)  # the panel's own corner
+    radius = window.property("panel_radius") or 8  # the panel's own corner: a menu's and a drop-down list's
     panel = QRectF(_panel(window)).translated(0, _SHADOW_DROP)
     for spread in range(rings, 0, -1):
         painter.drawRoundedRect(panel.adjusted(-spread, -spread, spread, spread), radius + spread, radius + spread)
@@ -544,10 +560,18 @@ class _PopupShadow(QObject):
             _paint_shadow(watched)
         elif kind == QEvent.Type.Show:
             self._place(watched)
-        elif kind == QEvent.Type.MouseButtonPress and not _panel(watched).contains(event.position().toPoint()):
+        elif kind == QEvent.Type.MouseButtonPress and self._in_shadow(watched, event.position().toPoint()):
+            watched.setAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)  # the shadow may lie over the box it opened from
             watched.close()
             return True
         return False
+
+    @staticmethod
+    def _in_shadow(window: QWidget, point: QPoint) -> bool:
+        """A click in the window but outside its panel. A click outside the window is left to Qt, which
+        closes the popup without passing the click on when it lands on the drop-down's own box (or the
+        button a menu opened from): a click on an open drop-down closes it, not closes and reopens it."""
+        return window.rect().contains(point) and not _panel(window).contains(point)
 
     @staticmethod
     def _place(window: QWidget) -> None:
@@ -624,6 +648,8 @@ def _draw(name: str, colour_name: str, size: int, scale: int = 3) -> QPixmap:
         lines(2, 5, 8, 5, 12, 5, 14, 5, 2, 11, 4, 11, 8, 11, 14, 11)
         painter.drawEllipse(QPointF(10, 5), 1.8, 1.8)
         painter.drawEllipse(QPointF(6, 11), 1.8, 1.8)
+    elif name == "close":  # a cross, as Windows' Dismiss: clears a filter
+        lines(4, 4, 12, 12, 12, 4, 4, 12)
     elif name == "back":
         lines(10, 3, 5, 8, 5, 8, 10, 13)
     elif name == "next":

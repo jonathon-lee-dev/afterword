@@ -963,9 +963,8 @@ class TranscriptView(QWidget):
         left_layout.addWidget(self._table, 1)
         left_layout.addWidget(self._summary)
 
-        caption = QLabel("WHO IS WHO")
+        caption = QLabel("Who is who")
         caption.setProperty("role", "caption")
-        caption.setFont(theme.spaced_capitals(caption.font()))
         self._naming = QVBoxLayout()
         self._naming.setSpacing(10)
         naming_box = QWidget()

@@ -108,15 +108,57 @@ def test_a_click_in_a_popups_shadow_closes_it(look):
     box.close()
 
 
+def test_a_click_on_an_open_drop_downs_box_closes_it_without_opening_it_again(look):
+    # Qt closes the list and, as the click is on the box it opened from, marks the click not to be passed
+    # on; were the click passed on, the box would open its list again at once, a glitchy flicker.
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+
+    box = theme.DropDown()
+    box.addItems(["Standard", "Fast"])
+    box.resize(300, 34)
+    box.show()
+    for x in (box.width() - 12, box.width() // 2):  # the arrow, and the middle of the box
+        box.showPopup()
+        window = box.view().window()
+        point = window.mapFromGlobal(box.mapToGlobal(QPoint(x, box.height() // 2)))
+        QTest.mousePress(window.windowHandle(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
+        assert not window.isVisible()
+        assert window.testAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)
+    box.close()
+
+
+def test_a_click_on_the_calendar_button_closes_the_open_date_picker_without_reopening_it(look):
+    from datetime import date
+
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QPushButton
+
+    from app.ui.meeting_list import DatePopup
+
+    button = QPushButton("Calendar")
+    button.resize(120, 34)
+    button.show()
+    popup = DatePopup()
+    popup.open_under(button, {date(2026, 12, 1)}, None)
+    point = popup.mapFromGlobal(button.mapToGlobal(QPoint(20, 8)))  # clear of the shadow's reach
+    assert not popup.rect().contains(point)
+    QTest.mousePress(popup.windowHandle(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
+    assert not popup.isVisible()
+    assert popup.testAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)
+    button.close()
+
+
 def test_a_text_browser_has_the_same_rounded_box_as_a_text_box(look):
-    # The live notes, the draft and the summary: one 1 pixel $line border with a round corner, not
-    # Fusion's square sunken frame.
+    # The live notes, the draft and the summary: a text box's edge with a round corner, as Windows 11
+    # draws it (faint, a darker line along the bottom), not Fusion's square sunken frame.
     browser, field = QTextBrowser(), QLineEdit()
     for widget in (browser, field):
         widget.resize(200, 80)
         widget.ensurePolished()
     shot, field_shot = browser.grab().toImage(), field.grab().toImage()
-    line = theme.THEMES[look]["line"].upper()
-    assert shot.pixelColor(100, 0).name().upper() == line  # the top edge
+    assert shot.pixelColor(100, 0).name().upper() == theme.THEMES[look]["line_soft"].upper()  # the top edge
+    assert shot.pixelColor(100, 79).name().upper() == theme.THEMES[look]["faint"].upper()  # the bottom edge
     assert shot.pixelColor(0, 0) == field_shot.pixelColor(0, 0)  # the corner, as a text box's
     assert shot.pixelColor(100, 40) == field_shot.pixelColor(100, 40)  # the inside, the field colour

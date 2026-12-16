@@ -239,7 +239,7 @@ def test_searching_and_picking_dates_cut_the_list_down(window, tmp_path):
 
     window.show_dates((date(2026, 11, 20), date(2026, 11, 20)))
     assert _rows(window) == ["# November 2026 (1)", "Fri 20 Nov | 10:00 | Board room"]
-    assert not window._shown_dates.isHidden() and window._shown_dates.text() == "Fri 20 Nov · 1 ×"
+    assert not window._shown_dates.isHidden() and window._shown_dates.text() == "Fri 20 Nov · 1"
     assert window._shown_dates.accessibleName() == "Showing Fri 20 Nov 2026, 1 meeting. Show every meeting"
     assert window._count.isHidden()
     window._shown_dates.click()
@@ -257,14 +257,14 @@ def test_today_and_the_arrows_step_through_the_weeks(window, tmp_path):
     assert window._earlier.toolTip() == window._later.toolTip() == "This week"
 
     window._earlier.click()  # no dates picked yet: this week first
-    assert window._dates_shown == meeting_list.week_of(TODAY) and window._shown_dates.text() == "14 – 20 Dec · 1 ×"
+    assert window._dates_shown == meeting_list.week_of(TODAY) and window._shown_dates.text() == "14 – 20 Dec · 1"
     assert not window._later.isEnabled()  # nothing is recorded after today
     assert window._earlier.accessibleName() == "The week before"
     window._earlier.click()
-    assert window._shown_dates.text() == "7 – 13 Dec · 3 ×" and window._later.isEnabled()
+    assert window._shown_dates.text() == "7 – 13 Dec · 3" and window._later.isEnabled()
     assert _rows(window)[0] == "# Last week (3)"
     window._earlier.click()
-    assert window._shown_dates.text() == "30 Nov – 6 Dec · 0 ×" and not window._no_match.isHidden()
+    assert window._shown_dates.text() == "30 Nov – 6 Dec · 0" and not window._no_match.isHidden()
     window._later.click()
     window._later.click()
     assert window._dates_shown == meeting_list.week_of(TODAY)
@@ -273,11 +273,11 @@ def test_today_and_the_arrows_step_through_the_weeks(window, tmp_path):
     window.show_dates((date(2026, 11, 20),) * 2)
     assert window._today.toolTip() == "Show today" and window._earlier.toolTip() == "The day before"
     window._today.click()
-    assert window._dates_shown == (TODAY, TODAY) and window._shown_dates.text() == "Mon 14 Dec · 1 ×"
+    assert window._dates_shown == (TODAY, TODAY) and window._shown_dates.text() == "Mon 14 Dec · 1"
     window.show_dates(meeting_list.month_of(2026, 11))
-    assert window._shown_dates.text() == "November · 1 ×" and window._later.toolTip() == "The month after"
+    assert window._shown_dates.text() == "November · 1" and window._later.toolTip() == "The month after"
     window._today.click()
-    assert window._dates_shown == meeting_list.month_of(2026, 12) and window._shown_dates.text() == "December · 4 ×"
+    assert window._dates_shown == meeting_list.month_of(2026, 12) and window._shown_dates.text() == "December · 4"
     # A search counts too.
     window._show_all_dates()
     window._search.setText("nobody")

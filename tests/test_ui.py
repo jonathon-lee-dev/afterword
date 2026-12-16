@@ -1706,11 +1706,20 @@ def test_a_doubted_line_carries_its_own_answers(window, tmp_path):
     assert view._table.cellWidget(2, TEXT) is None  # answered, so the buttons are gone
 
 
-def test_the_app_is_set_in_its_own_typeface(window, qapp):
-    assert qapp.font().family() == theme.FONT_FAMILY  # loaded from app/assets/fonts, not installed on the computer
-    assert theme.mono(9).family() == theme.MONO_FAMILY  # fixed-width, for the clock and the times
-    clock = window.record_view._clock.font()  # the record page's timer: the display face, its digits one width
-    assert clock.family() != theme.MONO_FAMILY and clock.isFeatureSet(QFont.Tag("tnum"))
+def test_the_whole_app_is_set_in_one_typeface(window, qapp):
+    from PySide6.QtGui import QFontDatabase
+
+    installed = set(QFontDatabase.families())
+    # Windows' own Segoe UI where it is installed, as in Outlook and Teams; Inter, from app/assets/fonts, where not.
+    assert theme.font_family() == next(family for family in theme.FONT_FAMILIES if family in installed)
+    assert qapp.font().family() == theme.font_family()
+    times = theme.mono(9)  # the clock and the times: the same typeface, its digits one width
+    assert times.family() == theme.font_family() and times.isFeatureSet(QFont.Tag("tnum"))
+    clock = window.record_view._clock.font()  # the record page's timer
+    assert clock.family() == theme.font_family() and clock.isFeatureSet(QFont.Tag("tnum"))
+    # No page sets a typeface of its own: every widget shows the app's.
+    for widget in qapp.allWidgets():
+        assert widget.font().family() == theme.font_family(), type(widget).__name__
 
 
 def test_the_look_is_picked_in_settings_shown_at_once_and_kept_with_save(window, qapp, monkeypatch):
@@ -2009,7 +2018,7 @@ def test_people_opens_the_people_page_with_a_voice_named_in_a_transcript(window,
 
     # Settings no longer lists the voices, and renaming the owner there shows on the page.
     settings = SettingsDialog(window.db)  # kept, so its labels last while they are read
-    assert not any(label.text() == "SAVED VOICES" for label in settings.findChildren(QLabel))
+    assert not any(label.text().casefold() == "saved voices" for label in settings.findChildren(QLabel))
 
     def rename_owner(dialog):  # stands in for the user typing a new name and clicking Save
         dialog._owner.setText("Alexandra")
