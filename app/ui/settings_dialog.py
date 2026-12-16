@@ -1,6 +1,6 @@
 """Settings, on six pages chosen from a list down the left: General (the owner's name, starting at login,
 installing a newer version from its zip file), Recording (Teams meeting detection, processing during the
-meeting), Names and vocabulary (the vocabulary list, the naming thresholds), Processing server (making
+meeting, how long recordings are kept), Names and vocabulary (the vocabulary list, the naming thresholds), Processing server (making
 transcripts on the organisation's server), Microsoft 365 (the calendar, Teams transcripts) and the AI service
 for summaries and corrections. The saved voices are on the People page."""
 
@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import __version__, ai, autostart, corrections, library_meetings, library_sync, remote, summary, updates
+from app import __version__, ai, autostart, corrections, keep_recordings, library_meetings, library_sync, remote, summary, updates
 from app.capture import teams
 from app import graph_calendar
 from app.capture.live_feed import LIVE_SETTING
@@ -185,12 +185,34 @@ _NO = QMessageBox.StandardButton.No
 # match_people uses: the match the best person must reach (how alike two voiceprints are, from 0 to 1) and
 # how far ahead of the next person. Normal is the app's own default. Stricter asks for a closer match and a
 # clearer lead, so fewer voices are named and fewer wrongly; Looser the other way.
+# OpenAI's two tiers (ai.OPENAI_TIER_SETTING), with what each costs in time and money. The figures are from one
+# 30-minute meeting on gpt-6.1-terra, three rounds, 16 Dec 2026 (benchmarks/README.md): the word check and then
+# the summary took 25 s + 29 s on the standard tier and 9 s + 10 s on the fast one, for 2.9 and 5.8 US cents.
+SPEED_CHOICES = (
+    ("Standard: about 55 seconds and 3 US cents", ""),
+    ("Fast: about 20 seconds and 6 US cents (3 times quicker, twice the price)", ai.OPENAI_FAST),
+)
+SPEED_NOTE = (
+    "The time and cost of the word check and the summary together, for a 30-minute meeting on gpt-6.1-terra "
+    "(tested in December 2026, at OpenAI's prices then; the wait varies from day to day). Fast asks OpenAI for "
+    "its fast tier: the same model, and the summaries were as good in the test. A model with no fast tier "
+    "answers at the standard speed and price."
+)
+
 NAMING_QUESTION = "How sure must Afterword be before naming a voice by itself?"
 NAMING_CHOICES = (
     ("Stricter: name fewer voices, and fewer wrongly", 0.8, 0.2),
     ("Normal", MATCH_THRESHOLD, MATCH_MARGIN),
     ("Looser: name more voices, and more wrongly", 0.6, 0.1),
 )
+
+
+KEEP_QUESTION = "How long should this computer keep each meeting's recording?"
+
+
+def size_words(size: int) -> str:
+    """A number of bytes as a person says it: 0 MB, 12 MB, 1.4 GB."""
+    return f"{size / 1024**3:.1f} GB" if size >= 1024**3 else f"{max(1, round(size / 1024**2)) if size else 0} MB"
 
 
 def naming_thresholds(db: Database) -> tuple[float, float]:
@@ -346,6 +368,30 @@ class SettingsDialog(QDialog):
             ),
         )
 
+        # How long recordings are kept on this computer (app/keep_recordings.py): for good unless a time is chosen
+        self._keep = theme.DropDown()
+        self._keep.setAccessibleName(KEEP_QUESTION)
+        for number, label, _ in keep_recordings.CHOICES:
+            self._keep.addItem(label, number)
+        kept = keep_recordings.days(db)
+        if self._keep.findData(kept) < 0:  # set some other way: kept as it is unless another is chosen
+            self._keep.addItem(f"For {keep_recordings.described(kept)}", kept)
+        self._keep.setCurrentIndex(self._keep.findData(kept))
+        keep_question = QLabel(KEEP_QUESTION)
+        keep_question.setWordWrap(True)
+        keep_section = self._section(
+            "Keeping recordings",
+            keep_question,
+            self._keep,
+            self._note(
+                "After that time a meeting's recording is deleted from this computer. Its transcript, its summary "
+                "and the voices saved from it are kept, but it can no longer be played or processed again here. A "
+                "meeting being recorded, processed or open keeps its recording until it is done, and a shared "
+                "meeting keeps it until the processing server has it. If the server still keeps a recording, "
+                "opening the meeting fetches it again."
+            ),
+        )
+
         # The AI service, for summaries and word corrections (app/ai.py): off until switched on
         self._ai_worker: _AIWorker | None = None
         self._checked_model = ""  # the model the key was last tested with
@@ -380,6 +426,19 @@ class SettingsDialog(QDialog):
         self._service_form.addRow("Service", self._service)
         self._service_form.addRow("Web address", self._address)
         self._service_form.addRow("Model", model_row)
+        # Speed: OpenAI's standard or fast tier, with what each costs. Shown for OpenAI only (_show_service).
+        self._speed = theme.DropDown()
+        self._speed.setAccessibleName("Speed")
+        for label, tier in SPEED_CHOICES:
+            self._speed.addItem(label, tier)
+        self._speed.setCurrentIndex(self._speed.findData(ai.openai_tier(db)))
+        speed = QWidget()
+        speed_box = QVBoxLayout(speed)
+        speed_box.setContentsMargins(0, 0, 0, 0)
+        speed_box.setSpacing(4)
+        speed_box.addWidget(self._speed)
+        speed_box.addWidget(self._note(SPEED_NOTE))
+        self._service_form.addRow("Speed", speed)
         self._key = QLineEdit()
         self._key.setEchoMode(QLineEdit.EchoMode.Password)
         self._key.setAccessibleName("API key")
@@ -625,7 +684,10 @@ class SettingsDialog(QDialog):
         # The pages: a name, its icon, a line on what it holds, and its sections.
         pages = (
             ("General", "user", "Your name, starting up, and updates.", (owner_section, login_section, updates_section)),
-            ("Recording", "mic", "Teams meetings, and how meetings are processed.", (detect_section, live_section)),
+            (
+                "Recording", "mic", "Teams meetings, how meetings are processed, and how long recordings are kept.",
+                (detect_section, live_section, keep_section),
+            ),
             ("Names and vocabulary", "said", "Words the app gets wrong, and when voices are named.", (vocabulary_section, naming_section)),
             ("Processing server", "server", "Optional. Make transcripts on your organisation's server.", (server_section,)),
             ("Microsoft 365", "calendar", "Optional. The people invited to a meeting, and Teams transcripts.", (calendar_section,)),
@@ -633,6 +695,7 @@ class SettingsDialog(QDialog):
         )
         self._ai_page = len(pages) - 1
         self._server_page = [page[0] for page in pages].index("Processing server")
+        self._recording_page = [page[0] for page in pages].index("Recording")
         self._nav = QListWidget()
         self._nav.setObjectName("settings_nav")
         self._nav.setAccessibleName("Settings pages")
@@ -974,7 +1037,7 @@ class SettingsDialog(QDialog):
         if not (self._library.isChecked() and self._library_meetings.isChecked()) or library_sync.meetings_on(self._db):
             return True
         count, size = library_meetings.upload_size(self._db)
-        megabytes = f"{size / 1024**3:.1f} GB" if size >= 1024**3 else f"{max(1, round(size / 1024**2)) if size else 0} MB"
+        megabytes = size_words(size)
         answer = QMessageBox.question(
             self,
             "Share meetings",
@@ -1012,6 +1075,31 @@ class SettingsDialog(QDialog):
         self._library.setChecked(False)
         return False
 
+    def _keep_agreed(self) -> bool:
+        """A shorter time for keeping recordings, that would delete some at once, is confirmed first."""
+        chosen, current = self._keep.currentData(), keep_recordings.days(self._db)
+        if not chosen or (current and chosen >= current):
+            return True
+        found = keep_recordings.old_recordings(self._db, chosen)
+        if not found:
+            return True
+        count = len(found)
+        answer = QMessageBox.question(
+            self,
+            "Keeping recordings",
+            f"Delete from this computer the recordings of the {count} meeting{'' if count == 1 else 's'} more than "
+            f"{keep_recordings.described(chosen)} old ({size_words(keep_recordings.size_of(found))})?\n\nTheir "
+            "transcripts, summaries and saved voices are kept, but they can no longer be played or processed again "
+            "here, unless the processing server still keeps their recordings.",
+            _YES_NO,
+            _NO,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            return True
+        self._show_page(self._recording_page)
+        self._keep.setCurrentIndex(self._keep.findData(current))
+        return False
+
     def _save_server_settings(self) -> None:
         address = self._server_address.text().strip()
         key = self._server_key.text().strip()
@@ -1040,7 +1128,8 @@ class SettingsDialog(QDialog):
         service = self._shown_service
         info = ai.SERVICES[service]
         self._service_form.setRowVisible(1, service == "custom")
-        chosen = self._models.get(service) or info.model
+        self._service_form.setRowVisible(3, service == "openai")  # Speed: only OpenAI has the two tiers
+        chosen =self._models.get(service) or info.model
         self._model.clear()
         self._model.addItems([model for model in dict.fromkeys([info.model, chosen]) if model])
         self._model.setCurrentText(chosen)
@@ -1071,7 +1160,8 @@ class SettingsDialog(QDialog):
         # A saved key for the custom service is only used at the address it was saved for: typing a new address
         # does not send the old service's key there.
         key = self._key.text().strip() or ai.saved_key(self._db, app_data_dir(), service, address)
-        return ai.Choice(service, address, self._model.currentText().strip(), key)
+        tier = self._speed.currentData() if service == "openai" else ""
+        return ai.Choice(service, address, self._model.currentText().strip(), key, tier)
 
     def _missing(self, chosen: ai.Choice, need_model: bool = True) -> str | None:
         """What must be filled in before the service can be asked, in words for the user."""
@@ -1194,13 +1284,20 @@ class SettingsDialog(QDialog):
             self._db.set_setting(ai.MODEL_SETTING.format(service), "" if model == ai.SERVICES[service].model else model)
         self._db.set_setting(ai.SERVICE_SETTING, self._shown_service)
         self._db.set_setting(ai.BASE_URL_SETTING, self._address.text().strip())
+        self._db.set_setting(ai.OPENAI_TIER_SETTING, self._speed.currentData())
         self._db.set_setting(summary.ENABLED_SETTING, "1" if self._ai_on.isChecked() else "0")
         self._db.set_setting(summary.AUTO_SETTING, "1" if self._auto_summary.isChecked() else "0")
         self._db.set_setting(corrections.ENABLED_SETTING, "1" if self._corrections.isChecked() else "0")
         summary.set_prompt(self._db, self._prompt.text())
 
     def accept(self) -> None:
-        if not self._owner_agreed() or not self._ai_agreed() or not self._server_agreed() or not self._library_agreed():
+        if (
+            not self._owner_agreed()
+            or not self._ai_agreed()
+            or not self._server_agreed()
+            or not self._library_agreed()
+            or not self._keep_agreed()
+        ):
             self.update_to_install = None  # Settings stays open; Restart to update can be clicked again
             return
         name = self._owner.text().strip()
@@ -1209,6 +1306,7 @@ class SettingsDialog(QDialog):
         self._db.replace_vocabulary(self.vocabulary_pairs())
         self._db.set_setting(teams.DETECT_SETTING, "1" if self._detect.isChecked() else "0")
         self._db.set_setting(LIVE_SETTING, "1" if self._live.isChecked() else "0")
+        self._db.set_setting(keep_recordings.DAYS_SETTING, str(self._keep.currentData()))
         self._save_calendar_settings()
         self._save_ai_settings()
         self._save_server_settings()

@@ -122,6 +122,18 @@ def test_how_long_the_service_took_is_recorded_when_known(tmp_path):
     assert "seconds" not in untimed
 
 
+def test_the_tier_the_service_answered_on_is_recorded_when_it_says(tmp_path):
+    spent = []
+    ai.complete(OPENAI, "Hello", client=FakeOpenAI(tier="fast"), spent=spent.append)
+    ai.complete(OPENAI, "Hello", client=FakeOpenAI(tier="default"), spent=spent.append, on_text=lambda text: None)  # streamed
+    ai.complete(GROK, "Hello", client=FakeOpenAI(), spent=spent.append)
+    assert spent == [ai.Usage(1500, 400, "fast"), ai.Usage(1500, 400, "default"), ai.Usage(1500, 400)]
+    for usage in spent:
+        ai_usage.record(tmp_path, "summary", "m", OPENAI, usage)
+    assert [entry.get("tier") for entry in ai_usage.entries(tmp_path)] == ["fast", "default", None]
+    assert ai_usage.totals(tmp_path)["summary"] == ai_usage.Total(3, 4500, 1200)
+
+
 def test_a_damaged_line_is_passed_over(tmp_path):
     assert ai_usage.entries(tmp_path) == []
     ai_usage.record(tmp_path, "words", "m", GROK, ai.Usage(10, 2))
