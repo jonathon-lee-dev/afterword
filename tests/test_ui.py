@@ -1685,29 +1685,37 @@ def test_the_app_is_set_in_its_own_typeface(window, qapp):
     assert window.record_view._clock.font().family() == theme.MONO_FAMILY
 
 
-def test_the_look_switch_changes_the_look_and_remembers_it(window, qapp, monkeypatch):
+def test_the_look_is_picked_in_settings_shown_at_once_and_kept_with_save(window, qapp, monkeypatch):
     assert window.db.get_setting(theme.THEME_SETTING) is None  # follows the computer until one is picked
+    assert not hasattr(window._rail, "look")  # no button of its own in the rail: it is a page of Settings
     window.set_theme(theme.DARK)
-    look = window._rail.look  # the rail's button opens Match Windows, Light and Dark
-    assert look.text() == "Look"
-    chosen = ["Light"]
-    menus = []
 
-    def choose(menu, position):
-        menus.append(menu)
-        next(action for action in menu.actions() if action.text() == chosen[0]).trigger()
+    def pick(words, then):
+        def run(dialog):  # stands in for the user picking a look, then clicking Save or Cancel
+            assert dialog._stack.widget([dialog._nav.item(r).text() for r in range(dialog._nav.count())].index("Look")).isAncestorOf(dialog._look)
+            assert dialog._look.currentText() == shown[0]  # the saved choice
+            dialog._look.setCurrentIndex(dialog._look.findText(words))
+            seen.append(theme.current())  # the look while Settings is still open
+            if then == "save":
+                dialog.accept()
+                return 1
+            dialog.reject()
+            return 0
+        return run
 
-    monkeypatch.setattr(main_module, "show_menu", choose)
-    look.click()
+    seen, shown = [], ["Dark"]
+    monkeypatch.setattr(SettingsDialog, "exec", pick("Light", "save"))
+    window.open_settings()
+    assert seen[-1] == theme.LIGHT  # shown at once, before Save
     assert theme.current() == theme.LIGHT and theme.THEMES[theme.LIGHT]["bg"] in qapp.styleSheet()
     assert window.db.get_setting(theme.THEME_SETTING) == theme.LIGHT
-    assert look.accessibleName() == "Look: light"
-    chosen[0] = "Dark"
-    look.click()
-    assert theme.current() == theme.DARK and theme.THEMES[theme.DARK]["bg"] in qapp.styleSheet()
-    assert window.db.get_setting(theme.THEME_SETTING) == theme.DARK
-    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    assert not any(isValid(menu) for menu in menus)  # each menu goes once it has closed
+
+    shown[0] = "Light"
+    monkeypatch.setattr(SettingsDialog, "exec", pick("Dark", "cancel"))
+    window.open_settings()
+    assert seen[-1] == theme.DARK  # tried
+    assert theme.current() == theme.LIGHT and theme.THEMES[theme.LIGHT]["bg"] in qapp.styleSheet()  # Cancel put it back
+    assert window.db.get_setting(theme.THEME_SETTING) == theme.LIGHT
 
 
 def test_a_narrow_window_shows_the_sidebar_and_the_view_in_turn(window, qapp, tmp_path):
@@ -1915,9 +1923,9 @@ def test_a_short_window_keeps_the_processing_panel_brief(window, qapp):
     window.resize(360, 480)
     _settle(qapp, 2)
     rail = window._rail
-    for button in (rail.meetings, rail.people, rail.look, rail.settings):
+    for button in (rail.meetings, rail.people, rail.settings):
         assert button.isVisible() and button.geometry().bottom() <= rail.height()
-    assert rail.people.geometry().bottom() < rail.look.geometry().top()
+    assert rail.people.geometry().bottom() < rail.settings.geometry().top()
     window.hide()
 
 
@@ -1995,21 +2003,21 @@ def test_settings_fit_a_narrow_window_and_the_teams_wording_ticks_its_box(window
 def test_settings_are_on_pages_chosen_from_a_list_or_a_drop_down_when_narrow(window):
     dialog = SettingsDialog(window.db)
     names = [dialog._nav.item(row).text() for row in range(dialog._nav.count())]
-    assert names == ["General", "Recording", "Names and vocabulary", "Processing server", "Microsoft 365", "AI service"]
-    dialog._nav.setCurrentRow(2)
-    assert dialog.page() == 2 and dialog._picker.currentIndex() == 2
+    assert names == ["General", "Look", "Recording", "Names and vocabulary", "Processing server", "Microsoft 365", "AI service"]
+    dialog._nav.setCurrentRow(3)
+    assert dialog.page() == 3 and dialog._picker.currentIndex() == 3
     assert dialog._stack.currentWidget().isAncestorOf(dialog._vocabulary)
 
     dialog.show()  # a window is told of its new size only once it is shown
     dialog.resize(400, 600)  # narrow: the drop-down stands in for the list, and the two agree
     assert dialog._nav.isHidden() and not dialog._picker_bar.isHidden()
-    dialog._picker.setCurrentIndex(3)
-    assert dialog.page() == 3 and dialog._nav.currentRow() == 3
+    dialog._picker.setCurrentIndex(4)
+    assert dialog.page() == 4 and dialog._nav.currentRow() == 4
     dialog.resize(760, 600)
     assert not dialog._nav.isHidden() and dialog._picker_bar.isHidden()
     dialog.close()
 
-    assert SettingsDialog(window.db).page() == 3  # opens again on the page last shown
+    assert SettingsDialog(window.db).page() == 4  # opens again on the page last shown
     SettingsDialog._last_page = 0
 
 

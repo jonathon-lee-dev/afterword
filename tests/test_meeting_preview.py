@@ -478,31 +478,31 @@ def test_meetings_goes_to_new_recording_when_the_meeting_has_gone(window, tmp_pa
     assert window._stack.currentWidget() is window.record_view
 
 
-def test_the_rails_look_button_offers_light_dark_and_matching_windows(window, qapp, monkeypatch):
-    from app.ui import main_window as main_module
+def test_settings_look_offers_light_dark_and_matching_windows(window, qapp, monkeypatch):
     from app.ui import theme
+    from app.ui.settings_dialog import SettingsDialog
 
     window.set_theme(theme.DARK)
     offered = []
 
     def pick(words):
-        def choose(menu, position):
-            offered.append([(action.text(), action.isChecked()) for action in menu.actions()])
-            next(action for action in menu.actions() if action.text() == words).trigger()
-        return choose
+        def run(dialog):  # stands in for the user picking a look and clicking Save
+            offered.append(([dialog._look.itemText(i) for i in range(dialog._look.count())], dialog._look.currentText()))
+            dialog._look.setCurrentIndex(dialog._look.findText(words))
+            dialog.accept()
+            return 1
+        return run
 
-    monkeypatch.setattr(main_module, "show_menu", pick("Light"))
-    window._rail.look.click()
-    assert offered[-1] == [("Match Windows", False), ("Light", False), ("Dark", True)]
+    monkeypatch.setattr(SettingsDialog, "exec", pick("Light"))
+    window.open_settings()
+    assert offered[-1] == (["Match Windows", "Light", "Dark"], "Dark")
     assert window.db.get_setting(theme.THEME_SETTING) == theme.LIGHT and theme.current() == theme.LIGHT
-    assert window._rail.look.accessibleName() == "Look: light"
 
     # Matching Windows again: the look follows it, also when Windows is switched while the app runs.
     monkeypatch.setattr(theme, "system_theme", lambda: theme.DARK)
-    monkeypatch.setattr(main_module, "show_menu", pick("Match Windows"))
-    window._rail.look.click()
+    monkeypatch.setattr(SettingsDialog, "exec", pick("Match Windows"))
+    window.open_settings()
     assert window.db.get_setting(theme.THEME_SETTING) == theme.SYSTEM and theme.current() == theme.DARK
-    assert window._rail.look.accessibleName() == "Look: dark, matching Windows"
     monkeypatch.setattr(theme, "system_theme", lambda: theme.LIGHT)
     window._windows_look_changed()
     assert theme.current() == theme.LIGHT

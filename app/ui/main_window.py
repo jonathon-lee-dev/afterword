@@ -1,4 +1,4 @@
-"""The main window: the rail (Meetings, People, the look, Settings), the calendar, the meetings and processing, and the view of the one picked."""
+"""The main window: the rail (Meetings, People, Settings), the calendar, the meetings and processing, and the view of the one picked."""
 
 import json
 import os
@@ -8,7 +8,6 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QFile, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (
-    QActionGroup,
     QColor,
     QDesktopServices,
     QFont,
@@ -559,12 +558,11 @@ class MainWindow(QMainWindow):
         self._closing_dialogs: list[QWidget] = []  # closed Settings, deleted once their threads end
         self._watched_threads: set = set()
 
-        # The rail down the left edge, as in Outlook: Meetings and People, then the look and Settings.
+        # The rail down the left edge, as in Outlook: Meetings and People, then Settings (the look is chosen there).
+        self._look_on_trial: str | None = None  # a look picked in Settings and shown, not yet saved
         self._rail = Rail()
-        self._rail.restyle(self.db.get_setting(theme.THEME_SETTING))  # the look button says what was chosen
         self._rail.meetings.clicked.connect(self.show_meetings)
         self._rail.people.clicked.connect(self.show_people)
-        self._rail.look.clicked.connect(self._switch_look)
         self._rail.settings.clicked.connect(self.open_settings)
         self._people, self._settings = self._rail.people, self._rail.settings
         self._view_before_people: tuple[QWidget | None, str | None] = (None, None)  # where Meetings goes back to
@@ -800,9 +798,21 @@ class MainWindow(QMainWindow):
         self.db.set_setting(theme.THEME_SETTING, choice)
         self._use_look(theme.chosen_look(choice))
 
+    def preview_look(self, choice: str | None) -> None:
+        """Show a look picked in Settings (theme.LIGHT, theme.DARK or theme.SYSTEM) before it is saved;
+        None goes back to the saved one. Settings saves the choice itself with Save."""
+        self._look_on_trial = choice
+        look = theme.chosen_look(self._look_choice())
+        if look != theme.current():
+            self._use_look(look)
+
+    def _look_choice(self) -> str | None:
+        """The look being tried in Settings, or else the saved one."""
+        return self._look_on_trial if self._look_on_trial is not None else self.db.get_setting(theme.THEME_SETTING)
+
     def _use_look(self, name: str) -> None:
         theme.apply(QApplication.instance(), name)
-        self._rail.restyle(self.db.get_setting(theme.THEME_SETTING))
+        self._rail.restyle()
         self._refresh_icons()
         self.transcript_view.restyle()  # its icon, and its row and name colours, belong to the look
         self.people_view.restyle()
@@ -814,35 +824,9 @@ class MainWindow(QMainWindow):
         """Windows was switched between light and dark: follow it, unless Light or Dark was picked here."""
         if self._shut:
             return
-        look = theme.chosen_look(self.db.get_setting(theme.THEME_SETTING))
+        look = theme.chosen_look(self._look_choice())
         if look != theme.current():
             self._use_look(look)
-
-    def look_menu(self) -> QMenu:
-        """The rail's look button's menu: Match Windows, Light and Dark, with the one chosen ticked."""
-        menu = QMenu(self)
-        menu.setStyleSheet(menu_style())
-        choice = self.db.get_setting(theme.THEME_SETTING)
-        choice = choice if choice in (theme.LIGHT, theme.DARK) else theme.SYSTEM
-        group = QActionGroup(menu)
-        for key, words in ((theme.SYSTEM, "Match Windows"), (theme.LIGHT, "Light"), (theme.DARK, "Dark")):
-            action = menu.addAction(words)
-            action.setCheckable(True)
-            action.setChecked(key == choice)
-            action.setData(key)
-            group.addAction(action)
-        menu.triggered.connect(self._look_chosen)
-        return menu
-
-    def _look_chosen(self, action) -> None:
-        if action.data() in (theme.LIGHT, theme.DARK, theme.SYSTEM):
-            self.set_theme(action.data())
-
-    def _switch_look(self) -> None:
-        menu = self.look_menu()
-        button = self._rail.look
-        show_menu(menu, button.mapToGlobal(QPoint(button.width() + 4, 0)))  # beside the rail, level with the button
-        menu.deleteLater()
 
     def _refresh_icons(self) -> None:
         self._new.setIcon(theme.icon("mic" if self.record_view.is_recording else "plus", "on_accent"))
@@ -1644,11 +1628,12 @@ class MainWindow(QMainWindow):
 
     def open_settings(self) -> None:
         status =self._library_sync.status if self._library_sync is not None else ""
-        dialog = SettingsDialog(self.db, self, busy=self.update_blocker, library_status=status)
+        dialog = SettingsDialog(self.db, self, busy=self.update_blocker, library_status=status, preview_look=self.preview_look)
         try:
             saved = dialog.exec()
             update = dialog.update_to_install
         finally:
+            self.preview_look(None)  # the look saved with Save, or back to the one before on Cancel
             # A new one is made each time: once closed it goes, rather than staying with the window
             # until the app quits.
             self._closing_dialogs.append(dialog)

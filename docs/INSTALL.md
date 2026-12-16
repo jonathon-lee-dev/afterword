@@ -294,7 +294,7 @@ Updating on a Mac is the same, with `install.command` in step 4.
 
 ## Light or dark, and small windows
 
-- **Look** near the bottom of the bar down the left edge offers **Match Windows**, **Light** and **Dark**. The app starts by matching Windows, and follows it when Windows changes, until you pick Light or Dark; it remembers your choice.
+- In **Settings**, the **Look** page offers **Match Windows**, **Light** and **Dark**. The app changes as soon as you pick one, and **Save** keeps it (**Cancel** puts the old look back). The app starts by matching Windows, and follows it when Windows changes, until you pick Light or Dark.
 - The window can be made as small as you like. When it is narrow, the list of meetings and the screen you picked take turns: click **Meetings** in the bar down the left edge to go back to the list. Buttons wrap onto a second line, and the panel of voices moves under the transcript.
 
 ## Where your files are
