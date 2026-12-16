@@ -2216,6 +2216,20 @@ class MainWindow(QMainWindow):
         """A request from a copy of the app started while this one runs (app/single_instance.py)."""
         if request == single_instance.SHOW:
             self._bring_forward()
+        elif request == single_instance.QUIT_IF_IDLE and self.idle():
+            self.quit_app()
+
+    def idle(self) -> bool:
+        """Nothing would be cut short or lost by quitting now: no recording, no meeting being processed or
+        waiting to be, no AI work under way, no dialog open, and the window is not the one being used."""
+        return (
+            not self.record_view.is_recording
+            and not self.processing_view.is_running
+            and not self._queue
+            and not self.ai.running_jobs
+            and QApplication.activeModalWidget() is None
+            and QApplication.activeWindow() is None
+        )
 
     def _update_tray(self) -> None:
         if self._tray is None:
