@@ -186,6 +186,8 @@ Each meeting's **Summary** tab shows its summary, or **Summarise** to make one. 
 
 **The prompt** is what the AI is asked to do after it reads the transcript. Afterword comes with one that asks for the headings above, in Australian English, using only what is in the transcript. Edit it under **Settings**, or with **Edit prompt…** on the Summary tab. **Reset to default** puts back the one Afterword comes with. The new prompt is used for every summary from then on, whichever service you use.
 
+Until you write your own prompt, Afterword picks the layout to suit the meeting. A formal meeting of a board or committee (its calendar subject says so, or it was run with motions, seconders and apologies) is written up as draft minutes: who was present, each matter in order, each motion with who moved and seconded it and the outcome, the action items, and what was held over. A conversation between two people gets what was discussed, what was agreed, and the actions under each person's name. Every other meeting gets the headings above. The line under a summary says which layout was used.
+
 ### Word corrections
 
 **Check words** above the transcript asks the service to look for misheard words. It is given the attendees, the names of the voices, the meeting's subject and your vocabulary list, and is told which words the speech engine was unsure of.
