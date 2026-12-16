@@ -2,8 +2,10 @@
 
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 
+from .message_box import Badge
 from .processing import estimate_text, recording_seconds
 
 _WIDTH = 460
@@ -54,7 +56,8 @@ class ProcessDialog(QDialog):
         self.setMinimumWidth(320)
 
         heading = QLabel("Process this meeting again?" if again else "Process this meeting?")
-        heading.setProperty("role", "title")
+        heading.setObjectName("message_heading")
+        heading.setWordWrap(True)
         if again:
             what = (
                 "Processing again replaces this transcript, including your corrections and the names you gave. "
@@ -72,7 +75,7 @@ class ProcessDialog(QDialog):
         self.timing.setProperty("role", "strong")
 
         layout = QVBoxLayout()
-        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
         layout.addWidget(heading)
         layout.addWidget(self.explanation)
@@ -114,7 +117,12 @@ class ProcessDialog(QDialog):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        outer.addLayout(layout)
+        top = QHBoxLayout()  # the badge beside the words, as in every other box (message_box.py)
+        top.setContentsMargins(20, 18, 20, 18)
+        top.setSpacing(14)
+        top.addWidget(Badge("question", "ask"), 0, Qt.AlignmentFlag.AlignTop)
+        top.addLayout(layout, 1)
+        outer.addLayout(top)
         outer.addWidget(foot)
         (self.count or go).setFocus()
         # Qt sizes a dialog for its narrowest width, where the words wrap tall; open it just tall enough for this one.

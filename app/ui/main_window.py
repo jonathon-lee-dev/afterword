@@ -57,6 +57,7 @@ from app.windows_name import windows_email, windows_name
 from . import meeting_header, meeting_list, plain_tip, rail, slide, teams_naming, theme
 from .meeting_header import MeetingHeader
 from .meeting_preview import MeetingPreview
+from .message_box import Initials, MessageBox
 from .badges import badge_width, draw_badge
 from .process_dialog import ask_to_process
 from .processing import ProcessingView, keep_error, last_error
@@ -180,26 +181,47 @@ def is_meeting_folder(folder: Path) -> bool:
 
 def confirm_delete(parent: QWidget, when: str, voices: list[str]) -> tuple[bool, bool]:
     """Ask before deleting a meeting. Returns (delete it, also forget the voices saved from it)."""
-    box = QMessageBox(parent)
-    box.setIcon(QMessageBox.Icon.Warning)
-    box.setWindowTitle("Delete meeting")
-    box.setText(f"Delete the meeting on {when}?")
-    box.setInformativeText(
+    box = MessageBox(
+        parent, "Delete meeting", f"Delete the meeting on {when}?",
         "Its recording, transcript and exported files go to the Recycle Bin, where you can restore them "
-        "until it is emptied. It leaves the list straight away."
+        "until it is emptied. It leaves the list straight away.",
+        tone="danger", icon="trash",
     )
     forget = None
     if voices:
-        names = ", ".join(voices)
-        forget = QCheckBox(f"Also forget the voices learned from it ({names})")
+        # In a card of its own, with each person's badge, as on the People page.
+        card = QFrame()
+        card.setObjectName("message_card")
+        inside = QVBoxLayout(card)
+        inside.setContentsMargins(12, 10, 12, 10)
+        inside.setSpacing(8)
+        forget = QCheckBox("Also forget the voices learned from it")
+        forget.setAccessibleDescription(", ".join(voices))
         forget.setToolTip(
             "Left unticked, these people are still named automatically in later meetings. "
             "Ticked, only their voiceprints from this meeting are deleted."
         )
-        box.setCheckBox(forget)
-    delete = box.addButton("Delete", QMessageBox.ButtonRole.DestructiveRole)
-    cancel = box.addButton(QMessageBox.StandardButton.Cancel)
-    box.setDefaultButton(cancel)
+        inside.addWidget(forget)
+        people = FlowLayout(spacing=6)
+        for index, name in enumerate(voices):
+            chip = QFrame()
+            chip.setObjectName("message_chip")
+            row = QHBoxLayout(chip)
+            row.setContentsMargins(2, 2, 10, 2)
+            row.setSpacing(6)
+            row.addWidget(Initials(name, index, 20))
+            row.addWidget(QLabel(name))
+            people.addWidget(chip)
+        inside.addLayout(people)
+        unticked = QLabel("Left unticked, they are still named automatically in later meetings.")
+        unticked.setObjectName("message_note")
+        unticked.setWordWrap(True)
+        inside.addWidget(unticked)
+        box.add_widget(card)
+    delete = box.add_button("Delete", QMessageBox.StandardButton.Yes, "destructive")
+    cancel = box.add_button("Cancel", QMessageBox.StandardButton.Cancel)
+    box.set_default(cancel)
+    box.set_escape(cancel)
     box.exec()
     answer = box.clickedButton() is delete, bool(forget and forget.isChecked())
     box.deleteLater()  # one is made for each question: none is kept with the window
@@ -2214,6 +2236,7 @@ class MainWindow(QMainWindow):
         if self.record_view.is_recording:
             self._stop_recording_to_quit()
         self._meeting_timer.stop()
+        self.record_view.wait_for_scan()  # a look at the sound devices still under way restarts the sound system
         self.record_view.drop_standby()
         self._server_timer.stop()
         self._recordings_first.stop()

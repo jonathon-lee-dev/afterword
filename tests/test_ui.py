@@ -22,6 +22,7 @@ from app.ui import people_view as people_module
 from app.ui import record_view as record_module
 from app.ui import theme
 from app.ui.main_window import MainWindow, meeting_label
+from app.ui.message_box import MessageBox
 from app.store.transcript import MeetingTranscript
 from app.ui import export_dialog as export_module
 from app.ui import main_window as main_module
@@ -190,7 +191,7 @@ def test_record_view_lists_devices_and_remembers_the_microphone_per_mode(window)
 def test_record_starts_at_once_without_a_question_or_a_note(window, monkeypatch):
     monkeypatch.setattr(window, "process", lambda folder: None)
     asked = []
-    monkeypatch.setattr(QMessageBox, "exec", lambda box: asked.append(box.text()))
+    monkeypatch.setattr(MessageBox, "exec", lambda box: asked.append(box.text()))
     window.record_view.start()
     assert window.record_view.is_recording and asked == []
     assert recording_notice._notice is None  # the user pressed Record, so there is nothing to say
@@ -255,7 +256,7 @@ def _watch(window, monkeypatch):
 def test_a_teams_meeting_is_recorded_without_a_question_and_stopped_when_it_ends(window, monkeypatch):
     processed, asked, forward = [], [], []
     monkeypatch.setattr(window, "process", processed.append)
-    monkeypatch.setattr(QMessageBox, "exec", lambda box: asked.append(box.text()))
+    monkeypatch.setattr(MessageBox, "exec", lambda box: asked.append(box.text()))
     teams, poll = _watch(window, monkeypatch)
     monkeypatch.setattr(window, "_bring_forward", lambda: forward.append(1))
 
@@ -1510,7 +1511,7 @@ def test_a_failed_check_for_a_teams_meeting_is_logged_not_shown(window, tray, mo
     import sys
 
     monkeypatch.setattr(sys, "excepthook", lambda *a: pytest.fail("no crash box in the middle of a call"))
-    monkeypatch.setattr(QMessageBox, "exec", lambda box: pytest.fail("no message box from the timer"))
+    monkeypatch.setattr(MessageBox, "exec", lambda box: pytest.fail("no message box from the timer"))
     window.watch_meetings(probe)
     window._meeting_timer.stop()
     for _ in range(3):
@@ -1693,7 +1694,9 @@ def test_the_look_is_picked_in_settings_shown_at_once_and_kept_with_save(window,
 
     def pick(words, then):
         def run(dialog):  # stands in for the user picking a look, then clicking Save or Cancel
-            assert dialog._stack.widget([dialog._nav.item(r).text() for r in range(dialog._nav.count())].index("Look")).isAncestorOf(dialog._look)
+            page = [dialog._nav.item(r).text() for r in range(dialog._nav.count())].index("Look")
+            dialog._show_page(page)  # each page is put together the first time it is shown
+            assert dialog._stack.widget(page).isAncestorOf(dialog._look)
             assert dialog._look.currentText() == shown[0]  # the saved choice
             dialog._look.setCurrentIndex(dialog._look.findText(words))
             seen.append(theme.current())  # the look while Settings is still open
