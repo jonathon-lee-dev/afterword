@@ -859,6 +859,10 @@ class SettingsDialog(QDialog):
         """The page shown, counted from 0."""
         return self._stack.currentIndex()
 
+    def show_ai_page(self) -> None:
+        """Open on the AI service's page, as from the note that the service is off."""
+        self._show_page(self._ai_page)
+
     def _show_page(self, index: int) -> None:
         if not 0 <= index < self._stack.count():
             return

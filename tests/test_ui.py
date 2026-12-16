@@ -1289,7 +1289,7 @@ def test_process_again_asks_first_then_saves_the_count_and_starts_processing(win
     # A damaged meeting.json is said, not a crash.
     (folder / "meeting.json").write_text("{ not json", encoding="utf-8")
     warned = []
-    monkeypatch.setattr(main_module.QMessageBox, "warning", staticmethod(lambda parent, title, text: warned.append(text)))
+    monkeypatch.setattr(main_module.QMessageBox, "warning", staticmethod(lambda parent, title, text, *_: warned.append(text)))
     window.transcript_view.process_again()
     assert processed == [str(folder)] and "could not be read" in warned[0]
 
@@ -1396,7 +1396,7 @@ def test_stopping_processing_keeps_the_recording_and_moves_on_to_the_next(window
     monkeypatch.setattr(type(window.processing_view), "is_running", property(lambda view: bool(running)))
     monkeypatch.setattr(window.processing_view, "cancel", lambda: (stopped.append(1), running.clear()))
     answers = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
-    monkeypatch.setattr(main_module.QMessageBox, "question", staticmethod(lambda parent, title, text: (asked.append(text), answers.pop(0))[1]))
+    monkeypatch.setattr(main_module.QMessageBox, "question", staticmethod(lambda parent, title, text, *_: (asked.append(text), answers.pop(0))[1]))
     window.process(first)
     window.process(second)
     window.open_pending(first)
@@ -1425,7 +1425,7 @@ def test_a_failure_is_kept_with_the_meeting_and_its_page_offers_try_again(window
     from app.ui.processing import last_error
 
     warnings = []
-    monkeypatch.setattr(main_module.QMessageBox, "warning", staticmethod(lambda parent, title, text: warnings.append(text)))
+    monkeypatch.setattr(main_module.QMessageBox, "warning", staticmethod(lambda parent, title, text, *_: warnings.append(text)))
     meeting_id, folder = _unprocessed(window, tmp_path, "first", status="processing")
     window._processing_folder = folder
     window._processing_finished(folder, False, "No recording found.")
@@ -1482,7 +1482,7 @@ def test_a_processing_program_that_cannot_start_leaves_its_page_saying_so(window
     from app.ui import processing as processing_module
 
     warnings = []
-    monkeypatch.setattr(main_module.QMessageBox, "warning", staticmethod(lambda parent, title, text: warnings.append(text)))
+    monkeypatch.setattr(main_module.QMessageBox, "warning", staticmethod(lambda parent, title, text, *_: warnings.append(text)))
     monkeypatch.setattr(processing_module, "pipeline_python", lambda: str(tmp_path / "missing" / "python.exe"))
     _, folder = _unprocessed(window, tmp_path, "first")
     window.open_pending(folder)
@@ -1974,7 +1974,7 @@ def test_people_opens_the_people_page_with_a_voice_named_in_a_transcript(window,
 
     # A voice sample is not recorded while a meeting is.
     shown = []
-    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text: shown.append(title)))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text, *_: shown.append(title)))
     monkeypatch.setattr(window, "process", lambda folder: None)
     window.record_view.start()
     page.toggle_sample()
@@ -2043,7 +2043,7 @@ def test_settings_turn_starting_at_login_on_and_off(window, monkeypatch):
     monkeypatch.setattr(autostart, "is_on", lambda: state["on"])
     monkeypatch.setattr(autostart, "turn_on", lambda db: (calls.append("on"), state.update(on=True)))
     monkeypatch.setattr(autostart, "turn_off", lambda db: (calls.append("off"), state.update(on=False)))
-    monkeypatch.setattr(settings_module.QMessageBox, "warning", staticmethod(lambda parent, title, text: warnings.append(text)))
+    monkeypatch.setattr(settings_module.QMessageBox, "warning", staticmethod(lambda parent, title, text, *_: warnings.append(text)))
 
     dialog = SettingsDialog(window.db)
     assert not dialog._at_login.isChecked()
@@ -2310,7 +2310,7 @@ def test_settings_need_an_https_address_and_a_key_for_the_processing_server(wind
     from app import remote
 
     warnings = []
-    monkeypatch.setattr(settings_module.QMessageBox, "warning", staticmethod(lambda parent, title, text: warnings.append(text)))
+    monkeypatch.setattr(settings_module.QMessageBox, "warning", staticmethod(lambda parent, title, text, *_: warnings.append(text)))
     dialog = SettingsDialog(window.db)
     dialog._show_page(0)
     dialog._where.setCurrentIndex(dialog._where.findData(remote.SERVER))
@@ -2350,7 +2350,7 @@ def test_a_server_that_refuses_is_not_waited_for(window, qapp, tmp_path, monkeyp
     from app import remote
 
     warnings = []
-    monkeypatch.setattr(main_module.QMessageBox, "warning", staticmethod(lambda parent, title, text: warnings.append(text)))
+    monkeypatch.setattr(main_module.QMessageBox, "warning", staticmethod(lambda parent, title, text, *_: warnings.append(text)))
     window.db.set_setting(remote.WHERE_SETTING, remote.SERVER)
     window.db.set_setting(remote.ADDRESS_SETTING, "https://afterword.example.org:8443")  # no key saved for it
     window.db.set_setting(remote.FALLBACK_SETTING, remote.WAIT)
