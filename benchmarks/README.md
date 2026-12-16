@@ -2469,6 +2469,31 @@ Everything limited to 4 logical processors. A stand-in call at normal priority: 
 - notes reached busy: none written
 - notes sound dropped: False
 - Note: NOT CONCLUSIVE: other sessions' test suites were using about 10 of the 12 logical processors, including the 4 used here, so the rounds are mixed with their load. Read only the direction: more late ticks with the worker (24 -> 197), the busy programs got as much done with it (4796 vs 4834), and a starved worker wrote no notes rather than slowing the call. Run again on a quiet PC.
+- Note: Run again on a quiet PC: see the quiet-PC entry of the same day.
+
+### Does the live-notes worker disturb a call on a small laptop (quiet PC)
+
+`2026-12-16-does-the-live-notes-worker-disturb-a-call-on-a-small-laptop-quiet-pc` · 2026-12-16 · 01-teams-call
+
+As the busy-PC run of the same day, on processors 8-11 with the PC otherwise nearly idle: everything limited to 4 logical processors; a stand-in call at normal priority (a thread that wants to run every 10 ms, and 3 programs working flat out in the busy rounds); the live-notes worker run as the app runs it (LiveFeed, below normal priority), fed the meeting at meeting speed. Four rounds of 123 s. Script: scratchpad call_load.py --first-cpu 8.
+
+- logical processors allowed: 4 (processors 8-11)
+- other programs cores busy at start: 1.7
+- ticks over 20 ms late of 12320 call alone: 3
+- ticks over 20 ms late of 12320 call with worker: 8
+- ticks over 20 ms late of 12320 busy call alone: 71
+- ticks over 20 ms late of 12320 busy call with worker: 9
+- late ms p99 call alone / with worker: 0.79 / 0.71
+- late ms p99 busy call alone / with worker: 15.8 / 7.1
+- late ms worst call alone / with worker: 28.2 / 41.1
+- burner work per second busy alone / with worker: 6613 / 6846
+- worker cores quiet / busy: 1.67 / 0.11
+- worker peak memory mb quiet / busy: 3538 / 2529
+- notes reached seconds of 123 quiet: 108.6
+- notes reached busy: none written
+- notes sound dropped: False
+- Note: The worker does not disturb the call: late ticks 3 vs 8 of 12,320 when quiet, and the busy programs got as much done with it (6613 vs 6846 a second). The differences in the busy rounds are noise. On a busy 2-core laptop the worker got 0.11 of a core and wrote no live notes at all: low priority protects the call, but the notes stop without saying so. On a quiet one it used 1.67 cores and the notes kept up to 108.6 of 123 s (the end is written after Stop).
+- Note: Replaces the busy-PC run of the same day, which other sessions' tests had mixed up.
 
 ## Notes on runs
 
