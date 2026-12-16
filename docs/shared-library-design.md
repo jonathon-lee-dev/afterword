@@ -222,8 +222,8 @@ Each step is its own pull request and leaves the app working.
 
 1. **Who sees what** (section 3): answered, one library for everyone to begin with.
 2. Has the client agreed to pooled voiceprints and to recordings staying on the server (section 9)?
-3. How long should sound be kept on the server: for ever, or a set time (section 8.3)?
-4. Should a laptop keep the sound of its own meetings after uploading them? Proposed: yes, so it works away from the office.
+3. How long should sound be kept on the server: for ever, or a set time (section 8.3)? Answered 16 Dec 2026: for good by default, with the option of a set number of days (`AFTERWORD_SERVER_KEEP_SOUND_DAYS`).
+4. Should a laptop keep the sound of its own meetings after uploading them? Answered 16 Dec 2026: yes, for good by default, with a set number of days as an option in Settings (Recording, `app/keep_recordings.py`). A shared meeting keeps its sound until the library has it; one the library still keeps is fetched again when the meeting is opened.
 5. Who backs up the server, and how often?
 
 ## 13. Checks before release
