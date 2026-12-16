@@ -2265,6 +2265,23 @@ docker build -f server/Dockerfile from main d7c3939; each meeting copied fresh a
 - Note: Parakeet was 3-5x slower when the models were read from the Windows folder through Docker Desktop's file sharing; on a Docker volume it took 37-44 s, like Windows. Mount models from a Linux disk on a real server.
 - Note: Peak memory as the container counts it includes the file cache of the 4 GB model: plan on about 11-12 GB for each Cohere worker. Docker here had 12 cores and 16.7 GB.
 
+### Live notes first words, worker started at Record against one standing by
+
+`2026-12-16-live-notes-first-words-worker-started-at-record-against-one-standing-by` · 2026-12-16 · 02-board-room (mic track, first 45 s, played in real time)
+
+time_first_words.py (scratch): LiveFeed on the real models, board-room mode; cold starts the worker at Record, warm takes over a live_feed.Standby that had reported standing by and waited 2 s more; first-word time is when live/draft.json first held words, minus the first word's start in the recording
+
+- warm shown after record s: [2.91, 2.91, 2.91]
+- warm after said s: [1.23, 1.23, 1.23]
+- cold after said s: [5.34, 6.73, 8.23]
+- standby working set gb: 0.73
+- standby ready after s: [3.81, 7.01, 5.83, 6.14]
+- first word said at s: 1.68
+- standby private gb: 1.05
+- cold shown after record s: [7.02, 8.41, 9.91]
+- Note: Three runs each, build PC, under load from other sessions. The streaming model needs sherpa-onnx, which the shared dev venv lacked: it was put on PYTHONPATH from a scratch folder; without it both fall back to the quick draft (13-20 s).
+- Note: Standby memory measured once, 5 s after it reported standing by: process tree working set and private bytes.
+
 ## Notes on runs
 
 - `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).

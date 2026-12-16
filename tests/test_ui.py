@@ -87,6 +87,7 @@ def window(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(record_module, "system_capture", _FakeSystem)
     monkeypatch.setattr(record_module, "MicSource", _FakeSource)
     monkeypatch.setattr(record_module, "rescan_microphones", lambda: True)  # no real sound system restarted
+    monkeypatch.setattr(record_module, "live_standby", lambda db: None)  # no live worker started ahead
     monkeypatch.setattr(record_module, "live_feed", lambda db, folder, mode, engine="parakeet": None)  # no live worker in these tests
     monkeypatch.setattr(people_module, "input_devices", lambda: [Device("Laptop mic", True), Device("Table mic", False)])
     monkeypatch.setattr(people_module, "MicSource", _FakeSource)
@@ -417,6 +418,92 @@ def test_the_live_worker_is_handed_on_to_finish_the_meeting_it_recorded(window, 
     assert processed == folder and worker is live
     assert live.events[1:] == ["stopped"]  # not closed: it is the processing panel's now
     assert window.record_view.take_worker(folder) is None  # and it is handed on once
+
+
+class _Standby:
+    """Stands in for a live worker started ahead of the recording (live_feed.Standby)."""
+
+    def __init__(self):
+        self.started = self.closed = 0
+        self.usable = False
+
+    def start(self):
+        self.started += 1
+        self.usable = True
+        return True
+
+    def close(self):
+        self.closed += 1
+        self.usable = False
+
+
+def _standbys(monkeypatch):
+    made = []
+    monkeypatch.setattr(record_module, "live_standby", lambda db: made.append(_Standby()) or made[-1])
+    return made
+
+
+def test_showing_the_record_page_starts_a_live_worker_ahead_and_the_recording_takes_it(window, monkeypatch):
+    from app.capture.live_feed import LiveFeed
+
+    standbys = _standbys(monkeypatch)
+    given = []
+
+    class Feed(LiveFeed):
+        def start(self, rates):
+            given.append(self._standby)
+            return False  # no worker after all: the recording goes ahead without live notes
+
+    monkeypatch.setattr(record_module, "live_feed", lambda db, folder, mode, engine: Feed(folder, mode))
+    monkeypatch.setattr(window, "process", lambda folder: None)
+    window.show()
+    window.show_record()
+    QApplication.processEvents()
+    assert len(standbys) == 1 and standbys[0].started == 1
+    window.record_view.prepare_live()  # shown again, or Teams' join screen: the one waiting is kept
+    assert len(standbys) == 1
+
+    window.record_view.start()
+    assert given == [standbys[0]] and standbys[0].closed == 0  # handed to the recording's feed, not let go
+    window.record_view.prepare_live()
+    assert len(standbys) == 1  # not while recording
+    window.record_view.stop()
+    window.hide()
+
+
+def test_a_live_worker_waiting_is_let_go_when_the_recording_gets_none_or_the_app_quits(window, monkeypatch):
+    standbys = _standbys(monkeypatch)
+    monkeypatch.setattr(window, "process", lambda folder: None)  # live_feed gives None in these tests
+    view = window.record_view
+    view.prepare_live()
+    view.start()
+    view.stop()
+    assert standbys[0].closed == 1
+
+    view.prepare_live()
+    standbys[1].usable = False  # it went by itself: a new one is started
+    view.prepare_live()
+    assert standbys[1].closed == 1 and standbys[2].started == 1
+    window.shut_down()
+    assert standbys[2].closed == 1
+
+
+def test_teams_join_screen_starts_a_live_worker_ahead_of_the_meeting(window, monkeypatch):
+    standbys = _standbys(monkeypatch)
+    teams, poll = _watch(window, monkeypatch)
+    joining = {"now": False}
+    window._about_to_join = lambda: joining["now"]
+
+    poll(30)
+    assert standbys == []
+    joining["now"] = True
+    poll(30)
+    assert len(standbys) == 1 and standbys[0].started == 1
+
+    window._about_to_join = lambda: 1 / 0  # a failed look costs only the head start
+    standbys[0].usable = False
+    poll(30)
+    assert len(standbys) == 1
 
 
 def test_live_notes_show_the_workers_draft_while_recording(window, monkeypatch):

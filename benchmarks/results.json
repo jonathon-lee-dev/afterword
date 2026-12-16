@@ -25110,6 +25110,62 @@
     "Parakeet was 3-5x slower when the models were read from the Windows folder through Docker Desktop's file sharing; on a Docker volume it took 37-44 s, like Windows. Mount models from a Linux disk on a real server.",
     "Peak memory as the container counts it includes the file cache of the 4 GB model: plan on about 11-12 GB for each Cohere worker. Docker here had 12 cores and 16.7 GB."
    ]
+  },
+  {
+   "id": "2026-12-16-live-notes-first-words-worker-started-at-record-against-one-standing-by",
+   "when": "2026-12-16T00:07:39+00:00",
+   "kind": "live-notes-latency",
+   "name": "Live notes first words, worker started at Record against one standing by",
+   "solution": null,
+   "recording": "02-board-room (mic track, first 45 s, played in real time)",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "98234a1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "time_first_words.py (scratch): LiveFeed on the real models, board-room mode; cold starts the worker at Record, warm takes over a live_feed.Standby that had reported standing by and waited 2 s more; first-word time is when live/draft.json first held words, minus the first word's start in the recording",
+   "results": {
+    "warm_shown_after_record_s": [
+     2.91,
+     2.91,
+     2.91
+    ],
+    "warm_after_said_s": [
+     1.23,
+     1.23,
+     1.23
+    ],
+    "cold_after_said_s": [
+     5.34,
+     6.73,
+     8.23
+    ],
+    "standby_working_set_gb": 0.73,
+    "standby_ready_after_s": [
+     3.81,
+     7.01,
+     5.83,
+     6.14
+    ],
+    "first_word_said_at_s": 1.68,
+    "standby_private_gb": 1.05,
+    "cold_shown_after_record_s": [
+     7.02,
+     8.41,
+     9.91
+    ]
+   },
+   "notes": [
+    "Three runs each, build PC, under load from other sessions. The streaming model needs sherpa-onnx, which the shared dev venv lacked: it was put on PYTHONPATH from a scratch folder; without it both fall back to the quick draft (13-20 s).",
+    "Standby memory measured once, 5 s after it reported standing by: process tree working set and private bytes."
+   ]
   }
  ]
 }

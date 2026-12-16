@@ -89,3 +89,17 @@ def test_teams_must_be_running_for_a_meeting(monkeypatch):
 def test_the_running_programs_can_be_listed_on_this_computer():
     names = teams.process_names()
     assert any(name.lower() == "python.exe" or name.lower().startswith("python") for name in names)
+
+def test_the_join_screen_holding_the_microphone_means_a_meeting_is_about_to_start(monkeypatch):
+    state = {"mic": True, "running": True, "titles": [MAIN, PREJOIN]}
+    monkeypatch.setattr(teams, "mic_in_use", lambda: state["mic"])
+    monkeypatch.setattr(teams, "teams_running", lambda names=None: state["running"])
+    monkeypatch.setattr(teams, "window_titles", lambda: state["titles"])
+
+    assert teams.about_to_join() and not teams.probe()
+    state["titles"] = [MAIN, MEETING]
+    assert not teams.about_to_join() and teams.probe()  # joined
+    state.update(titles=[MAIN, PREJOIN], mic=False)
+    assert not teams.about_to_join()
+    state.update(mic=True, running=False)
+    assert not teams.about_to_join()

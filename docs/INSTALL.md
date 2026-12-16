@@ -246,7 +246,7 @@ Click **Settings** at the bottom of the bar down the left edge.
 - **Teams meetings.** Untick the box if you do not want the app to offer to record when a Teams meeting starts.
 - **Microsoft 365 (optional).** Sign in to have the attendees filled in from your calendar, and voices matched against the invited people first. A second box names the people on a Teams call from Teams' own transcript (see above).
 - **Processing.** Four boxes choose how a meeting is turned into a transcript. The first, second and fourth are ticked to begin with, and each can be changed at any time:
-  - **Start on the transcript while the meeting is still being recorded.** Untick it if calls stutter while you record: the app then does all the work after the meeting, and there are no live notes.
+  - **Start on the transcript while the meeting is still being recorded.** Untick it if calls stutter while you record: the app then does all the work after the meeting, and there are no live notes. While it is ticked, the app gets the live notes ready when you open the Record page or Teams shows its "join" screen, so the first words appear about a second after recording starts. This holds about 0.75 GB of memory until the recording starts, or for ten minutes if none does.
   - **Separate the speakers with the newer model (Nemotron).** Untick it to go back to the earlier model, pyannote, which is slower.
   - **Use the smaller speech model (8-bit).** It needs less memory. Its words differ from the full model's in a few places.
   - **Use the faster voiceprint check.** Untick it to make every voiceprint after the meeting, the earlier way.
