@@ -608,6 +608,39 @@ def test_a_slide_that_never_gets_drawn_still_ends(qapp):
     assert ended
 
 
+def test_a_meetings_transcript_is_got_ready_behind_its_summary(window, qapp, tmp_path):
+    from app.ui import main_window as main_module
+
+    first, first_folder = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", summary_text=SUMMARY)
+    second, second_folder = _add(window, tmp_path, "2026-12-11T11:25:00+11:00", summary_text=SUMMARY)
+    window.show()
+    window.resize(1400, 800)
+    view, header = window.transcript_view, window._meeting_header
+    window._meeting_clicked(_item(window, first))
+    window._meeting_clicked(_item(window, second))  # straight on down the list: the first is never built
+    QTest.qWait(main_module.READY_AFTER_MS + 150)
+    assert view.transcript is not None and view.transcript.folder == Path(second_folder)
+    assert window._stack.currentWidget() is window.meeting_preview  # still the Summary, nothing else changed
+    assert header.tab() == "summary" and not view.isVisible()
+
+    opened = []
+    original = view.open
+    view.open = lambda *a, **k: (opened.append(a), original(*a, **k))
+    header.transcript_tab.click()
+    assert opened == []  # built already: only shown
+    assert window._stack.currentWidget() is view
+
+    # Written since by something else (the word check, say): read again, not shown as it was.
+    header.summary_tab.click()
+    path = Path(second_folder, "transcript.json")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["turns"][0]["text"] = "Changed on disk."
+    path.write_text(json.dumps(data), encoding="utf-8")
+    header.transcript_tab.click()
+    assert len(opened) == 1 and view.transcript.turns[0]["text"] == "Changed on disk."
+    window.hide()
+
+
 def test_switching_tabs_leaves_the_people_in_the_heading_as_they_are(window, qapp, tmp_path):
     meeting_id, folder = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", summary_text=SUMMARY)
     window._meeting_clicked(_item(window, meeting_id))

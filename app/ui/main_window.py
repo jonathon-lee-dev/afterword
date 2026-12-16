@@ -151,6 +151,7 @@ TRAY_HINT_SETTING = "tray_hint_shown"
 # Below this width the window shows one thing at a time: the sidebar, or the view picked from it.
 NARROW_BELOW = 720
 SHORT_BELOW = 640  # a window shorter than this keeps the sidebar's processing panel brief
+READY_AFTER_MS = 300  # how long a meeting's Summary stays in front before its transcript is built out of sight
 SIDEBAR_WIDTH, SIDEBAR_MAX = 272, 380
 # From this width the calendar sits in its own column left of the meetings, as in Outlook; below
 # it, the calendar button beside the search opens it instead.
@@ -824,6 +825,13 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self._splitter = splitter
         self._slide: slide.ColumnSlide | None = None  # the columns sliding away or back (_sliding)
+        # A meeting's transcript is built out of sight a moment after its Summary shows (_get_transcript_ready); a
+        # click on another meeting before then puts it off again, so going down the list builds none on the way.
+        self._ready_folder: str | None = None
+        self._ready_timer = QTimer(self)
+        self._ready_timer.setSingleShot(True)
+        self._ready_timer.setInterval(READY_AFTER_MS)
+        self._ready_timer.timeout.connect(self._get_transcript_ready)
         self._sliding_depth = 0
 
         # Fit the screen it opens on: a small laptop or a tablet gets a smaller window, never one that hangs off the edge.
@@ -1457,16 +1465,46 @@ class MainWindow(QMainWindow):
             self.open_preview(meeting.folder)
 
     def _open_transcript_tab(self, folder: str) -> None:
-        """The Transcript tab: the transcript already open stays as it is (the line picked, Undo); another
-        is read from its file."""
-        if self._showing(folder) and folder != self._processing_folder and folder not in self._queue:
+        """The Transcript tab: the transcript already open (or got ready behind the Summary) stays as it is (the
+        line picked, Undo); another, or one written since by something else, is read from its file."""
+        if self._held_as_is(folder):
             self._show_transcript_again(folder)
         else:
             self.open_transcript(folder)
 
+    def _held_as_is(self, folder: str) -> bool:
+        """The transcript view holds this meeting's transcript, as its file still is, and it is not being processed again."""
+        return (self._showing(folder) and folder != self._processing_folder and folder not in self._queue
+                and not self.transcript_view.transcript.changed_on_disk())
+
+    def _get_transcript_ready(self) -> None:
+        """Build the transcript of the meeting whose Summary is in front, out of sight, so that its tab opens at once
+        rather than after a fifth of a second of building on a long meeting. It replaces the transcript held before
+        (and its Undo), as opening the tab would."""
+        folder = self._ready_folder
+        if (self._stack.currentWidget() is not self.meeting_preview or self._meeting_header.folder != folder
+                or self._held_as_is(folder) or folder == self._processing_folder or folder in self._queue
+                or not (Path(folder) / TRANSCRIPT_JSON).is_file()):
+            return
+        meeting = self._meeting_for(folder)
+        try:
+            self.transcript_view.open(folder, meeting.id if meeting else None)
+        except (OSError, ValueError, KeyError):
+            return  # it is read again, and says what is wrong, when its tab is opened
+
+    def _prepare_sound(self, meeting: Meeting | None) -> None:
+        """What playing a line will find: a library meeting's sound is fetched now, and what to say while there is none."""
+        if meeting is not None and self._library_sync is not None and not has_sound(meeting):
+            self._library_sync.want_sound(meeting.uid)  # a meeting from the library: its sound is fetched now
+        # What playing a line says while there is no sound here: on its way, or no longer kept.
+        self.transcript_view.sound_on_server = (
+            meeting is None or not keep_recordings.deleted_here(self.db, meeting) or self._sound_on_server(meeting)
+        )
+
     def _show_transcript_again(self, folder: str) -> None:
         """Bring back the transcript that is still open, with its meeting picked in the list."""
         meeting = self._meeting_for(folder)
+        self._prepare_sound(meeting)
         self._selected_id = meeting.id if meeting else None
         self._show_heading(folder, meeting, len(self.transcript_view.transcript.flagged()))
         self._select_in_list(meeting)
@@ -1507,6 +1545,8 @@ class MainWindow(QMainWindow):
         self._selected_id = meeting.id
         self._select_in_list(meeting)
         self._show_view(self.meeting_preview)
+        self._ready_folder = folder
+        self._ready_timer.start()  # once the summary is on screen: its transcript, out of sight
 
     def show_record(self) -> None:
         self._selected_id = None
@@ -1519,12 +1559,7 @@ class MainWindow(QMainWindow):
             self.open_pending(folder)
             return
         meeting = self._meeting_for(folder)
-        if meeting is not None and self._library_sync is not None and not has_sound(meeting):
-            self._library_sync.want_sound(meeting.uid)  # a meeting from the library: its sound is fetched now
-        # What playing a line says while there is no sound here: on its way, or no longer kept.
-        self.transcript_view.sound_on_server = (
-            meeting is None or not keep_recordings.deleted_here(self.db, meeting) or self._sound_on_server(meeting)
-        )
+        self._prepare_sound(meeting)
         self._show_heading(folder, meeting, 0)  # first, so the count the transcript sends when drawn is its own
         self.transcript_view.open(folder, meeting.id if meeting else None)
         self._selected_id = meeting.id if meeting else None
