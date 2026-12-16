@@ -302,7 +302,8 @@ class SettingsDialog(QDialog):
                 "The app has to be running: open, or in the notification area by the clock."
             ),
         )
-        detect_section.setVisible(teams.available())
+        if not teams.available():
+            detect_section.hide()  # never shown here: without a parent yet, showing it would make it a window
 
         # The Microsoft 365 calendar: who was invited to the meeting being recorded
         self._sign_in_worker: _SignInWorker | None = None
@@ -611,7 +612,8 @@ class SettingsDialog(QDialog):
                 "its window, so it is ready to notice a Teams meeting."
             ),
         )
-        login_section.setVisible(autostart.available())
+        if not autostart.available():
+            login_section.hide()
 
         # Vocabulary
         self._vocabulary = QTableWidget(0, 2)
@@ -773,12 +775,25 @@ class SettingsDialog(QDialog):
         self._picker_bar = picker_bar
         self._stack = QStackedWidget()
         self._nav_icons = [icon_name for _, icon_name, _, _ in pages]  # drawn again in a look picked here
-        for name, icon_name, about, page_sections in pages:
+        # Only the page Settings opens on is put together now; each other one the first time it is picked
+        # (_show_page), as laying out all of them made Settings take a third of a second or more to open.
+        # Until then their sections wait in a hidden holder, so the dialog still owns them.
+        first = min(SettingsDialog._last_page, len(pages) - 1)
+        self._waiting = QWidget(self)
+        self._waiting.hide()
+        self._unbuilt: dict[int, tuple] = {}
+        for index, (name, icon_name, about, page_sections) in enumerate(pages):
             item = QListWidgetItem(self._nav_icon(icon_name), name)
             item.setToolTip(about)
             self._nav.addItem(item)
             self._picker.addItem(name)
-            self._stack.addWidget(self._page(name, about, page_sections))
+            if index == first:
+                self._stack.addWidget(self._page(name, about, page_sections))
+            else:
+                for section in page_sections:
+                    section.setParent(self._waiting)
+                self._unbuilt[index] = (name, about, page_sections)
+                self._stack.addWidget(QWidget())
         self._nav.currentRowChanged.connect(self._show_page)
         self._picker.currentIndexChanged.connect(self._show_page)
 
@@ -801,7 +816,7 @@ class SettingsDialog(QDialog):
 
         self.setMinimumSize(340, 360)
         fit_to_screen(self, 800, 680)
-        self._show_page(min(SettingsDialog._last_page, len(pages) - 1))
+        self._show_page(first)
         self._fit_width()
 
     @staticmethod
@@ -847,6 +862,11 @@ class SettingsDialog(QDialog):
     def _show_page(self, index: int) -> None:
         if not 0 <= index < self._stack.count():
             return
+        if index in self._unbuilt:
+            stand_in = self._stack.widget(index)
+            self._stack.insertWidget(index, self._page(*self._unbuilt.pop(index)))
+            self._stack.removeWidget(stand_in)
+            stand_in.deleteLater()
         self._stack.setCurrentIndex(index)
         for chooser, choose in ((self._nav, self._nav.setCurrentRow), (self._picker, self._picker.setCurrentIndex)):
             chooser.blockSignals(True)

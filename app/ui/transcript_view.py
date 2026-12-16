@@ -2,6 +2,7 @@
 
 import json
 import math
+import re
 import time
 import weakref
 from collections.abc import Callable
@@ -122,6 +123,7 @@ _FIT_AT_ONCE = 150
 _FIT_SLICE_S = 0.010
 _FIT_AHEAD = 400
 _SIZES_KEPT = 50_000  # line heights remembered (_HtmlDelegate.sizeHint), at most
+_DIGITS = re.compile(r"\d")
 # A narrow window stacks the naming panel under the transcript. The table keeps room for its heading and a few lines,
 # and the naming panel for its caption and the top of a card, before the page scrolls instead.
 _TABLE_MIN_HEIGHT, _NAMING_MIN_HEIGHT, _NAMING_MAX_HEIGHT = 200, 140, 360
@@ -797,7 +799,8 @@ class TranscriptView(QWidget):
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setHighlightSections(False)
         for column in _FITTED:
-            header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)  # as wide as their contents: _fit_fixed_columns
+        self._check_needs = 0  # how wide the check column is when it shows (_fit_fixed_columns)
         header.setSectionResizeMode(TEXT, QHeaderView.ResizeMode.Stretch)
         # Row heights follow the column widths, once the columns have all settled: several change in one go,
         # and a height worked out between two of those changes would be for a width that no longer holds.
@@ -1051,8 +1054,18 @@ class TranscriptView(QWidget):
             self._buttons[key].setIcon(theme.icon(name, "doubt_ink" if key == "delete" else "ink"))
         for column, (_, name) in enumerate(_HEADINGS):
             self._table.horizontalHeaderItem(column).setIcon(theme.icon(name, "faint"))
-        if self._transcript is not None:
+        # The lines are drawn again in the new look's colours: now if they are in view, else once they next are,
+        # as on a long transcript that is a fifth of a second the look switch need not wait for.
+        self._old_look = self._transcript is not None and not self.isVisible()
+        if self._transcript is not None and not self._old_look:
             self.refresh()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._old_look:
+            self._old_look = False
+            if self._transcript is not None:
+                self.refresh()
 
     # Fitting the window
 
@@ -1118,6 +1131,7 @@ class TranscriptView(QWidget):
                 for delegate in self._delegates:
                     delegate.forget_sizes()
                 self._rows_fitted_for = None
+                self._fit_fixed_columns()
             return super().eventFilter(watched, event)
         # The table's own width is what matters, and it changes after this view's: with the splitter, or a scroll bar.
         if watched is self._table.viewport():
@@ -1132,7 +1146,31 @@ class TranscriptView(QWidget):
 
     def _check_width(self) -> int:
         """How wide the check column is when it shows, hidden or not."""
-        return max(self._table.horizontalHeader().sectionSizeHint(CHECK), self._table.sizeHintForColumn(CHECK))
+        return self._check_needs
+
+    def _fit_fixed_columns(self) -> None:
+        """Make the time, speaker and check columns as wide as their widest cell and their heading. Only one
+        line of each time, name and set of badges is measured: a long transcript has hundreds of lines but
+        a few names, and Qt fitting them itself measured every line on every change to the table's layout."""
+        table = self._table
+        header = table.horizontalHeader()
+        for column in _FITTED:
+            role = BADGES_ROLE if column == CHECK else Qt.ItemDataRole.DisplayRole
+            seen, widest = set(), header.sectionSizeHint(column)
+            for row in range(table.rowCount()):
+                index = table.model().index(row, column)
+                value = index.data(role)
+                if column == CHECK:
+                    value = tuple(map(tuple, value or ()))
+                elif column == TIME:  # every time differs, but its digits are all one width (theme.tabular)
+                    value = _DIGITS.sub("0", value or "")
+                if value not in seen:
+                    seen.add(value)
+                    widest = max(widest, table.sizeHintForIndex(index).width())
+            if column == CHECK:
+                self._check_needs = widest
+            if header.sectionSize(column) != widest and not (column == CHECK and table.isColumnHidden(CHECK)):
+                header.resizeSection(column, widest)
 
     def _fit_columns(self) -> None:
         """Give the words the room that is left. Where that is too little to read them, the check column goes and
@@ -1153,6 +1191,8 @@ class TranscriptView(QWidget):
                 for delegate in self._delegates:
                     delegate.last_column = TEXT if inline else CHECK
                 self._table.setColumnHidden(CHECK, inline)
+                if not inline and header.sectionSize(CHECK) != self._check_needs:
+                    header.resizeSection(CHECK, self._check_needs)  # it may have been measured again while hidden
                 self._table.viewport().update()
             room = width - (0 if inline else header.sectionSize(CHECK) or self._check_width())
             least = _TEXT_MIN_INLINE if inline else _TEXT_MIN_WIDTH
@@ -1296,6 +1336,7 @@ class TranscriptView(QWidget):
         }
 
     def refresh(self) -> None:
+        self._old_look = False  # drawn now in the look in use
         transcript = self._transcript
         if transcript is not self._shown:  # another transcript, or this one read again: nothing to undo in it yet
             self._shown = transcript
@@ -1315,14 +1356,8 @@ class TranscriptView(QWidget):
         name_font.setWeight(QFont.Weight.Medium)
         time_font = theme.tabular(self._table.font())
 
-        # A column sized to fit its contents measures every line again each time a cell is written over: on an
-        # hour's transcript drawn a second time (another meeting opened, or a line changed), about two million
-        # measurements, a minute or more. Held at their widths while the cells are written, they are measured once after.
-        # An empty table (the first transcript opened) is quicker left as it is.
-        header = self._table.horizontalHeader()
-        held = _FITTED if self._table.rowCount() else ()
-        for column in held:
-            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
+        # The columns that fit their contents are sized once the cells are written (_fit_fixed_columns), not by Qt,
+        # which would measure every line again each time a cell is written over.
         self._table.setRowCount(len(transcript.turns))
         for i, turn in enumerate(transcript.turns):
             flags = turn.get("flags", [])
@@ -1365,8 +1400,7 @@ class TranscriptView(QWidget):
                 )
             else:
                 self._table.removeCellWidget(i, TEXT)
-        for column in held:
-            header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        self._fit_fixed_columns()
         self._fit_columns()
         if 0 <= row < self._table.rowCount():
             self._table.selectRow(row)
