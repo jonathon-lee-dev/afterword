@@ -16,15 +16,17 @@ when the connection next changes, when the app starts, and every RETRY_MINUTES m
 Requests go on background threads, so the window never waits for the service: one word check and
 one summary at a time, side by side. A meeting checked and summarised automatically is checked
 first and summarised once the check is done, because the check now changes the words itself: a
-summary made alongside it would be written from the misheard words and be out of date at once (on
-a 30-minute meeting about 60 s in all, against 40 s side by side). If the check fails, the summary
+summary made alongside it would be written from the misheard words and be out of date at once. On a
+30-minute meeting with OpenAI the two took about 55 s in all on its standard tier, and about 20 s on
+its fast tier (Settings: Speed; tested 16 Dec 2026, benchmarks/README.md). If the check fails, the summary
 goes ahead from the words as they are. Another meeting's check can run beside this one's summary.
 The summary is written from the transcript as it is when asked for; names added afterwards make it
 stale, and Summarise again includes them.
 
 A summary is shown while it is written: the service streams it, and `draft` holds the text so far
 (`writing` says when it grows, at most every WRITING_EVERY seconds). On a 30-minute meeting the first
-words came after about 9 s, against about 30 s for the whole summary. The draft is dropped when the
+words came after about 5 to 9 s, against about 30 s for the whole summary (about 3 s and 10 s on
+OpenAI's fast tier). The draft is dropped when the
 answer comes; what is saved and shown then is the answer.
 """
 
