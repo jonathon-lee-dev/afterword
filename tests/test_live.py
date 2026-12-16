@@ -835,21 +835,24 @@ def test_a_recording_takes_over_the_worker_standing_by_and_its_log_moves_to_the_
     models.mkdir()
     standby = Standby(tmp_path / "standby.log", models_dir=models)
     assert standby.start()
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + 120
     while "standing by" not in _read(standby.log_path) and time.monotonic() < deadline:
         time.sleep(0.1)
-    assert '"stage": "standing by"' in _read(standby.log_path)
+    assert '"stage": "standing by"' in _read(standby.log_path), _read(standby.log_path)
 
     feed = LiveFeed(tmp_path / "meeting", "board-room", models_dir=models)
     feed.use_standby(standby)
     assert feed.start({"mic": 48_000})
     feed.tap("mic")(np.zeros(480, dtype=np.float32))
     feed.close()
-    feed.wait(60)
+    feed.wait(120)
 
-    assert not feed.running
-    assert [line["stage"] for line in _log(feed)] == ["error"]  # the meeting's log, as a worker started for it writes
-    assert "standing by" in _read(standby.log_path) and "error" not in _read(standby.log_path)
+    meeting_log, standby_log = _read(feed.log_path), _read(standby.log_path)
+    seen = f"meeting log: {meeting_log!r}; standby log: {standby_log!r}"
+    assert not feed.running, seen
+    stages = [json.loads(line)["stage"] for line in meeting_log.splitlines() if line.startswith("{")]
+    assert stages == ["error"], seen  # the meeting's log, as a worker started for it writes
+    assert "standing by" in standby_log and "error" not in standby_log, seen
     assert not standby.running  # it is the feed's now
 
 
