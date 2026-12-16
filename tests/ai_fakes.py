@@ -77,10 +77,12 @@ class FakeOpenAI:
 
     def __init__(self, answer="An answer.", finish_reason="stop", error=None, refusal=None,
                  models=("gpt-6.1-terra", "text-embedding-3-large", "gpt-6-luna", "whisper-1"), usage=(1500, 400),
-                 prompt_tokens=None):
+                 prompt_tokens=None, tier=None):
         """`usage`: (prompt, completion) tokens, as OpenAI counts them; None for a service that gives no count.
-        `prompt_tokens`: what the service says it read, in place of usage's first number."""
+        `prompt_tokens`: what the service says it read, in place of usage's first number.
+        `tier`: the tier the service says it answered on, as OpenAI does ("default", "fast"); None for one that does not say."""
         self.requests = []
+        self.tier = tier
         self.answer, self.finish_reason, self.error, self.refusal, self._models = answer, finish_reason, error, refusal, models
         if prompt_tokens is not None:
             usage = (prompt_tokens, usage[1] if usage else 0)
@@ -96,13 +98,17 @@ class FakeOpenAI:
         if request.get("stream"):
             return self._chunks(usage if (request.get("stream_options") or {}).get("include_usage") else None)
         message = SimpleNamespace(content=self.answer, refusal=self.refusal)
-        return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=self.finish_reason)], usage=usage)
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=message, finish_reason=self.finish_reason)], usage=usage, service_tier=self.tier
+        )
 
     def _chunks(self, usage):
         """The answer as Chat Completions streams it: pieces of text, then the reason it stopped, then the tokens used."""
         def chunk(content=None, refusal=None, finish_reason=None):
             delta = SimpleNamespace(content=content, refusal=refusal)
-            return SimpleNamespace(choices=[SimpleNamespace(index=0, delta=delta, finish_reason=finish_reason)], usage=None)
+            return SimpleNamespace(
+                choices=[SimpleNamespace(index=0, delta=delta, finish_reason=finish_reason)], usage=None, service_tier=self.tier
+            )
 
         for piece in pieces(self.answer or ""):
             yield chunk(content=piece)
@@ -134,6 +140,7 @@ def connection_error(sdk):
 
 CLAUDE = ai.Choice("anthropic", "", "claude-sonnet-5-5", "sk-ant-test")
 OPENAI = ai.Choice("openai", "https://api.openai.com/v1", "gpt-6.1-terra", "sk-test")
+OPENAI_FAST = ai.Choice("openai", "https://api.openai.com/v1", "gpt-6.1-terra", "sk-test", ai.OPENAI_FAST)  # Settings: Speed, Fast
 GROK = ai.Choice("xai", "https://api.x.ai/v1", "grok-4.3", "xai-test")
 LOCAL = ai.Choice("custom", "http://localhost:11434/v1", "llama3", None)
 
