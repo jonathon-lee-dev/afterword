@@ -11,9 +11,9 @@ import tempfile
 from pathlib import Path
 from string import Template
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
-from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QWidget
+from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QMenu, QWidget
 
 from app.store.paths import FONTS_DIR
 
@@ -168,13 +168,13 @@ QPushButton[seg="right"] { border-top-left-radius: 0; border-bottom-left-radius:
 QPushButton[seg="top"] { border-bottom-left-radius: 0; border-bottom-right-radius: 0; text-align: left; }
 QPushButton[seg="bottom"] { border-top-left-radius: 0; border-top-right-radius: 0; border-top: 0; text-align: left; }
 
-QLineEdit, QPlainTextEdit, QComboBox, QDoubleSpinBox {
+QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QDoubleSpinBox {
     background: $field; color: $ink; border: 1px solid $line; border-radius: 6px;
     selection-background-color: $accent; selection-color: $on_accent;
 }
 QLineEdit, QComboBox, QDoubleSpinBox { padding: 7px 10px; min-height: 18px; }
-QPlainTextEdit { padding: 6px 8px; }
-QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QComboBox:on, QDoubleSpinBox:focus { border-color: $accent; }
+QPlainTextEdit, QTextEdit { padding: 6px 8px; }
+QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus, QComboBox:on, QDoubleSpinBox:focus { border-color: $accent; }
 QComboBox:disabled, QLineEdit:disabled, QDoubleSpinBox:disabled { color: $faint; background: $raised; }
 QComboBox QLineEdit { background: transparent; border: 0; padding: 0; min-height: 0; }
 QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 30px; border: 0; }
@@ -187,9 +187,25 @@ QComboBox QAbstractItemView {
 }
 QComboBox QAbstractItemView::item { padding: 6px 8px; border-radius: 5px; color: $ink; }
 QComboBox QAbstractItemView::item:selected, QComboBox QAbstractItemView::item:hover { background: $raised; color: $ink; }
-QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { border: 0; background: transparent; width: 22px; }
-QDoubleSpinBox::up-arrow { image: url($up); width: 10px; height: 10px; }
-QDoubleSpinBox::down-arrow { image: url($down); width: 10px; height: 10px; }
+/* The window a list sits in is see-through (see_through_popups), so only the list's rounded panel shows. */
+QComboBoxPrivateContainer { background: transparent; border: 0; }
+
+/* Every menu, as in Windows 11: a meeting's ⋯ menu, the tray icon's, a text box's right-click menu and
+   the calendar's months. A panel with round corners, and round items with a soft wash under the pointer,
+   like a drop-down's list; never Fusion's square menu with a solid blue bar. */
+QMenu { background: $panel; color: $ink; border: 1px solid $line; border-radius: 8px; padding: 4px; }
+QMenu::item { background: transparent; padding: 6px 24px 6px 10px; border-radius: 4px; }
+QMenu::item:selected { background: $raised; color: $ink; }
+QMenu::item:disabled { background: transparent; color: $faint; }
+QMenu::icon { padding-left: 8px; }
+QMenu::indicator { width: 16px; height: 16px; padding-left: 6px; }
+QMenu::indicator:checked { image: url($menu_tick); }
+QMenu::right-arrow { image: url($right); width: 12px; height: 12px; padding-right: 6px; }
+QMenu::separator { height: 1px; background: $line_soft; margin: 4px 6px; }
+/* Also the calendar's year box (a QSpinBox), shown after a click on the year: the theme's arrows, not Fusion's buttons. */
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button, QSpinBox::up-button, QSpinBox::down-button { border: 0; background: transparent; width: 22px; }
+QDoubleSpinBox::up-arrow, QSpinBox::up-arrow { image: url($up); width: 10px; height: 10px; }
+QDoubleSpinBox::down-arrow, QSpinBox::down-arrow { image: url($down); width: 10px; height: 10px; }
 
 QCheckBox { spacing: 8px; }
 QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid $muted; border-radius: 5px; background: $field; }
@@ -349,6 +365,7 @@ def _prepare(application: QApplication) -> None:
     """Once per run: Qt's own cross-platform style, and the app's typeface."""
     # Fusion draws the same controls on Windows and Mac, coloured by the palette and the stylesheet.
     application.setStyle("Fusion")
+    application.installEventFilter(_round_popups)
     for file in sorted(FONTS_DIR.glob("*.ttf")):
         _families.update(QFontDatabase.applicationFontFamilies(QFontDatabase.addApplicationFont(str(file))))
     font = QFont(application.font())
@@ -369,7 +386,13 @@ def apply(application: QApplication, name: str) -> None:
         _prepare(application)
         _prepared = True
     application.setPalette(_palette(tokens()))
-    pictures = {name: _picture_file(name, colour_name) for name, colour_name in (("tick", "on_accent"), ("down", "muted"), ("up", "muted"))}
+    pictures = {
+        key: _picture_file(key, name, colour_name)
+        for key, name, colour_name in (
+            ("tick", "tick", "on_accent"), ("down", "down", "muted"), ("up", "up", "muted"),
+            ("menu_tick", "tick", "ink"), ("right", "next", "muted"),  # a menu's tick, on the panel, and a submenu's arrow
+        )
+    }
     if application.styleSheet():
         # Clear the old sheet first: Qt then restyles each widget once. Swapping one sheet straight for
         # another restyles a widget once for every widget it sits inside, about twice the wait here.
@@ -377,9 +400,9 @@ def apply(application: QApplication, name: str) -> None:
     application.setStyleSheet(_QSS.substitute(tokens(), **pictures))
 
 
-def _picture_file(name: str, colour_name: str) -> str:
+def _picture_file(key: str, name: str, colour_name: str) -> str:
     """A tick or an arrow for the stylesheet, which can only take a picture from a file: kept in the temp folder."""
-    path = Path(tempfile.gettempdir()) / f"afterword-{name}-{_current}.png"
+    path = Path(tempfile.gettempdir()) / f"afterword-{key}-{_current}.png"
     _draw(name, colour_name, 16, scale=2).save(str(path))
     return path.as_posix()
 
@@ -402,17 +425,43 @@ class DropDown(QComboBox):
 
     def showPopup(self) -> None:
         popup = self.view().window()
-        if not popup.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
-            # The list's window is see-through with no frame or shadow of its own, so only the list's
-            # rounded panel shows; a square window behind it would show at the corners.
-            popup.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint)
-            popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-            popup.setFrameShape(QFrame.Shape.NoFrame)
-            popup.setObjectName("dropdown_window")
-            popup.setStyleSheet("#dropdown_window { background: transparent; border: 0; }")  # not the list inside it
+        see_through(popup)  # as every drop-down's list is when it is first shown; done here too in case it was shown before
         super().showPopup()
         top = self.mapToGlobal(QPoint(0, 0)).y()
         popup.move(popup.x(), popup.y() + (self.GAP if popup.y() >= top else -self.GAP))
+
+
+def see_through(window: QWidget) -> None:
+    """Make a popup's window see-through, with no frame or shadow of its own, so only the rounded panel
+    the stylesheet draws in it shows: a square window behind it would show at the corners. Must be done
+    before the window is first shown."""
+    if window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
+        return
+    window.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    # Added to the flags it has: PySide's setWindowFlag(NoDropShadowWindowHint) leaves it out, so the
+    # window kept a square shadow round the rounded panel.
+    window.setWindowFlags(window.windowFlags() | Qt.WindowType.NoDropShadowWindowHint)
+    if isinstance(window, QFrame) and not isinstance(window, QMenu):
+        window.setFrameShape(QFrame.Shape.NoFrame)  # a drop-down's list window
+
+
+def _is_popup(widget: QObject) -> bool:
+    """A menu, or the window a drop-down's list opens in."""
+    return isinstance(widget, QMenu) or widget.metaObject().className() == "QComboBoxPrivateContainer"
+
+
+class _RoundPopups(QObject):
+    """Makes every menu and drop-down list in the app see-through as it is first made ready to show,
+    including ones Qt makes itself (a text box's right-click menu, a question's drop-down), so the
+    stylesheet's round corners show everywhere, not only in the app's own DropDown."""
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Polish and isinstance(watched, QWidget) and _is_popup(watched):
+            see_through(watched)
+        return False
+
+
+_round_popups = _RoundPopups()
 
 
 def _draw(name: str, colour_name: str, size: int, scale: int = 3) -> QPixmap:
