@@ -11,8 +11,8 @@ import tempfile
 from pathlib import Path
 from string import Template
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt
+from PySide6.QtGui import QColor, QCursor, QFont, QFontDatabase, QGuiApplication, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QMenu, QWidget
 
 from app.store.paths import FONTS_DIR
@@ -193,13 +193,14 @@ QComboBox QAbstractItemView {
 }
 QComboBox QAbstractItemView::item { padding: 6px 8px; border-radius: 5px; color: $ink; }
 QComboBox QAbstractItemView::item:selected, QComboBox QAbstractItemView::item:hover { background: $raised; color: $ink; }
-/* The window a list sits in is see-through (see_through_popups), so only the list's rounded panel shows. */
+/* The window a list sits in is see-through (see_through), so only the list's rounded panel and its shadow show. */
 QComboBoxPrivateContainer { background: transparent; border: 0; }
 
 /* Every menu, as in Windows 11: a meeting's ⋯ menu, the tray icon's, a text box's right-click menu and
    the calendar's months. A panel with round corners, and round items with a soft wash under the pointer,
-   like a drop-down's list; never Fusion's square menu with a solid blue bar. */
-QMenu { background: $panel; color: $ink; border: 1px solid $line; border-radius: 8px; padding: 4px; }
+   like a drop-down's list; never Fusion's square menu with a solid blue bar. The margin is the see-through
+   room for its shadow (SHADOW, see_through). */
+QMenu { background: $panel; color: $ink; border: 1px solid $line; border-radius: 8px; padding: 4px; margin: 12px; }
 QMenu::item { background: transparent; padding: 6px 24px 6px 10px; border-radius: 4px; }
 QMenu::item:selected { background: $raised; color: $ink; }
 QMenu::item:disabled { background: transparent; color: $faint; }
@@ -484,18 +485,27 @@ class DropDown(QComboBox):
         popup.move(popup.x(), popup.y() + (self.GAP if popup.y() >= top else -self.GAP))
 
 
+SHADOW = 12  # the see-through room round a popup's panel, where its soft shadow is drawn (also QMenu's margin)
+_SHADOW_DROP = 3  # the shadow falls this far below the panel, as if lit from above
+_SHADOW_ALPHA = {LIGHT: 46, DARK: 120}  # how dark the shadow is right under the panel's edge, out of 255
+
+
 def see_through(window: QWidget) -> None:
     """Make a popup's window see-through, with no frame or shadow of its own, so only the rounded panel
-    the stylesheet draws in it shows: a square window behind it would show at the corners. Must be done
-    before the window is first shown."""
+    the stylesheet draws in it shows, with a soft shadow round it (_PopupShadow). Must be done before
+    the window is first shown."""
     if window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
         return
     window.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-    # Added to the flags it has: PySide's setWindowFlag(NoDropShadowWindowHint) leaves it out, so the
-    # window kept a square shadow round the rounded panel.
-    window.setWindowFlags(window.windowFlags() | Qt.WindowType.NoDropShadowWindowHint)
+    # Frameless too: without it Windows keeps a frame it never shows, and the window's corners outside the
+    # rounded panel come out black, not see-through. Added to the flags it has: PySide's
+    # setWindowFlag(NoDropShadowWindowHint) leaves the hint out, so Windows drew a square shadow.
+    window.setWindowFlags(window.windowFlags() | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
     if isinstance(window, QFrame) and not isinstance(window, QMenu):
         window.setFrameShape(QFrame.Shape.NoFrame)  # a drop-down's list window
+        if window.layout() is not None:
+            window.layout().setContentsMargins(SHADOW, SHADOW, SHADOW, SHADOW)  # a menu's room is its stylesheet margin
+    window.installEventFilter(_popup_shadow)
 
 
 def _is_popup(widget: QObject) -> bool:
@@ -503,10 +513,62 @@ def _is_popup(widget: QObject) -> bool:
     return isinstance(widget, QMenu) or widget.metaObject().className() == "QComboBoxPrivateContainer"
 
 
+def _panel(window: QWidget) -> QRect:
+    """Where the popup's rounded panel is drawn: its window less the room for the shadow."""
+    return window.rect().adjusted(SHADOW, SHADOW, -SHADOW, -SHADOW)
+
+
+def _paint_shadow(window: QWidget) -> None:
+    """A soft shadow round the panel, fading out over the room left for it: rings of a faint shade, one a
+    pixel wider than the last, so it is darkest at the panel's edge. The panel is drawn over its middle."""
+    painter = QPainter(window)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    rings = SHADOW - _SHADOW_DROP
+    shade = QColor(0, 0, 0, max(1, _SHADOW_ALPHA.get(_current, 60) // rings))
+    painter.setBrush(shade)
+    radius = 8 if isinstance(window, QMenu) else 6  # the panel's own corner, as in the stylesheet
+    panel = QRectF(_panel(window)).translated(0, _SHADOW_DROP)
+    for spread in range(rings, 0, -1):
+        painter.drawRoundedRect(panel.adjusted(-spread, -spread, spread, spread), radius + spread, radius + spread)
+    painter.end()
+
+
+class _PopupShadow(QObject):
+    """Watches each popup made see-through: draws its shadow, keeps its panel where Qt meant the whole
+    window to go, and closes it on a click in the shadow, as a click anywhere outside the panel does."""
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        kind = event.type()
+        if kind == QEvent.Type.Paint:
+            _paint_shadow(watched)
+        elif kind == QEvent.Type.Show:
+            self._place(watched)
+        elif kind == QEvent.Type.MouseButtonPress and not _panel(watched).contains(event.position().toPoint()):
+            watched.close()
+            return True
+        return False
+
+    @staticmethod
+    def _place(window: QWidget) -> None:
+        if isinstance(window, QMenu):
+            # Qt puts the window's corner where the panel's should be: move the window out by the room
+            # round the panel, towards where the menu opened from (a menu near a screen edge opens up or left).
+            point, middle = QCursor.pos(), window.geometry().center()
+            window.move(window.x() + (-SHADOW if middle.x() >= point.x() else SHADOW),
+                        window.y() + (-SHADOW if middle.y() >= point.y() else SHADOW))
+        else:
+            # Qt sizes a drop-down's list window to the list alone: widen it by the room on every side.
+            window.setGeometry(window.geometry().adjusted(-SHADOW, -SHADOW, SHADOW, SHADOW))
+
+
+_popup_shadow = _PopupShadow()
+
+
 class _RoundPopups(QObject):
     """Makes every menu and drop-down list in the app see-through as it is first made ready to show,
     including ones Qt makes itself (a text box's right-click menu, a question's drop-down), so the
-    stylesheet's round corners show everywhere, not only in the app's own DropDown."""
+    stylesheet's round corners and the shadow show everywhere, not only in the app's own DropDown."""
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.Type.Polish and isinstance(watched, QWidget) and _is_popup(watched):

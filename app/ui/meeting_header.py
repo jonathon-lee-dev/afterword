@@ -18,7 +18,7 @@ from string import Template
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from app.store.paths import TRANSCRIPT_JSON
+from app.store.paths import MEETING_JSON, TRANSCRIPT_JSON
 from app.store.transcript import MeetingTranscript
 
 from . import theme
@@ -60,6 +60,15 @@ def detail_icon(part: str, first: bool) -> str | None:
     if part.startswith("recorded on"):
         return "server"
     return None
+
+
+def _stamp(path: Path) -> tuple[int, int] | None:
+    """When a file was last written, and its size; None when it is not there."""
+    try:
+        status = path.stat()
+    except OSError:
+        return None
+    return status.st_mtime_ns, status.st_size
 
 
 def _discard(widget: QWidget) -> None:
@@ -149,6 +158,11 @@ class MeetingHeader(QFrame):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.folder: str | None = None
         self._details = ""
+        # What the chips and the people show now, so a tab switch that changes neither leaves them as they are,
+        # and the voices last read from a transcript, with the files' stamps they were read at (_voices).
+        self._chips_shown: list[str] | None = None
+        self._people_shown: tuple | None = None
+        self._voices_read: tuple = (None, None)
 
         self.badge = QLabel()
         self.badge.setObjectName("meeting_badge")
@@ -264,20 +278,29 @@ class MeetingHeader(QFrame):
         return [part.strip() for part in self._details.split(" · ") if part.strip()]
 
     def _show_details(self) -> None:
-        _clear(self._chips)
         parts = self.details()
+        if parts == self._chips_shown:
+            return
+        self._chips_shown = parts
+        _clear(self._chips)
         for index, part in enumerate(parts):
             self._chips.addWidget(_DetailChip(part, detail_icon(part, index == 0)))
         self._chips_box.setVisible(bool(parts))
 
-    def show_people(self) -> None:
-        """The voices that spoke, named ones with their badges, read again from the meeting's transcript."""
+    def _voices(self) -> tuple[list[str], int, dict[str, int]]:
+        """The meeting's named voices, how many are not named, and the person behind each name that has one: read
+        from its transcript, or kept from the last read while the transcript's files are as they were then."""
         from .meeting_preview import speakers
 
-        _clear(self._people)
+        folder = Path(self.folder) if self.folder else None
+        stamp = None
+        if folder is not None:
+            stamp = (str(folder),) + tuple(_stamp(folder / name) for name in (TRANSCRIPT_JSON, MEETING_JSON))
+        if stamp is not None and stamp == self._voices_read[0]:
+            return self._voices_read[1]
         transcript = None
-        if self.folder and (Path(self.folder) / TRANSCRIPT_JSON).is_file():
-            transcript = MeetingTranscript(Path(self.folder))
+        if folder is not None and (folder / TRANSCRIPT_JSON).is_file():
+            transcript = MeetingTranscript(folder)
         named, unnamed = speakers(transcript) if transcript is not None else ([], 0)
         person_of: dict[str, int] = {}  # each name shown, and the person behind it, if any
         if transcript is not None:
@@ -285,10 +308,23 @@ class MeetingHeader(QFrame):
             for speaker in transcript.speakers:
                 if speaker.get("name") and speaker.get("person_id") is not None:
                     person_of.setdefault(names.get(speaker["id"], speaker["name"]), speaker["person_id"])
+        self._voices_read = (stamp, (named, unnamed, person_of))
+        return named, unnamed, person_of
+
+    def show_people(self) -> None:
+        """The voices that spoke, named ones with their badges, read again from the meeting's transcript. Left as
+        they are when nothing they show has changed: switching tabs asks again, and rebuilding them shifts the page."""
+        named, unnamed, person_of = self._voices()
         owner = self._db.owner() if self._db is not None and named else None
         voices = self._db.voiceprint_counts() if self._db is not None and named else {}
-        for index, name in enumerate(named):
-            label = person_label(person_of.get(name), owner.id if owner else None, voices) if self._db is not None else None
+        labels = [person_label(person_of.get(name), owner.id if owner else None, voices) if self._db is not None else None
+                  for name in named]
+        shown = (tuple(named), tuple(labels), unnamed)
+        if shown == self._people_shown:
+            return
+        self._people_shown = shown
+        _clear(self._people)
+        for index, (name, label) in enumerate(zip(named, labels)):
             self._people.addWidget(_Person(name, index, label))
         if unnamed:
             more = note(f"{'and ' if named else ''}{unnamed} voice{'' if unnamed == 1 else 's'} not named yet")
@@ -341,5 +377,6 @@ class MeetingHeader(QFrame):
         self.badge.setPixmap(theme.icon("mic", "accent_ink", size=26).pixmap(26, 26))
         self._name_focus()
         if self.folder is not None:
+            self._chips_shown = self._people_shown = None  # drawn again in the new look's colours
             self._show_details()
             self.show_people()

@@ -129,6 +129,10 @@ class MeetingTranscript:
             return None
         return status.st_mtime_ns, status.st_size
 
+    def changed_on_disk(self) -> bool:
+        """Whether something else has written the file since this copy was read or saved."""
+        return self._stamp() != self._read_as
+
     def save(self) -> None:
         """Write the transcript, through a second file so a crash never leaves half of it. Raises
         StaleTranscriptError, and writes nothing, if the file was written by something else since this copy
