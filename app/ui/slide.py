@@ -24,6 +24,8 @@ from PySide6.QtWidgets import QWidget
 
 DURATION_MS = 220
 _MARGIN_SAMPLE = 3  # how far into the meeting the column drawn wider is taken from, clear of any edge line
+MARGIN_ROOM = _MARGIN_SAMPLE + 1  # how much of the meeting a picture of the page after a show must take in
+_LONGEST_MS = 2000  # a slide that has not ended by then (its window hidden before it was drawn, say) ends anyway
 _SPI_GETCLIENTAREAANIMATION = 0x1042
 
 
@@ -65,11 +67,17 @@ class ColumnSlide(QWidget):
         self._started = False
         self._animation = QVariantAnimation(self)
         self._animation.setDuration(DURATION_MS)
-        self._animation.setEasingCurve(QEasingCurve.Type.InOutCubic if showing else QEasingCurve.Type.OutCubic)
+        # Easing in at both ends: an ease that starts at full speed covers a fifth of the way in its first frame,
+        # which reads as a jump rather than a slide.
+        self._animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
         self._animation.setStartValue(self._shift)
         self._animation.setEndValue(0.0 if showing else float(distance))
         self._animation.valueChanged.connect(self._moved)
         self._animation.finished.connect(self.end)
+        self._watchdog = QTimer(self)
+        self._watchdog.setSingleShot(True)
+        self._watchdog.timeout.connect(self.end)
+        self._watchdog.start(_LONGEST_MS)
         self.raise_()
         self.show()
 
