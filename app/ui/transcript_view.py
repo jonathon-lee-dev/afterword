@@ -2,6 +2,7 @@
 
 import json
 import math
+import time
 import weakref
 from collections.abc import Callable
 from datetime import datetime
@@ -115,6 +116,11 @@ _TEXT_MIN_WIDTH = 240
 _TEXT_MIN_INLINE = 160  # with the check column gone, a narrower column of words still reads, as on a phone
 _NAMING_WIDTH = 280
 _CHECK_RETURN = 24  # how much more than enough room the check column needs before it comes back
+# A transcript longer than this many lines fits the lines in sight first and the rest a slice at a time (_fit_rows),
+# each slice short enough that the window never stops answering; the lines just below the view are fitted with those in it.
+_FIT_AT_ONCE = 150
+_FIT_SLICE_S = 0.010
+_FIT_AHEAD = 400
 # A narrow window stacks the naming panel under the transcript. The table keeps room for its heading and a few lines,
 # and the naming panel for its caption and the top of a card, before the page scrolls instead.
 _TABLE_MIN_HEIGHT, _NAMING_MIN_HEIGHT, _NAMING_MAX_HEIGHT = 200, 140, 360
@@ -806,6 +812,11 @@ class TranscriptView(QWidget):
         self._table.itemSelectionChanged.connect(self._selection_changed)
         self._fitting = False
         self._rows_fitted_for = None  # what the row heights were last fitted for (_fit_rows)
+        self._rows_to_fit: list[int] = []  # a long transcript's lines not fitted yet, the next last (_fit_more)
+        self._fit_more_timer = QTimer(self)
+        self._fit_more_timer.setSingleShot(True)
+        self._fit_more_timer.setInterval(0)
+        self._fit_more_timer.timeout.connect(self._fit_more)
         model = self._table.model()
         for changed in (model.dataChanged, model.rowsInserted, model.rowsRemoved, model.modelReset, model.layoutChanged):
             changed.connect(self._forget_row_fit)
@@ -1153,8 +1164,49 @@ class TranscriptView(QWidget):
         )
         if state == self._rows_fitted_for:
             return
-        self._table.resizeRowsToContents()
         self._rows_fitted_for = state
+        table = self._table
+        if table.rowCount() <= _FIT_AT_ONCE:
+            self._rows_to_fit = []
+            table.resizeRowsToContents()
+            return
+        # A long transcript: the lines in sight now, so nothing waits on the rest, which follow a slice at a
+        # time between whatever else the window has to do (_fit_more). Downwards first, then the lines above.
+        first = max(table.rowAt(0), 0)
+        row, filled, room = first, 0, table.viewport().height() + _FIT_AHEAD
+        while row < table.rowCount() and filled < room:
+            table.resizeRowToContents(row)
+            filled += table.rowHeight(row)
+            row += 1
+        self._rows_to_fit = list(range(first)) + list(range(table.rowCount() - 1, row - 1, -1))  # popped from the end
+        self._fit_more_timer.start()
+
+    def _fit_more(self) -> None:
+        """Fit the next slice of a long transcript's lines (_fit_rows), keeping the line at the top of the view where it is."""
+        table, rows = self._table, self._rows_to_fit
+        if not rows:
+            return
+        anchor = table.rowAt(0)
+        before = table.rowViewportPosition(anchor) if anchor >= 0 else 0
+        deadline = time.perf_counter() + _FIT_SLICE_S
+        count = table.rowCount()
+        while rows and time.perf_counter() < deadline:
+            row = rows.pop()
+            if row < count:
+                table.resizeRowToContents(row)
+        if anchor >= 0:
+            moved = table.rowViewportPosition(anchor) - before  # lines above it grew or shrank
+            if moved:
+                bar = table.verticalScrollBar()
+                bar.setMaximum(max(bar.maximum(), bar.value() + moved))  # its range catches up a moment later
+                bar.setValue(bar.value() + moved)
+        if rows:
+            self._fit_more_timer.start()
+
+    def finish_row_fit(self) -> None:
+        """Fit every line still waiting (_fit_rows) now, as when the whole table is about to be drawn or measured."""
+        while self._rows_to_fit:
+            self._table.resizeRowToContents(self._rows_to_fit.pop())
 
     def _forget_row_fit(self, *_) -> None:
         self._rows_fitted_for = None
