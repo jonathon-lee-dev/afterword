@@ -2313,6 +2313,27 @@ First 30 min of 03-board-room-hour (248 lines, ~7,600 tokens), sent with main's 
 - cost per summary usd: terra 0.015, terra fast 0.031, luna 0.002, luna fast 0.004
 - Note: Checklist: 12 decisions, 20 actions, 18 facts from the reference transcript, matched by patterns (score_summaries.py); 4 of the 12 summaries also read in full against the reference. Both terra settings gave every decision and action in every run. gpt-6-luna left out 2-4 actions a run and made small mistakes in who does what (for example James testing the air conditioning; Helen giving the auditors the schedule). No invented figures found in any summary.
 
+### AI word check accuracy: planted misspellings of names and terms, not told and told the earlier corrections
+
+`2026-12-15-ai-word-check-accuracy-planted-misspellings-of-names-and-terms-not-told-and-told-the-earlier-corrections` · 2026-12-15 · 03-board-room-hour
+
+scripts/score_word_check.py on the first 30 minutes of 03-board-room-hour (248 lines) with --told both: 25 names and terms misspelled the way a speech engine mishears them (seed 1, half of each term's appearances; 15 marked as unsure words, 10 as sure), sent as the app sends a word check to OpenAI gpt-6.1-terra with the app's own key, one request each. 'Told' adds the planted pairs as corrections learned in earlier meetings (app/learned_words.py). Other corrections are judged one at a time against reference.json.
+
+- lines: 248
+- reference words: 4475
+- word errors before planting: 147
+- word errors after planting: 176
+- service: openai gpt-6.1-terra
+- runs:
+
+| run | planted | caught | caught unsure | planted unsure | caught sure | changed to something else | missed | other corrections helpful | other corrections neutral | other corrections harmful | word errors after check | seconds | input tokens | output tokens | word error rate after check | missed examples |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| not told | 25 | 22 | 14 | 15 | 8 | 0 | 3 | 24 | 4 | 0 | 125 | 42.4 | 7718 | 1517 | 2.79% | harbour line (should be Harbourline); Castrol (should be Kestrel); Tong (should be Tom) |
+| told | 25 | 24 | 15 | 15 | 9 | 0 | 1 | 24 | 4 | 0 | 121 | 23.1 | 7819 | 1230 | 2.70% | Tong (should be Tom) |
+
+- Note: First accuracy test of the word check. Not told, it caught 22 of 25 planted errors and made no harmful change; 24 of its other 28 corrections fixed real engine errors and 4 changed nothing the score counts. Told the pairs, it caught 24 of 25 for about 100 more input tokens. One request each, so the seconds are single readings (the service varied from 23 to 42 s that hour).
+- Note: Synthetic voices and planted errors: real meetings will be harder. The one error missed both times, 'Tong' for Tom, was planted as a word the engine was sure of.
+
 ### Summary faithfulness on the three test meetings: the default prompt, each statement checked against the transcript
 
 `2026-12-15-summary-faithfulness-on-the-three-test-meetings-the-default-prompt-each-statement-checked-against-the-transcript` · 2026-12-15 · 01-teams-call, 02-board-room, 03-board-room-hour
