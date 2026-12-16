@@ -6,7 +6,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
 from PySide6.QtCore import QDate, Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QInputDialog  # noqa: E402
+from PySide6.QtWidgets import QApplication, QFrame, QInputDialog  # noqa: E402
 
 from app.capture import Device  # noqa: E402
 from app.store.db import Meeting  # noqa: E402
@@ -295,6 +295,16 @@ def test_the_calendar_marks_meeting_days_and_a_click_on_one_shows_that_day(windo
     assert popup.isVisible() and popup.calendar.days == {date(2026, 12, 11), date(2026, 12, 9)}
     assert popup.month.text() == "December"
     popup.calendar.grab()  # draws every day without trouble
+    # Its panel, not its window, lines up under the button's right edge: the window has room round the
+    # panel for the same soft shadow as the menus and drop-down lists, see-through at its corners.
+    panel = popup.findChild(QFrame, "date_popup")
+    button_right = window._dates.mapToGlobal(window._dates.rect().topRight()).x()
+    assert panel.mapToGlobal(panel.rect().topRight()).x() in (button_right, button_right + 1)
+    assert panel.geometry().topLeft().toTuple() == (main_module.theme.SHADOW, main_module.theme.SHADOW)
+    assert popup.windowFlags() & Qt.WindowType.FramelessWindowHint
+    shot = popup.grab().toImage()
+    assert shot.pixelColor(0, 0).alpha() == 0
+    assert 0 < shot.pixelColor(shot.width() // 2, shot.height() - main_module.theme.SHADOW + 2).alpha() < 255
 
     popup.calendar.clicked.emit(QDate(2026, 12, 9))
     assert not popup.isVisible() and window._dates_shown == (date(2026, 12, 9), date(2026, 12, 9))

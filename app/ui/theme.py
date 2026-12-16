@@ -527,7 +527,7 @@ def _paint_shadow(window: QWidget) -> None:
     rings = SHADOW - _SHADOW_DROP
     shade = QColor(0, 0, 0, max(1, _SHADOW_ALPHA.get(_current, 60) // rings))
     painter.setBrush(shade)
-    radius = 8 if isinstance(window, QMenu) else 6  # the panel's own corner, as in the stylesheet
+    radius = window.property("panel_radius") or (8 if isinstance(window, QMenu) else 6)  # the panel's own corner
     panel = QRectF(_panel(window)).translated(0, _SHADOW_DROP)
     for spread in range(rings, 0, -1):
         painter.drawRoundedRect(panel.adjusted(-spread, -spread, spread, spread), radius + spread, radius + spread)
@@ -551,6 +551,8 @@ class _PopupShadow(QObject):
 
     @staticmethod
     def _place(window: QWidget) -> None:
+        if window.property("places_itself"):
+            return  # a popup of the app's own (shadowed), which leaves room for the shadow where it opens
         if isinstance(window, QMenu):
             # Qt puts the window's corner where the panel's should be: move the window out by the room
             # round the panel, towards where the menu opened from (a menu near a screen edge opens up or left).
@@ -563,6 +565,17 @@ class _PopupShadow(QObject):
 
 
 _popup_shadow = _PopupShadow()
+
+
+def shadowed(window: QWidget, radius: int) -> None:
+    """Give a popup window of the app's own the same soft shadow as the menus and drop-down lists. Its
+    layout must leave SHADOW pixels on every side of its rounded panel (corner `radius`), and it must
+    place itself with that room allowed for: see the date picker's open_under."""
+    window.setProperty("panel_radius", radius)
+    window.setProperty("places_itself", True)
+    window.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    window.setWindowFlags(window.windowFlags() | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
+    window.installEventFilter(_popup_shadow)
 
 
 class _RoundPopups(QObject):
