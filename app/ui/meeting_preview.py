@@ -1,9 +1,10 @@
 """A meeting at a glance, beside the meetings list, as Outlook's reading pane shows a message.
 
-This is a processed meeting's Summary tab: who spoke, and the AI service's summary split into
-cards by its headings (Overview, Decisions, Action items...). The meeting's name and its tabs are
-in the heading over it (meeting_header.py), which it shares with the transcript. With no summary
-yet, Summarise asks for one, as the summary window does.
+This is a processed meeting's Summary tab: the AI service's summary split into cards by its
+headings (Overview, Decisions, Action items...), each with a small icon. The meeting's name, who
+spoke and its tabs are in the heading over it (meeting_header.py), which it shares with the
+transcript; this page's toolbar (Copy, Edit prompt, Summarise) sits at the right of those tabs.
+With no summary yet, Summarise asks for one, as the summary window does.
 
 It looks like the People page: white cards with 12 pixel corners on the page's pale background.
 The summary is the AI service's words, so it is shown only as text (summary_dialog.show_markdown):
@@ -27,19 +28,38 @@ from .ai_service import SUMMARY, AIService
 from .people_view import Card
 from .summary_dialog import PromptDialog, made_when, show_markdown
 from .transcript_view import initials
-from .widgets import FlowLayout, note
+from .widgets import note
 
 # Below this width the summary's cards are in one column; above it, two sit side by side.
 TWO_COLUMNS_FROM = 640
-# Shown side by side when both are there: short lists that read well next to each other.
-SIDE_BY_SIDE = ("decisions", "action items")
+# Pairs shown side by side when both are there: short lists that read well next to each other.
+SIDE_BY_SIDE = (("decisions", "action items"), ("agreed", "to follow up"))
 
 _QSS = Template("""
 QWidget#preview_page { background: $bg; }
 QFrame#pcard { background: $panel; border: 1px solid $line; border-radius: 12px; }
-QFrame#chip { background: $panel; border: 1px solid $line; border-radius: 14px; }
 QLabel#section { color: $ink_2; }
+QLabel#section_icon { background: $accent_soft; border-radius: 8px; }
+QLabel#section_icon[tone="warn"] { background: $unsure_bg; }
 """)
+
+# A section's icon, by words in its heading, from every layout's headings (app/summary.py), and the
+# colours it is drawn in. The first that fits is taken; anything else is something said.
+_SECTION_ICONS = (
+    (("agreed", "decision", "motion"), "tick", "ok_ink", "accent"),
+    (("action",), "user", "accent_ink", "accent"),
+    (("follow up", "question", "held over"), "flag", "unsure_ink", "warn"),
+    (("overview", "meeting", "summary"), "sparkle", "accent_ink", "accent"),
+)
+
+
+def section_icon(heading: str) -> tuple[str, str, str]:
+    """The icon for a summary section's heading, its colour, and the tone of the tile under it."""
+    words = heading.lower()
+    for keys, icon, colour, tone in _SECTION_ICONS:
+        if any(key in words for key in keys):
+            return icon, colour, tone
+    return "said", "accent_ink", "accent"
 
 
 def split_sections(text: str) -> list[tuple[str, str]]:
@@ -111,20 +131,22 @@ def _discard(widget: QWidget) -> None:
     widget.deleteLater()
 
 
-class _Chip(QFrame):
-    """A voice's badge and name, as on the transcript's speakers."""
-
-    def __init__(self, name: str, index: int):
-        super().__init__()
-        self.setObjectName("chip")
-        badge = QLabel()
-        badge.setPixmap(avatar(name, index))
-        words = QLabel(name)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(3, 3, 10, 3)
-        layout.setSpacing(6)
-        layout.addWidget(badge)
-        layout.addWidget(words)
+def _with_icon(card: Card, heading: str) -> None:
+    """Put the section's icon on a small tile before the card's title, as the mock-up's cards have."""
+    icon, colour, tone = section_icon(heading)
+    tile = QLabel()
+    tile.setObjectName("section_icon")
+    tile.setProperty("tone", tone)
+    tile.setFixedSize(30, 30)
+    tile.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    tile.setPixmap(theme.icon(icon, colour).pixmap(16, 16))
+    layout = card.layout()
+    layout.removeWidget(card.title)
+    row = QHBoxLayout()
+    row.setSpacing(10)
+    row.addWidget(tile)
+    row.addWidget(card.title, 1)
+    layout.insertLayout(0, row)
 
 
 class MeetingPreview(QWidget):
@@ -157,6 +179,16 @@ class MeetingPreview(QWidget):
         self.prompt_button.setProperty("small", "true")
         self.prompt_button.setToolTip("Change what the AI service is asked to write")
         self.prompt_button.clicked.connect(self.edit_prompt)
+        # The three as a toolbar, which the window puts at the right of the meeting's tabs (meeting_header.py),
+        # shown with the Summary tab, as Word or Loop put a page's commands over it.
+        self.tools = QFrame()
+        self.tools.setObjectName("summary_tools")
+        tools = QHBoxLayout(self.tools)
+        tools.setContentsMargins(0, 0, 0, 6)
+        tools.setSpacing(2)
+        tools.addStretch(1)
+        for button in (self.copy_button, self.prompt_button, self.summarise_button):
+            tools.addWidget(button)
 
         # Processing it again failed: why, in the words kept with the meeting, and a way to try again.
         # The transcript from before is still there, so the rest of the page is as it was.
@@ -173,27 +205,18 @@ class MeetingPreview(QWidget):
         failure_row.addWidget(self.failure, 1)
         failure_row.addWidget(self.try_again_button, 0, Qt.AlignmentFlag.AlignTop)
         self._failure_box.hide()
-        self._people_box = QWidget()
-        self._people = FlowLayout(self._people_box, spacing=6)
-        # Under the cards: where the summary stands (who wrote it and when, or why there is none), and
-        # beside it Summarise, which asks for one, or a fresh one, Copy and Edit prompt.
+        # Under the cards: where the summary stands (who wrote it and when, or why there is none).
         self.status = note("")
-        status_row = QHBoxLayout()
-        status_row.setSpacing(8)
-        status_row.addWidget(self.status, 1)
-        for button in (self.copy_button, self.prompt_button, self.summarise_button):
-            status_row.addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
         self._grid = QGridLayout()
         self._grid.setHorizontalSpacing(16)
         self._grid.setVerticalSpacing(16)
         body = QWidget()
         column = QVBoxLayout(body)
-        column.setContentsMargins(24, 18, 24, 24)
+        column.setContentsMargins(12, 12, 12, 24)  # level with the heading's card over it (meeting_header.py)
         column.setSpacing(14)
         column.addWidget(self._failure_box)
-        column.addWidget(self._people_box)
         column.addLayout(self._grid)
-        column.addLayout(status_row)
+        column.addWidget(self.status)
         column.addStretch(1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -219,31 +242,11 @@ class MeetingPreview(QWidget):
         self.failure.setText(failure or "")
         self._failure_box.setVisible(bool(failure))
         self._transcript = MeetingTranscript(Path(folder)) if (Path(folder) / TRANSCRIPT_JSON).is_file() else None
-        self._show_people()
         self.refresh()
 
     def flagged(self) -> int:
         """How many of the meeting's lines are flagged for checking, for the Transcript tab."""
         return len(self._transcript.flagged()) if self._transcript is not None else 0
-
-    def _show_people(self) -> None:
-        while self._people.count():
-            item = self._people.takeAt(0)
-            if item.widget():
-                _discard(item.widget())
-        self._people.invalidate()
-        if self._transcript is None:
-            self._people_box.hide()
-            return
-        named, unnamed = speakers(self._transcript)
-        for index, name in enumerate(named):
-            self._people.addWidget(_Chip(name, index))
-        if unnamed:
-            more = note(f"{'and ' if named else ''}{unnamed} voice{'' if unnamed == 1 else 's'} not named yet")
-            more.setWordWrap(False)
-            more.setMinimumHeight(30)  # the chips' height, so the words sit level with the names
-            self._people.addWidget(more)
-        self._people_box.setVisible(bool(named or unnamed))
 
     def refresh(self) -> None:
         """Show the saved summary as cards, and say where it stands."""
@@ -275,10 +278,13 @@ class MeetingPreview(QWidget):
                 text.setOpenExternalLinks(False)
                 text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
                 card.add(text)
+                if heading:
+                    _with_icon(card, heading)
                 self._cards.append((heading.lower(), card))
         else:
             card = Card("Summary")
             card.add(note("No summary yet."))
+            _with_icon(card, "Summary")
             self._cards.append(("summary", card))
         self._two_columns = None
         self._lay_out_cards()
@@ -307,25 +313,35 @@ class MeetingPreview(QWidget):
         self.status.setText(words)
 
     def _lay_out_cards(self) -> None:
-        """Cards one under the other, except Decisions and Action items side by side when there is room."""
+        """Cards one under the other, except the pairs in SIDE_BY_SIDE (Decisions and Action items, Agreed and
+        To follow up) side by side when there is room and both are there, on the row of the first of them."""
         two = self.width() >= TWO_COLUMNS_FROM
         if two == self._two_columns:
             return
         self._two_columns = two
         for _, card in self._cards:
             self._grid.removeWidget(card)
-        row = column = 0
-        pairable = two and all(any(name == wanted for name, _ in self._cards) for wanted in SIDE_BY_SIDE)
+        by_name: dict[str, Card] = {}
         for name, card in self._cards:
-            if pairable and name in SIDE_BY_SIDE:
-                self._grid.addWidget(card, row, column, Qt.AlignmentFlag.AlignTop)
-                column += 1
-                if column == 2:
-                    row, column = row + 1, 0
+            by_name.setdefault(name, card)
+        mates: dict[str, str] = {}
+        if two:
+            for first, second in SIDE_BY_SIDE:
+                if first in by_name and second in by_name:
+                    mates[first], mates[second] = second, first
+        placed: set[int] = set()
+        row = 0
+        for name, card in self._cards:
+            if id(card) in placed:
                 continue
-            if column:  # a pair left half done
-                row, column = row + 1, 0
-            self._grid.addWidget(card, row, 0, 1, 2)
+            mate = by_name.get(mates.get(name, ""))
+            if mate is not None and mate is not card and id(mate) not in placed:
+                self._grid.addWidget(card, row, 0)  # both as tall as the taller, as the mock-up's are
+                self._grid.addWidget(mate, row, 1)
+                placed.add(id(mate))
+            else:
+                self._grid.addWidget(card, row, 0, 1, 2)
+            placed.add(id(card))
             row += 1
         self._grid.setColumnStretch(0, 1)
         self._grid.setColumnStretch(1, 1)
@@ -378,5 +394,4 @@ class MeetingPreview(QWidget):
         """Redraw what takes its colours from the look: called when the look is switched."""
         self.setStyleSheet(_QSS.substitute(theme.tokens()))
         if self.folder is not None:
-            self._show_people()
             self.refresh()
