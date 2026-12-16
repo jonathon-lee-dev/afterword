@@ -70,7 +70,8 @@ def _add(window, tmp_path, started, status="done", **meeting):
 
 
 def _rows(window):
-    """The list as words: a heading as "# NAME (count)" with "+" when folded, a meeting as its two lines."""
+    """The list as words: a heading as "# NAME (count)" with "+" when folded, a meeting as its first line,
+    what is at its right, and its second line."""
     rows = []
     for i in range(window._list.count()):
         item = window._list.item(i)
@@ -79,7 +80,8 @@ def _rows(window):
             name, count, is_open, _ = heading
             rows.append(f"# {name} ({count}){'' if is_open else ' +'}")
         else:
-            rows.append(" | ".join(item.data(_DETAILS)[:2]))
+            title, detail, _, _, aside = item.data(_DETAILS)
+            rows.append(" | ".join((title, aside, detail)))
     return rows
 
 
@@ -108,12 +110,14 @@ def test_lengths_are_short():
     ]
 
 
-def test_a_row_leads_with_the_subject_when_there_is_one_and_with_the_time_when_not():
+def test_a_row_leads_with_the_subject_when_there_is_one_and_with_the_day_when_not():
     meeting = _meeting()
     subject = meeting_list.MeetingInfo("Finance committee", 3120)
-    assert meeting_list.row_text(meeting, subject, "Board room", "x") == ("Finance committee", "Fri 11 Dec, 14:33 · 52 min")
-    assert meeting_list.row_text(meeting, meeting_list.MeetingInfo(), "Board room", "x") == ("Fri 11 Dec, 14:33", "Board room")
-    assert meeting_list.row_text(_meeting(started=None), meeting_list.MeetingInfo(), "", "2026-12-11_143300") == ("2026-12-11_143300", "")
+    # (first line, at its right, second line), as Outlook's mail list: the day at the right of a subject,
+    # the time at the right of a day.
+    assert meeting_list.row_text(meeting, subject, "Board room", "x") == ("Finance committee", "Fri 11 Dec", "14:33 · 52 min")
+    assert meeting_list.row_text(meeting, meeting_list.MeetingInfo(), "Board room", "x") == ("Fri 11 Dec", "14:33", "Board room")
+    assert meeting_list.row_text(_meeting(started=None), meeting_list.MeetingInfo(), "", "2026-12-11_143300") == ("2026-12-11_143300", "", "")
 
 
 # Groups
@@ -208,13 +212,13 @@ def test_the_list_is_grouped_and_older_groups_start_folded(window, tmp_path):
     assert [row for row in rows if row.startswith("#")] == [
         "# This week (1)", "# Last week (3)", "# Earlier in December (7)", "# November 2026 (1) +",
     ]
-    assert rows[1] == "Weekly team meeting | Mon 14 Dec, 09:30 · 41 min"
-    assert rows[3] == "Fri 11 Dec, 14:00 | Board room"
+    assert rows[1] == "Weekly team meeting | Mon 14 Dec | 09:30 · 41 min"
+    assert rows[3] == "Fri 11 Dec | 14:00 | Board room"
 
     # Clicking a heading folds the group, and again opens it.
     november = window._list.item(len(rows) - 1)
     window._meeting_clicked(november)
-    assert _rows(window)[-2:] == ["# November 2026 (1)", "Fri 20 Nov, 10:00 | Board room"]
+    assert _rows(window)[-2:] == ["# November 2026 (1)", "Fri 20 Nov | 10:00 | Board room"]
     window._meeting_clicked(window._list.item(0))
     assert _rows(window)[:2] == ["# This week (1) +", "# Last week (3)"]
 
@@ -224,17 +228,17 @@ def test_searching_and_picking_dates_cut_the_list_down(window, tmp_path):
     _add(window, tmp_path, "2026-12-11T11:25:00+11:00")
     _add(window, tmp_path, "2026-11-20T10:00:00+11:00")
     window.refresh_meetings()
-    assert _rows(window)[-2:] == ["# November 2026 (1)", "Fri 20 Nov, 10:00 | Board room"]  # few meetings: all open
+    assert _rows(window)[-2:] == ["# November 2026 (1)", "Fri 20 Nov | 10:00 | Board room"]  # few meetings: all open
 
     window._search.setText("priya")
-    assert _rows(window) == ["# Last week (1)", "Finance committee | Fri 11 Dec, 14:33"]
+    assert _rows(window) == ["# Last week (1)", "Finance committee | Fri 11 Dec | 14:33"]
     assert window._list.item(0).data(_HEADING)[3] is False  # nothing to fold while searching
     window._search.setText("nobody")
     assert _rows(window) == [] and not window._no_match.isHidden()
     window._search.clear()
 
     window.show_dates((date(2026, 11, 20), date(2026, 11, 20)))
-    assert _rows(window) == ["# November 2026 (1)", "Fri 20 Nov, 10:00 | Board room"]
+    assert _rows(window) == ["# November 2026 (1)", "Fri 20 Nov | 10:00 | Board room"]
     assert not window._shown_dates.isHidden() and window._shown_dates.text() == "Fri 20 Nov · 1 ×"
     assert window._shown_dates.accessibleName() == "Showing Fri 20 Nov 2026, 1 meeting. Show every meeting"
     assert window._count.isHidden()
@@ -294,7 +298,7 @@ def test_the_calendar_marks_meeting_days_and_a_click_on_one_shows_that_day(windo
 
     popup.calendar.clicked.emit(QDate(2026, 12, 9))
     assert not popup.isVisible() and window._dates_shown == (date(2026, 12, 9), date(2026, 12, 9))
-    assert _rows(window) == ["# Last week (1)", "Wed 09 Dec, 15:09 | Board room"]
+    assert _rows(window) == ["# Last week (1)", "Wed 09 Dec | 15:09 | Board room"]
 
     window._open_dates()
     popup.month.click()
@@ -335,6 +339,86 @@ def test_the_kind_filters_say_so_even_with_the_calendar_hidden_and_clear_with_a_
     assert not window._filtered.isHidden()
     window._filtered.click()
     assert not window._calendar_pane.attention.isChecked()
+    window.hide()
+
+
+def _current_rows(pane):
+    rows = (pane.picker.week, pane.picker.month, pane.picker.clear, pane.attention)
+    return [row.text() for row in rows if row.current]
+
+
+def test_the_calendar_column_counts_each_view_and_marks_the_one_shown(window, tmp_path):
+    _add(window, tmp_path, "2026-12-14T09:30:00+11:00", status="recorded")  # this week, needs attention
+    for at in ("11T14:33", "09T15:09"):
+        _add(window, tmp_path, f"2026-12-{at}:00+11:00")
+    _add(window, tmp_path, "2026-11-20T10:00:00+11:00")
+    window.refresh_meetings()
+    pane = window._calendar_pane
+    counts = [(row.text(), row.count()) for row in (pane.picker.week, pane.picker.month, pane.picker.clear, pane.attention)]
+    assert counts == [("This week", 1), ("December", 3), ("All meetings", 4), ("Needs attention", 1)]
+    assert pane.picker.clear.accessibleName() == "All meetings, 4 meetings"
+    assert _current_rows(pane) == ["All meetings"]
+    assert pane._kind_counts["board-room"].text() == "4" and pane._kind_counts["own-laptop"].text() == "0"
+
+    pane.picker.week.click()
+    assert window._dates_shown == meeting_list.week_of(TODAY) and _current_rows(pane) == ["This week"]
+    pane.picker.month.click()
+    assert window._dates_shown == meeting_list.month_of(2026, 12) and _current_rows(pane) == ["December"]
+    # The month row follows the calendar's page, and counts that month.
+    pane.picker.calendar.setCurrentPage(2026, 11)
+    assert pane.picker.month.text() == "November" and pane.picker.month.count() == 1 and _current_rows(pane) == []
+    # A day picked on the calendar is none of the rows.
+    pane.picker.calendar.clicked.emit(QDate(2026, 12, 11))
+    assert _current_rows(pane) == []
+
+    # Needs attention shows every date's, and a date row afterwards shows every meeting again.
+    pane.attention.click()
+    assert pane.attention_only() and window._dates_shown is None and _current_rows(pane) == ["Needs attention"]
+    assert _rows(window) == ["# This week (1)", "Mon 14 Dec | 09:30 | Board room"]
+    pane.picker.week.click()
+    assert not pane.attention_only() and _current_rows(pane) == ["This week"]
+    pane.attention.click()
+    pane.attention.click()  # and off again
+    assert not pane.attention_only() and _current_rows(pane) == ["All meetings"]
+
+    # Unticking a room leaves its meetings out of the counts, but not out of the room's own count.
+    pane.kinds["board-room"].setChecked(False)
+    assert pane.picker.clear.count() == 0 and pane._kind_counts["board-room"].text() == "4"
+
+
+def test_the_rooms_fold_and_the_month_is_at_the_left_of_both_arrows(window, tmp_path, qapp):
+    pane = window._calendar_pane
+    window.resize(1400, 800)
+    window.show()
+    qapp.processEvents()
+    assert pane.isVisible() and window._steps.isHidden()  # the column's calendar does what Today and the arrows do
+    pane.attention.click()
+    assert window._filtered.isHidden()  # the row marked says so; the list needs no "Filtered" too
+    window.resize(900, 600)
+    qapp.processEvents()
+    assert not window._filtered.isHidden()  # the column hidden: now it does
+    pane.attention.click()
+    window.resize(1400, 800)
+    qapp.processEvents()
+    assert pane.kinds["board-room"].isVisible()
+    pane.rooms_heading.click()
+    assert not pane.kinds["board-room"].isVisible() and pane.rooms_heading.accessibleName() == "Rooms, folded"
+    pane.rooms_heading.click()
+    assert pane.kinds["board-room"].isVisible()
+
+    from PySide6.QtWidgets import QToolButton
+
+    calendar = pane.picker.calendar
+    back = calendar.findChild(QToolButton, "qt_calendar_prevmonth")
+    ahead = calendar.findChild(QToolButton, "qt_calendar_nextmonth")
+    month = calendar.findChild(QToolButton, "qt_calendar_monthbutton")
+    assert month.x() < back.x() < ahead.x()
+    for look in ("light", "dark"):
+        window.set_theme(look)
+        pane.grab()  # draws without trouble in both looks
+    window.resize(900, 600)
+    qapp.processEvents()
+    assert not window._steps.isHidden()  # no column: Today and the arrows are back
     window.hide()
 
 

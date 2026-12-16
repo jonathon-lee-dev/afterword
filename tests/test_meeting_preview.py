@@ -672,7 +672,8 @@ def test_the_pane_filters_by_kind_and_by_what_needs_attention(window, tmp_path):
     pane = window._calendar_pane
 
     def shown():
-        return [window._list.item(i).data(_DETAILS)[0] for i in range(window._list.count()) if window._list.item(i).data(_HEADING) is None]
+        rows = [window._list.item(i).data(_DETAILS) for i in range(window._list.count()) if window._list.item(i).data(_HEADING) is None]
+        return [f"{row[0]}, {row[4]}" for row in rows]  # the day, and the time at its right
 
     assert len(shown()) == 3
     pane.kinds["own-laptop"].setChecked(False)

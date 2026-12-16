@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QDate, QPoint, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QDate, QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import QContextMenuEvent, QFont, QGuiApplication, QPainter, QTextCharFormat
 from PySide6.QtWidgets import (
     QCalendarWidget,
@@ -109,17 +109,20 @@ def short_length(seconds: float | None) -> str:
     return f"{hours} h {rest} min" if rest else f"{hours} h"
 
 
-def row_text(meeting: Meeting, info: MeetingInfo, kind: str, fallback: str) -> tuple[str, str]:
-    """The row's two lines: (the subject, or the date and time; then the rest).
+def row_text(meeting: Meeting, info: MeetingInfo, kind: str, fallback: str) -> tuple[str, str, str]:
+    """What a row says, as Outlook's mail list does: (the first line, what goes at its right, the second line).
 
-    `kind` is the kind of meeting in words ("Board room"); `fallback` is what to show for a meeting
-    with no date (its folder's name). The year is left out: the group heading says it."""
+    With a subject: the subject, the day, then the time and length. Without: the day, the time, then the
+    kind and length. `kind` is the kind of meeting in words ("Board room"); `fallback` is what to show for
+    a meeting with no date (its folder's name). The year is left out: the group heading says it."""
     when = started(meeting)
-    time = f"{when:%a %d %b, %H:%M}" if when else fallback
     length = short_length(info.duration)
+    if when is None:
+        return info.subject or fallback, "", " · ".join(part for part in (kind, length) if part)
+    day, time = f"{when:%a %d %b}", f"{when:%H:%M}"
     if info.subject:
-        return info.subject, " · ".join(part for part in (time, length) if part)
-    return time, " · ".join(part for part in (kind, length) if part)
+        return info.subject, day, " · ".join(part for part in (time, length) if part)
+    return day, time, " · ".join(part for part in (kind, length) if part)
 
 
 def week_start(day: date) -> date:
@@ -237,24 +240,46 @@ def around_today(chosen: DateRange | None, now: date) -> DateRange:
 
 
 class MeetingCalendar(QCalendarWidget):
-    """A month at a time, weeks starting on Monday, with a dot under each day that has a meeting.
-    Today is a filled circle; the days being shown in the list are washed in the accent's pale blue."""
+    """A month at a time, weeks starting on Monday, with each day that has a meeting in bold, as Outlook's
+    small calendar has. Today is a filled circle; the days being shown in the list are washed in the
+    accent's pale blue. The month's name is at the left and both arrows at the right.
 
-    def __init__(self, parent: QWidget | None = None):
+    `surface` is the colour name of what it sits on: the calendar column's grey, or a pop-up's panel."""
+
+    def __init__(self, parent: QWidget | None = None, surface: str = "panel"):
         super().__init__(parent)
         self.setObjectName("meeting_calendar")
+        self.setProperty("surface", surface)
+        self.surface = surface
         self.setFirstDayOfWeek(Qt.DayOfWeek.Monday)
         self.setGridVisible(False)
         self.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
         self.setHorizontalHeaderFormat(QCalendarWidget.HorizontalHeaderFormat.SingleLetterDayNames)
         self.days: set[date] = set()  # days with at least one meeting
         self.shown: DateRange | None = None  # the days the list shows, if a range is chosen
+        self._arrows_to_the_right()
         self.restyle()
+
+    def _arrows_to_the_right(self) -> None:
+        """Qt puts the arrows at either end with the month between them; Outlook has the month at the left
+        and the two arrows together at the right."""
+        bar = self.findChild(QWidget, "qt_calendar_navigationbar")
+        layout = bar.layout() if bar is not None else None
+        back = self.findChild(QToolButton, "qt_calendar_prevmonth")
+        ahead = self.findChild(QToolButton, "qt_calendar_nextmonth")
+        if layout is None or back is None or ahead is None:
+            return
+        layout.removeWidget(back)
+        layout.removeWidget(ahead)
+        if layout.count() and layout.itemAt(0).spacerItem() is not None:
+            layout.takeAt(0)  # the stretch that centred the month
+        layout.addWidget(back)
+        layout.addWidget(ahead)
 
     def restyle(self) -> None:
         heading = QTextCharFormat()
         heading.setForeground(theme.colour("muted"))
-        heading.setBackground(theme.colour("panel"))
+        heading.setBackground(theme.colour(self.surface))
         heading.setFontWeight(QFont.Weight.DemiBold)
         self.setHeaderTextFormat(heading)
         for weekday in (Qt.DayOfWeek.Saturday, Qt.DayOfWeek.Sunday):  # not red: the app's flags are red
@@ -280,7 +305,7 @@ class MeetingCalendar(QCalendarWidget):
         chosen = self.shown is not None and self.shown[0] <= day <= self.shown[1]
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(rect, theme.colour("panel"))
+        painter.fillRect(rect, theme.colour(self.surface))
         cell = QRectF(rect).adjusted(2, 1, -2, -1)
         if chosen:
             painter.setPen(Qt.PenStyle.NoPen)
@@ -297,68 +322,157 @@ class MeetingCalendar(QCalendarWidget):
             ink = theme.colour("faint")
         elif chosen:
             ink = theme.colour("accent_ink")
-        else:
+        elif has_meeting:
             ink = theme.colour("ink")
+        else:
+            ink = theme.colour("ink_2")  # a day with nothing: a shade quieter, so the bold days stand out
         font = QFont(self.font())
-        if has_meeting or is_today:
-            font.setWeight(QFont.Weight.DemiBold)
+        font.setWeight(QFont.Weight.Bold if has_meeting or is_today else QFont.Weight.Normal)
         painter.setFont(font)
         painter.setPen(ink)
-        text_box = QRectF(cell.left(), cell.top(), cell.width(), cell.height() - 4)
-        painter.drawText(text_box, Qt.AlignmentFlag.AlignCenter, str(qdate.day()))
-        if has_meeting:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(ink if is_today else theme.colour("accent" if in_month else "faint"))
-            painter.drawEllipse(QPointF(cell.center().x(), cell.bottom() - 4), 2, 2)
+        painter.drawText(cell, Qt.AlignmentFlag.AlignCenter, str(qdate.day()))
         painter.restore()
 
 
+class ViewRow(QPushButton):
+    """A row of the calendar column, as in Outlook's list of folders: a name, how many meetings it holds at
+    the right, and while it is what the list shows, a pale blue wash with a short bar at its left edge."""
+
+    def __init__(self, text: str = "", parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setProperty("navrow", "true")
+        self.current = False
+        self._name, self._count = QLabel(text), QLabel()
+        self._count.setObjectName("count")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 0, 10, 0)
+        row.setSpacing(8)
+        for label, stretch in ((self._name, 1), (self._count, 0)):
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)  # the click is the row's
+            row.addWidget(label, stretch)
+        self._number: int | None = None
+        self._name_it()
+
+    def setText(self, text: str) -> None:  # noqa: N802: the name QPushButton gives it
+        self._name.setText(text)
+        self._name_it()
+
+    def text(self) -> str:
+        return self._name.text()
+
+    def count(self) -> int | None:
+        return self._number
+
+    def set_count(self, number: int | None) -> None:
+        self._number = number
+        self._count.setText("" if number is None else str(number))
+        self._name_it()
+
+    def _name_it(self) -> None:
+        number = self._number
+        self.setAccessibleName(self.text() if number is None else f"{self.text()}, {number} meeting{'' if number == 1 else 's'}")
+
+    def set_current(self, on: bool) -> None:
+        if on == self.current:
+            return
+        self.current = on
+        font = QFont(self._name.font())
+        font.setWeight(QFont.Weight.DemiBold if on else QFont.Weight.Normal)
+        self._name.setFont(font)
+        theme.restyle(self, current="true" if on else "false")
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if self.current:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(theme.colour("accent"))
+            tall = round(self.height() * 0.45)
+            painter.drawRoundedRect(QRectF(0, (self.height() - tall) / 2, 3, tall), 1.5, 1.5)
+            painter.end()
+
+
 class DatePicker(QWidget):
-    """The month calendar with its buttons under it: pick a day, this week or the month on show, or
-    show all. `picked` carries the range chosen, or None to show every meeting."""
+    """The month calendar with its choices under it: pick a day, this week or the month on show, or show
+    all. `picked` carries the range chosen, or None to show every meeting.
+
+    With `rows`, as in the calendar column, the choices are rows down the column with how many meetings
+    each holds, and the one shown is marked; otherwise, in the pop-up, they are small buttons side by side."""
 
     picked = Signal(object)
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, parent: QWidget | None = None, rows: bool = False):
         super().__init__(parent)
-        self.calendar = MeetingCalendar()
-        self.calendar.setMinimumSize(230, 210)
+        self.rows = rows
+        self.calendar = MeetingCalendar(surface="pane" if rows else "panel")
+        self.calendar.setMinimumSize(214, 196)
         self.calendar.clicked.connect(self._day)
         self.calendar.activated.connect(self._day)  # Enter on a day
         self.calendar.currentPageChanged.connect(self._name_month)
-        self.week = QPushButton("This week")
-        self.week.clicked.connect(self._this_week)
-        self.month = QPushButton()
-        self.month.clicked.connect(self._month_shown)
-        self.clear = QPushButton("Show all")
-        self.clear.clicked.connect(self._show_all)
-        row = QWidget()
-        buttons = FlowLayout(row, spacing=6)  # they wrap onto a second line where the column is narrow
-        for button in (self.week, self.month, self.clear):
-            button.setProperty("small", "true")
-            buttons.addWidget(button)
+        self.from_row = False  # whether the last pick came from one of the choices, not a day on the calendar
+        self.nothing_current = False  # set while something else is what the list shows (Needs attention)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
         layout.addWidget(self.calendar)
-        layout.addWidget(row)
+        if rows:
+            self.week, self.month, self.clear = ViewRow("This week"), ViewRow(), ViewRow("All meetings")
+            rule = QFrame()
+            rule.setObjectName("rule")
+            rule.setFixedHeight(1)
+            layout.addWidget(rule)
+            self.rows_layout = QVBoxLayout()
+            self.rows_layout.setSpacing(2)
+            for button in (self.week, self.month, self.clear):
+                self.rows_layout.addWidget(button)
+            layout.addLayout(self.rows_layout)
+        else:
+            self.week, self.month, self.clear = QPushButton("This week"), QPushButton(), QPushButton("Show all")
+            row = QWidget()
+            buttons = FlowLayout(row, spacing=6)  # they wrap onto a second line where the pop-up is narrow
+            for button in (self.week, self.month, self.clear):
+                button.setProperty("small", "true")
+                buttons.addWidget(button)
+            layout.addWidget(row)
+        self.week.clicked.connect(self._this_week)
+        self.month.clicked.connect(self._month_shown)
+        self.clear.clicked.connect(self._show_all)
+        self.week.setToolTip("Show this week's meetings")
+        self.clear.setToolTip("Show every meeting")
         self._name_month()
 
+    def _emit(self, chosen: DateRange | None, from_row: bool) -> None:
+        self.from_row = from_row
+        self.picked.emit(chosen)
+
     def _day(self, qdate: QDate) -> None:
-        self.picked.emit((qdate.toPython(), qdate.toPython()))
+        self._emit((qdate.toPython(), qdate.toPython()), False)
 
     def _this_week(self) -> None:
-        self.picked.emit(week_of(today()))
+        self._emit(week_of(today()), True)
 
     def _month_shown(self) -> None:
-        self.picked.emit(month_of(self.calendar.yearShown(), self.calendar.monthShown()))
+        self._emit(month_of(self.calendar.yearShown(), self.calendar.monthShown()), True)
 
     def _show_all(self) -> None:
-        self.picked.emit(None)
+        self._emit(None, True)
 
     def _name_month(self, *_) -> None:
         self.month.setText(f"{date(self.calendar.yearShown(), self.calendar.monthShown(), 1):%B}")
         self.month.setToolTip("Show this whole month")
+        self.mark_current()
+
+    def mark_current(self) -> None:
+        """In the column, mark the row that is what the list shows: this week, the month on the calendar's
+        page or every meeting. None is marked for a day or other dates picked on the calendar."""
+        if not self.rows:
+            return
+        shown = self.calendar.shown
+        quiet = self.nothing_current
+        self.week.set_current(not quiet and shown == week_of(today()))
+        self.month.set_current(not quiet and shown == month_of(self.calendar.yearShown(), self.calendar.monthShown()))
+        self.clear.set_current(not quiet and shown is None)
 
     def show_days(self, days: set[date], shown: DateRange | None, turn_page: bool = True) -> None:
         """Mark the days with meetings and the days shown; with `turn_page`, go to the month they start in."""
@@ -415,53 +529,131 @@ class DatePopup(QFrame):
         self.calendar.setFocus()
 
 
-class CalendarPane(QFrame):
-    """The column left of the meetings in a wide window, as Outlook has: the month calendar always in
-    view, then which meetings to show by kind, and a switch for only those still needing something.
+@dataclass(frozen=True)
+class PaneEntry:
+    """What the calendar column counts of one meeting."""
 
-    `picked` carries a date range (or None) as DatePicker's does; `filters_changed` says the boxes changed."""
+    day: date | None
+    kind: str  # the meeting's mode, "board-room"
+    needs_attention: bool
+
+
+class CalendarPane(QFrame):
+    """The column left of the meetings in a wide window, as Outlook's folder pane: the month calendar always
+    in view; then rows for this week, the month on the calendar, every meeting and those still needing
+    attention, each with how many meetings it holds; then the rooms to show, under a heading that folds.
+
+    `picked` carries a date range (or None) as DatePicker's does; `filters_changed` says the rooms ticked
+    or Needs attention changed. A row is one choice of what the list shows: picking a date row turns Needs
+    attention off, and turning Needs attention on shows every date."""
 
     picked = Signal(object)
     filters_changed = Signal()
 
-    WIDTH = 264
+    WIDTH = 248
 
     def __init__(self, kinds: dict[str, str], parent: QWidget | None = None):
         """`kinds`: each kind of meeting's key and its name in words ("board-room": "Board room")."""
         super().__init__(parent)
         self.setObjectName("calendar_pane")
         self.setFixedWidth(self.WIDTH)
-        self.picker = DatePicker()
-        self.picker.picked.connect(self.picked)
+        self.entries: list[PaneEntry] = []
+        self.picker = DatePicker(rows=True)
+        self.picker.picked.connect(self._pick)
+        self.picker.calendar.currentPageChanged.connect(self._count)
+        self.attention = ViewRow("Needs attention")
+        self.attention.setCheckable(True)
+        self.attention.setToolTip("Only meetings not processed yet, waiting, being processed or that failed")
+        self.attention.toggled.connect(self._changed)
+        self.attention.clicked.connect(self._attention_clicked)
+        self.picker.rows_layout.addWidget(self.attention)
+
+        self.rooms_heading = QPushButton("Rooms")
+        self.rooms_heading.setProperty("sectionhead", "true")
+        self.rooms_heading.setCheckable(True)
+        self.rooms_heading.setChecked(True)  # open
+        self.rooms_heading.toggled.connect(self._fold_rooms)
+        self._rooms = QWidget()
+        rooms = QVBoxLayout(self._rooms)
+        rooms.setContentsMargins(0, 0, 0, 0)
+        rooms.setSpacing(0)
         self.kinds: dict[str, QCheckBox] = {}
-        show = QLabel("SHOW")
-        show.setProperty("role", "caption")
-        show.setFont(theme.spaced_capitals(show.font()))
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 16, 14, 14)
-        layout.setSpacing(10)
-        layout.addWidget(self.picker)
-        rule = QFrame()
-        rule.setObjectName("rule")
-        rule.setFixedHeight(1)
-        layout.addSpacing(4)
-        layout.addWidget(rule)
-        layout.addSpacing(4)
-        layout.addWidget(show)
+        self._kind_counts: dict[str, QLabel] = {}
         for key, words in kinds.items():
             box = QCheckBox(words)
             box.setChecked(True)
             box.toggled.connect(self._changed)
-            self.kinds[key] = box
-            layout.addWidget(box)
-        self.attention = QCheckBox("Only those needing attention")
-        self.attention.setToolTip("Meetings not processed yet, waiting, being processed or that failed")
-        self.attention.toggled.connect(self._changed)
-        layout.addWidget(self.attention)
+            count = QLabel()
+            count.setObjectName("count")
+            line = QWidget()
+            line.setObjectName("room")
+            row = QHBoxLayout(line)
+            row.setContentsMargins(12, 0, 10, 0)
+            row.addWidget(box, 1)
+            row.addWidget(count)
+            line.setFixedHeight(32)
+            self.kinds[key], self._kind_counts[key] = box, count
+            rooms.addWidget(line)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 14, 10, 14)
+        layout.setSpacing(10)
+        layout.addWidget(self.picker)
+        layout.addSpacing(6)
+        layout.addWidget(self.rooms_heading)
+        layout.addWidget(self._rooms)
         layout.addStretch(1)
+        self.restyle()
+
+    def restyle(self) -> None:
+        """Draw the calendar and the heading's arrow again in the look's colours."""
+        self.picker.calendar.restyle()
+        self._fold_rooms(self.rooms_heading.isChecked())
+
+    def _fold_rooms(self, is_open: bool) -> None:
+        self._rooms.setVisible(is_open)
+        self.rooms_heading.setIcon(theme.icon("down" if is_open else "next", "ink_2"))
+        self.rooms_heading.setToolTip(f"{'Fold' if is_open else 'Show'} the rooms")
+        self.rooms_heading.setAccessibleName(f"Rooms, {'open' if is_open else 'folded'}")
+
+    def _pick(self, chosen: DateRange | None) -> None:
+        if self.picker.from_row and self.attention.isChecked():
+            # A row is one choice: this week, say, is every meeting this week, not only those needing attention.
+            self.attention.blockSignals(True)
+            self.attention.setChecked(False)
+            self.attention.blockSignals(False)
+        self.picked.emit(chosen)
+
+    def _attention_clicked(self, on: bool) -> None:
+        if on and self.picker.calendar.shown is not None:
+            self.picked.emit(None)  # every meeting needing attention, whenever it was
 
     def _changed(self, *_) -> None:
         self.filters_changed.emit()
+
+    def set_meetings(self, entries: list[PaneEntry], shown: DateRange | None) -> None:
+        """What the rows count: every meeting, by day, kind and whether it needs attention; and the dates
+        the list shows, for the row to mark."""
+        self.entries = entries
+        self.picker.calendar.shown = shown
+        self._count()
+
+    def _count(self, *_) -> None:
+        hidden = self.hidden_kinds()
+        counted = [entry for entry in self.entries if entry.kind not in hidden]
+        calendar = self.picker.calendar
+        for row, days in (
+            (self.picker.week, week_of(today())),
+            (self.picker.month, month_of(calendar.yearShown(), calendar.monthShown())),
+        ):
+            row.set_count(sum(1 for entry in counted if entry.day is not None and days[0] <= entry.day <= days[1]))
+        self.picker.clear.set_count(len(counted))
+        self.attention.set_count(sum(1 for entry in counted if entry.needs_attention))
+        for key, label in self._kind_counts.items():
+            label.setText(str(sum(1 for entry in self.entries if entry.kind == key)))
+        self.picker.nothing_current = self.attention.isChecked()
+        self.picker.mark_current()
+        self.attention.set_current(self.attention.isChecked())
 
     def hidden_kinds(self) -> set[str]:
         return {key for key, box in self.kinds.items() if not box.isChecked()}

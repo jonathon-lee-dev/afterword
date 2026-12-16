@@ -158,7 +158,7 @@ SIDEBAR_WIDTH, SIDEBAR_MAX = 272, 380
 CALENDAR_PANE_FROM = 1240  # the rail, the calendar, the meetings, and a preview wide enough for two columns of cards
 _NO_LIMIT = 16_777_215  # Qt's "no maximum size"
 
-_DETAILS = Qt.ItemDataRole.UserRole + 1  # (first line, second line, status, status text) for the list's drawing
+_DETAILS = Qt.ItemDataRole.UserRole + 1  # (first line, second line, status, status text, first line's right) for the list's drawing
 _HEADING = Qt.ItemDataRole.UserRole + 2  # on a group's heading: (heading, meetings in it, open, can be folded)
 
 # A processed meeting needs no badge in the list: it is how most meetings are, so a badge on each
@@ -397,13 +397,14 @@ def show_menu(menu: QMenu, position: QPoint) -> None:
 
 
 class _MeetingDelegate(QStyledItemDelegate):
-    """Draws the list. A group's heading: its name in small capitals, how many meetings it holds, and
-    an arrow showing whether it is open or folded. A meeting: its subject (or when it was) in bold,
-    under it when it was, what kind and how long, a badge while it is not yet processed, and a "⋯"
-    button at the right that opens the meeting's menu."""
+    """Draws the list, as Outlook's mail list. A group's heading: an arrow showing whether it is open or
+    folded, its name, and how many meetings it holds in a small pill. A meeting: a flat row with a fine
+    line under it; its subject (or day) in bold with the time (or day) at the right; under it the rest,
+    and a badge while it is not yet processed. The selected row is washed pale blue with a short bar at its
+    left edge. The "⋯" button that opens the meeting's menu shows on the selected row and under the pointer."""
 
-    PAD, GAP = 8, 4
-    HEADING_HEIGHT = 30
+    PAD, GAP = 9, 0
+    HEADING_HEIGHT = 34
     MORE_WIDTH, MORE_HEIGHT = 26, 22  # the "⋯" button
 
     def __init__(self, parent=None):
@@ -414,10 +415,11 @@ class _MeetingDelegate(QStyledItemDelegate):
 
     @classmethod
     def more_rect(cls, rect: QRect) -> QRectF:
-        """Where the "⋯" button is in a row: at the right, halfway down the meeting's box."""
+        """Where the "⋯" button is in a row: at the right of the second line, under the time."""
         box = QRectF(rect).adjusted(0.5, 0.5, -0.5, -cls.GAP - 0.5)
-        top = box.center().y() - cls.MORE_HEIGHT / 2
-        return QRectF(box.right() - 4 - cls.MORE_WIDTH, top, cls.MORE_WIDTH, cls.MORE_HEIGHT)
+        line = (box.height() - 2 * cls.PAD - 6) / 2  # one line of text (sizeHint: two lines, 6 apart, padded)
+        middle = box.bottom() - cls.PAD - line / 2
+        return QRectF(box.right() - 6 - cls.MORE_WIDTH, middle - cls.MORE_HEIGHT / 2, cls.MORE_WIDTH, cls.MORE_HEIGHT)
 
     def _paint_more(self, painter: QPainter, area: QRectF, active: bool) -> None:
         if active:
@@ -446,8 +448,8 @@ class _MeetingDelegate(QStyledItemDelegate):
         if foldable and option.state & QStyle.StateFlag.State_MouseOver:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(theme.colour("raised"))
-            painter.drawRoundedRect(box, 6, 6)
-        ink = theme.colour("muted")
+            painter.drawRoundedRect(box, 4, 4)
+        ink = theme.colour("ink_2")
         left = box.left() + 10
         if foldable:  # an arrow: down while open, right while folded
             pen = QPen(ink, 1.6)
@@ -461,18 +463,29 @@ class _MeetingDelegate(QStyledItemDelegate):
                 points = [QPointF(x - 1.8, y - 3.5), QPointF(x + 1.8, y), QPointF(x - 1.8, y + 3.5)]
             painter.drawPolyline(points)
             left += 16
-        font = theme.spaced_capitals(option.font)
-        font.setPointSizeF(max(option.font.pointSizeF() - 1.5, 7))
+        # The count in a small grey pill just after the name, so the two read together.
+        small = QFont(option.font)
+        small.setPointSizeF(max(option.font.pointSizeF() - 1.5, 7))
+        small.setWeight(QFont.Weight.DemiBold)
+        small_metrics = QFontMetrics(small)
+        number = str(count)
+        pill_height = small_metrics.height() + 2
+        pill_width = max(small_metrics.horizontalAdvance(number) + 12, pill_height)
+        font = QFont(option.font)
         font.setWeight(QFont.Weight.DemiBold)
         metrics = QFontMetrics(font)
+        room = int(box.right() - 10 - pill_width - 8 - left)
+        shown = metrics.elidedText(name, Qt.TextElideMode.ElideRight, max(room, 0))
         painter.setFont(font)
         painter.setPen(ink)
-        number = str(count)
-        right = box.right() - 10 - metrics.horizontalAdvance(number)
-        painter.drawText(QRectF(right, box.top(), box.right() - right, box.height()), Qt.AlignmentFlag.AlignVCenter, number)
-        room = int(right - 8 - left)
-        painter.drawText(QRectF(left, box.top(), room, box.height()), Qt.AlignmentFlag.AlignVCenter,
-                         metrics.elidedText(name.upper(), Qt.TextElideMode.ElideRight, room))
+        painter.drawText(QRectF(left, box.top(), room, box.height()), Qt.AlignmentFlag.AlignVCenter, shown)
+        pill = QRectF(left + metrics.horizontalAdvance(shown) + 8, box.center().y() - pill_height / 2, pill_width, pill_height)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(theme.colour("chip_bg"))
+        painter.drawRoundedRect(pill, pill_height / 2, pill_height / 2)
+        painter.setFont(small)
+        painter.setPen(ink)
+        painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, number)
         painter.restore()
 
     def paint(self, painter: QPainter, option, index) -> None:
@@ -480,36 +493,52 @@ class _MeetingDelegate(QStyledItemDelegate):
         if heading is not None:
             self._paint_heading(painter, option, heading)
             return
-        title, detail, status, status_text = index.data(_DETAILS)
-        box = QRectF(option.rect).adjusted(0.5, 0.5, -0.5, -self.GAP - 0.5)
+        title, detail, status, status_text, aside = index.data(_DETAILS)
+        box = QRectF(option.rect).adjusted(0, 0, 0, -self.GAP)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        pointed_at = bool(option.state & QStyle.StateFlag.State_MouseOver)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if option.state & QStyle.StateFlag.State_Selected:
-            painter.setPen(QPen(theme.colour("accent_line"), 1))
+        painter.setPen(Qt.PenStyle.NoPen)
+        if selected:
             painter.setBrush(theme.colour("accent_soft"))
-            painter.drawRoundedRect(box, 8, 8)
-        elif option.state & QStyle.StateFlag.State_MouseOver:
-            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRect(box)
+            bar = box.height() * 0.45
+            painter.setBrush(theme.colour("accent"))
+            painter.drawRoundedRect(QRectF(box.left(), box.center().y() - bar / 2, 3, bar), 1.5, 1.5)
+        elif pointed_at:
             painter.setBrush(theme.colour("raised"))
-            painter.drawRoundedRect(box, 8, 8)
+            painter.drawRect(box)
+        painter.fillRect(QRectF(box.left(), box.bottom() - 0.5, box.width(), 1), theme.colour("line_soft"))
 
-        left = box.left() + 10
+        left = box.left() + 14
+        right = box.right() - 8
         more = self.more_rect(option.rect)
-        self._paint_more(painter, more, index.row() in (self.hover_more, self.menu_row))
+        if selected or pointed_at or index.row() == self.menu_row:
+            self._paint_more(painter, more, index.row() in (self.hover_more, self.menu_row))
         strong = QFont(option.font)
         strong.setWeight(QFont.Weight.DemiBold)
         metrics = QFontMetrics(strong)
+        top = box.top() + self.PAD
+        small = QFont(option.font)
+        small.setPointSizeF(max(option.font.pointSizeF() - 0.5, 7))
+        small_metrics = QFontMetrics(small)
+        # The time (or day) at the right of the first line, and the subject (or day) up to it.
+        aside_width = small_metrics.horizontalAdvance(aside) if aside else 0
+        if aside:
+            painter.setFont(small)
+            painter.setPen(theme.colour("ink_2"))
+            painter.drawText(QRectF(right - aside_width, top, aside_width, metrics.height()),
+                             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, aside)
+        room = int(right - (aside_width + 10 if aside else 0) - left)
         painter.setFont(strong)
         painter.setPen(theme.colour("ink"))
-        top = box.top() + self.PAD
-        room = int(more.left() - 4 - left)  # both lines stop short of the "⋯" button
         painter.drawText(QRectF(left, top, room, metrics.height()), Qt.AlignmentFlag.AlignVCenter,
                          metrics.elidedText(title, Qt.TextElideMode.ElideRight, room))
 
-        small = QFont(option.font)
-        small.setPointSizeF(max(option.font.pointSizeF() - 0.5, 7))
-        metrics = QFontMetrics(small)
+        metrics = small_metrics
         top += option.fontMetrics.height() + 6
+        room = int(more.left() - 4 - left)  # the second line stops short of the "⋯" button
         painter.setFont(small)
         painter.setPen(theme.colour("muted"))
         words = status_text[:1].upper() + status_text[1:] if status_text and status not in QUIET_STATUSES else ""
@@ -670,7 +699,8 @@ class MainWindow(QMainWindow):
             button.setProperty("nav", "true")  # a square the height of a small button (theme.py)
             button.clicked.connect(lambda _=False, step=direction: self._step_dates(step))
         # The three stay together: in a narrow sidebar, or with long dates, they move to a line of their own.
-        steps = QWidget()
+        # With the calendar's column in view they are hidden: its calendar and rows do the same.
+        self._steps = steps = QWidget()
         steps_row = QHBoxLayout(steps)
         steps_row.setContentsMargins(0, 0, 0, 0)
         steps_row.setSpacing(4)
@@ -877,7 +907,7 @@ class MainWindow(QMainWindow):
         # so the switch waits only for what can be seen.
         for page in (self.people_view, self.record_view, self.meeting_preview, self._meeting_header):
             self._restyle_when_shown(page)
-        self._calendar_pane.picker.calendar.restyle()
+        self._calendar_pane.restyle()
 
     def _restyle_when_shown(self, page: QWidget) -> None:
         if page.isVisible():
@@ -967,6 +997,8 @@ class MainWindow(QMainWindow):
         wide = self.width() >= CALENDAR_PANE_FROM and browsing and not focused
         self._calendar_pane.setVisible(wide)
         self._dates.setVisible(not wide)  # the pane's calendar is always in view
+        self._steps.setVisible(not wide)
+        self._filtered.setVisible(self._calendar_pane.filtering() and not wide)
         people = current is self.people_view
         self._side_pages.setCurrentIndex(1 if people else 0)  # on People, the column lists the people
         self._side.setMaximumWidth(_NO_LIMIT if narrow else SIDEBAR_MAX)
@@ -1075,6 +1107,7 @@ class MainWindow(QMainWindow):
         sound_gone = self.db.sound_gone_from_library()
         sound_kept = self.db.sound_in_library()
         self._meeting_days = {when.date() for when in map(meeting_list.started, meetings) if when}
+        pane_entries: list[meeting_list.PaneEntry] = []  # every meeting, for the counts in the calendar's column
         groups: dict[str, list] = {}  # by heading, in the order they first come: newest first
         for meeting in meetings:
             status = meeting_status(
@@ -1087,6 +1120,8 @@ class MainWindow(QMainWindow):
             waiting_for_server = waiting_for_server or status == "server-wait"  # hidden by a search or not
             info = meeting_list.meeting_info(meeting.folder)
             kind, words = meeting_kind(meeting), STATUS_TEXT.get(status, status)
+            when = meeting_list.started(meeting)
+            pane_entries.append(meeting_list.PaneEntry(when.date() if when else None, meeting.mode, status not in QUIET_STATUSES))
             if filtering and not (
                 meeting_list.in_range(meeting, self._dates_shown)
                 and meeting.mode not in hidden_kinds
@@ -1115,7 +1150,7 @@ class MainWindow(QMainWindow):
             showing += len(rows)
             for meeting, status, info, kind, words in rows:
                 item = QListWidgetItem(meeting_label(meeting, status))
-                title, detail = meeting_list.row_text(meeting, info, kind, Path(meeting.folder).name)
+                title, aside, detail = meeting_list.row_text(meeting, info, kind, Path(meeting.folder).name)
                 elsewhere = library_origin(meeting, library)
                 if (elsewhere and not has_sound(meeting)) or keep_recordings.deleted_here(self.db, meeting):
                     # Another computer's, fetched when opened; or this one's, deleted after the time in Settings.
@@ -1123,7 +1158,7 @@ class MainWindow(QMainWindow):
                     where = "sound on the server" if on_server else "sound no longer kept"
                     detail = f"{detail} · {where}" if detail else where
                 item.setData(Qt.ItemDataRole.UserRole, meeting.id)
-                item.setData(_DETAILS, (title, detail, status, words))
+                item.setData(_DETAILS, (title, detail, status, words, aside))
                 hint = STATUS_HINTS.get(status, "")
                 if elsewhere:
                     hint = f"Recorded on {elsewhere}. {hint}".strip()
@@ -1145,11 +1180,12 @@ class MainWindow(QMainWindow):
         if picked is not None and self._selected_id != selected_before:
             self._list.scrollToItem(picked, QAbstractItemView.ScrollHint.EnsureVisible)
         self._no_match.setVisible(filtering and not groups)
-        self._filtered.setVisible(pane.filtering())
+        self._filtered.setVisible(pane.filtering() and pane.isHidden())  # in view, the column's rows say so themselves
         # The pane's calendar marks the days with meetings, and the days shown; its page turns only when they change.
         turn = self._pane_turned_to != self._dates_shown
         self._pane_turned_to = self._dates_shown
         pane.picker.show_days(self._meeting_days, self._dates_shown, turn_page=turn)
+        pane.set_meetings(pane_entries, self._dates_shown)  # its rows' counts, and the row shown marked
         self._shown_dates.setVisible(self._dates_shown is not None)
         self._count.setVisible(self._dates_shown is None)
         counted = f"{matching} meeting{'' if matching == 1 else 's'}"
