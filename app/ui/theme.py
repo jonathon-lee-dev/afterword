@@ -200,9 +200,10 @@ QMenu::indicator { width: 16px; height: 16px; padding-left: 6px; }
 QMenu::indicator:checked { image: url($menu_tick); }
 QMenu::right-arrow { image: url($right); width: 12px; height: 12px; padding-right: 6px; }
 QMenu::separator { height: 1px; background: $line_soft; margin: 4px 6px; }
-QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { border: 0; background: transparent; width: 22px; }
-QDoubleSpinBox::up-arrow { image: url($up); width: 10px; height: 10px; }
-QDoubleSpinBox::down-arrow { image: url($down); width: 10px; height: 10px; }
+/* Also the calendar's year box (a QSpinBox), shown after a click on the year: the theme's arrows, not Fusion's buttons. */
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button, QSpinBox::up-button, QSpinBox::down-button { border: 0; background: transparent; width: 22px; }
+QDoubleSpinBox::up-arrow, QSpinBox::up-arrow { image: url($up); width: 10px; height: 10px; }
+QDoubleSpinBox::down-arrow, QSpinBox::down-arrow { image: url($down); width: 10px; height: 10px; }
 
 QCheckBox { spacing: 8px; }
 QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid $muted; border-radius: 5px; background: $field; }
