@@ -26605,6 +26605,145 @@
     "The worker does not disturb the call: late ticks 3 vs 8 of 12,320 when quiet, and the busy programs got as much done with it (6613 vs 6846 a second). The differences in the busy rounds are noise. On a busy 2-core laptop the worker got 0.11 of a core and wrote no live notes at all: low priority protects the call, but the notes stop without saying so. On a quiet one it used 1.67 cores and the notes kept up to 108.6 of 123 s (the end is written after Stop).",
     "Replaces the busy-PC run of the same day, which other sessions' tests had mixed up."
    ]
+  },
+  {
+   "id": "2026-12-16-live-notes-with-punctuation-on-a-fully-busy-pc-other-sessions-load-real-time",
+   "when": "2026-12-16T00:34:07+00:00",
+   "kind": "live-lag",
+   "name": "Live notes with punctuation on a fully busy PC (other sessions' load), real time",
+   "solution": "streaming-live-notes",
+   "recording": "02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "cfe5ca5",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "lag_words.py, real time, branch live-notes-followup after rebase onto 3013431; other programs kept all 12 logical cores busy before and during the run.",
+   "results": {
+    "followup-loaded": {
+     "02-board-room": {
+      "turn_shown_after_s_median_p90_max": [
+       12.5,
+       23.7,
+       23.7
+      ],
+      "turn_named_after_s_median_p90_max": [
+       null,
+       null,
+       null
+      ],
+      "first_words_shown_at_s": 51.4,
+      "worker_cpu_cores": 0.271,
+      "worker_peak_memory_mb": 4531,
+      "stop_to_done_s": 96.38,
+      "wer_percent": 3.15,
+      "wrong_speaker_percent": 0.0,
+      "cores_busy_before": 12.0
+     }
+    }
+   },
+   "notes": [
+    "A sanity run only: the worker got 0.27 cores, turns shown 12.5 s (p90 23.7 s), first words 51 s, wait after Stop 96 s, the same as the 10-core busy test. The draft carried how far the notes had got (heard 112 s at the end), which is what the busy note reads. A quiet-PC run is still to do."
+   ]
+  },
+  {
+   "id": "2026-12-16-live-notes-punctuation-a-punctuation-model-for-the-streaming-words-the-january-nemotron-checkpoint-and-safer-stream-restarts-replays",
+   "when": "2026-12-16T00:34:21+00:00",
+   "kind": "live-lag",
+   "name": "Live notes punctuation: a punctuation model for the streaming words, the January Nemotron checkpoint, and safer stream restarts (replays)",
+   "solution": "streaming-live-notes",
+   "recording": "real recording 15 Dec 2026, 01-teams-call, 02-board-room",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "cfe5ca5 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "stream_sim_app.py driving app.pipeline.streaming (branch live-notes-followup), 1 thread; sentence ends scored with punct_score.py against the references' punctuation; the January checkpoint (HF branch nemotron-speech-streaming-jan2026) re-exported at 560 ms with sherpa-onnx's export steps (test-data/model-trials/nemo-export/export_jan.py).",
+   "results": {
+    "measure": "Replays (stream_sim_app.py, app's StreamingTrack, 1 thread) on the real recording / Teams call / board room. Sentence-end F1: live text's . ? ! after the same words as the reference (punct_score.py); word errors as score_sim.py.",
+    "current model (Nemotron EN, April export, 560 ms), as given": {
+     "sentence_end_f1": {
+      "real": 0.67,
+      "call mic": 0.43,
+      "call system": 0.52,
+      "board": 0.52
+     },
+     "word_errors_percent": {
+      "real": 16.4,
+      "call": 7.3,
+      "board": 4.1
+     }
+    },
+    "current model + punctuation model (streaming.Punctuator, sentence ends only)": {
+     "sentence_end_f1": {
+      "real": 0.56,
+      "call mic": 0.71,
+      "call system": 0.72,
+      "board": 0.7
+     },
+     "word_errors_percent": {
+      "real": 16.4,
+      "call": 7.3,
+      "board": 4.1
+     },
+     "processor_work_per_audio_second": {
+      "real": 0.026,
+      "call": 0.044,
+      "board": 0.027
+     }
+    },
+    "punctuation model with its commas and capitals too (not kept)": {
+     "capitals_right": {
+      "real": 0.888,
+      "board": 0.905
+     },
+     "note": "capitals wrong mid-sentence ('the office Move', 'Will Be')"
+    },
+    "January 2026 checkpoint, sherpa-onnx export 1120 ms": {
+     "sentence_end_f1": {
+      "real": 0.4,
+      "call mic": 0.56,
+      "call system": 0.81,
+      "board": 0.95
+     },
+     "word_errors_percent": {
+      "real": 15.9,
+      "call": 8.5,
+      "board": 6.9
+     }
+    },
+    "January 2026 checkpoint, own export 560 ms (nemo-export/export_jan.py)": {
+     "sentence_end_f1": {
+      "real": 0.5,
+      "call mic": 0.5,
+      "call system": 0.76,
+      "board": 0.94
+     },
+     "word_errors_percent": {
+      "real": 17.7,
+      "call": 7.9,
+      "board": 6.6
+     }
+    },
+    "restart fault found": "A stream was begun again once the last word given was 2 s old; with the January export one restart fell mid-speech and the words the old stream still held were lost ('and we'd like volunteers for the support' gone). Now: after 0.5 s of quiet on the track, new stream's words matched to the old stream's last ones by text. Current model's errors unchanged or better (board 4.4 -> 4.1%, real 19.1 -> 16.4%)."
+   },
+   "notes": [
+    "Kept: the punctuation model's sentence ends (F1 0.43-0.52 -> 0.70-0.72 on the call and board room, 0.67 -> 0.56 on the real recording, which one person reads and was already punctuated), for 2-4% of a core; word errors unchanged. Not kept: its commas and capitals; the January checkpoint (better punctuation on the board room, but 6.6-6.9% word errors there against 4.1%)."
+   ]
   }
  ]
 }
