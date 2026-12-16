@@ -420,10 +420,11 @@ DRAFT_FILE = "draft.json"
 UNKNOWN_SPEAKER = ""
 
 
-def save_draft(folder: Path, turns: list, unless: str | None = None) -> str:
+def save_draft(folder: Path, turns: list, unless: str | None = None, heard: float | None = None) -> str:
     """The transcript so far, for the app to show while the meeting is processed: each turn's start
     and end, its track, the speaker as the first speaker pass has them, and its words. A speaker of
-    "" (UNKNOWN_SPEAKER) is someone the speaker pass has not reached yet.
+    "" (UNKNOWN_SPEAKER) is someone the speaker pass has not reached yet. `heard`: how far into the
+    recording the live notes have got, words or not, so the app can say when a busy computer holds them back.
 
     Returns the text written. Nothing is written when it is the same as `unless`, so the app does not
     read the same draft again."""
@@ -431,7 +432,10 @@ def save_draft(folder: Path, turns: list, unless: str | None = None) -> str:
         {"start": t.start, "end": t.end, "track": t.track, "speaker": t.speaker, "text": t.text}
         for t in sorted(turns, key=lambda t: (t.start, t.end))
     ]
-    text = json.dumps({"version": _VERSION, "turns": rows}, ensure_ascii=False)
+    data = {"version": _VERSION, "turns": rows}
+    if heard is not None:
+        data["heard"] = round(heard, 1)
+    text = json.dumps(data, ensure_ascii=False)
     if text != unless:
         _write(live_dir(folder) / DRAFT_FILE, lambda file: file.write(text.encode("utf-8")))
     return text
@@ -439,17 +443,25 @@ def save_draft(folder: Path, turns: list, unless: str | None = None) -> str:
 
 def load_draft(folder: Path) -> list[dict] | None:
     """The turns `save_draft` wrote, or None if there are none to show."""
+    return load_draft_info(folder)[0] or None
+
+
+def load_draft_info(folder: Path) -> tuple[list[dict] | None, float | None]:
+    """The turns `save_draft` wrote (None if it cannot be read), and how far the live notes had got (None if
+    the draft does not say)."""
     data = _read_json(live_dir(folder) / DRAFT_FILE)
     try:
         if not data or data["version"] != _VERSION:
-            return None
-        return [
+            return None, None
+        turns = [
             {"start": float(row["start"]), "end": float(row["end"]), "track": str(row["track"]),
              "speaker": str(row["speaker"]), "text": str(row["text"])}
             for row in data["turns"]
         ]  # fmt: skip
-    except (KeyError, TypeError, ValueError):
-        return None
+        heard = data.get("heard")
+        return turns, float(heard) if heard is not None else None
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None, None
 
 
 def save_single(folder: Path, track: str, transcript: PauseCutTranscript, engine: str) -> None:

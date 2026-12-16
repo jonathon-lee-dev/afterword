@@ -2645,6 +2645,41 @@ As the draft-minutes check of the same day: scripts/summary_check.py --make --pl
 - Note: Before the change, the hour meeting: 6 wrong details (2 of them 'no vote counts were recorded' beside a stated two-each tally), 13 left out. After: 4 wrong details, none about votes; the team-day choice is given as decided by Alex's casting vote; 13 left out (6 and 7).
 - Note: Run 2's headings did not match the check's 'decisions' and 'action items' names, so its decisions-and-action-items counts are 0; its other counts stand.
 
+### Live notes with punctuation on a fully busy PC (other sessions' load), real time
+
+`2026-12-16-live-notes-with-punctuation-on-a-fully-busy-pc-other-sessions-load-real-time` · 2026-12-16 · 02-board-room · `streaming-live-notes`
+
+lag_words.py, real time, branch live-notes-followup after rebase onto 3013431; other programs kept all 12 logical cores busy before and during the run.
+
+- followup-loaded: 02-board-room {"turn_shown_after_s_median_p90_max": [12.5, 23.7, 23.7], "turn_named_after_s_median_p90_max": [null, null, null], "first_words_shown_at_s": 51.4, "worker_cpu_cores": 0.271, "worker_peak_memory_mb": 4531, "stop_to_done_s": 96.38, "wer_percent": 3.15, "wrong_speaker_percent": 0.0, "cores_busy_before": 12.0}
+- Note: A sanity run only: the worker got 0.27 cores, turns shown 12.5 s (p90 23.7 s), first words 51 s, wait after Stop 96 s, the same as the 10-core busy test. The draft carried how far the notes had got (heard 112 s at the end), which is what the busy note reads. A quiet-PC run is still to do.
+
+### Live notes punctuation: a punctuation model for the streaming words, the January Nemotron checkpoint, and safer stream restarts (replays)
+
+`2026-12-16-live-notes-punctuation-a-punctuation-model-for-the-streaming-words-the-january-nemotron-checkpoint-and-safer-stream-restarts-replays` · 2026-12-16 · real recording 15 Dec 2026, 01-teams-call, 02-board-room · `streaming-live-notes`
+
+stream_sim_app.py driving app.pipeline.streaming (branch live-notes-followup), 1 thread; sentence ends scored with punct_score.py against the references' punctuation; the January checkpoint (HF branch nemotron-speech-streaming-jan2026) re-exported at 560 ms with sherpa-onnx's export steps (test-data/model-trials/nemo-export/export_jan.py).
+
+- measure: Replays (stream_sim_app.py, app's StreamingTrack, 1 thread) on the real recording / Teams call / board room. Sentence-end F1: live text's . ? ! after the same words as the reference (punct_score.py); word errors as score_sim.py.
+- current model (Nemotron EN, April export, 560 ms), as given: sentence end f1 {"real": 0.67, "call mic": 0.43, "call system": 0.52, "board": 0.52}; word errors percent {"real": 16.4, "call": 7.3, "board": 4.1}
+- current model + punctuation model (streaming.Punctuator, sentence ends only): sentence end f1 {"real": 0.56, "call mic": 0.71, "call system": 0.72, "board": 0.7}; word errors percent {"real": 16.4, "call": 7.3, "board": 4.1}; processor work per audio second {"real": 0.026, "call": 0.044, "board": 0.027}
+- punctuation model with its commas and capitals too (not kept): capitals right {"real": 0.888, "board": 0.905}; note capitals wrong mid-sentence ('the office Move', 'Will Be')
+- January 2026 checkpoint, sherpa-onnx export 1120 ms: sentence end f1 {"real": 0.4, "call mic": 0.56, "call system": 0.81, "board": 0.95}; word errors percent {"real": 15.9, "call": 8.5, "board": 6.9}
+- January 2026 checkpoint, own export 560 ms (nemo-export/export jan.py): sentence end f1 {"real": 0.5, "call mic": 0.5, "call system": 0.76, "board": 0.94}; word errors percent {"real": 17.7, "call": 7.9, "board": 6.6}
+- restart fault found: A stream was begun again once the last word given was 2 s old; with the January export one restart fell mid-speech and the words the old stream still held were lost ('and we'd like volunteers for the support' gone). Now: after 0.5 s of quiet on the track, new stream's words matched to the old stream's last ones by text. Current model's errors unchanged or better (board 4.4 -> 4.1%, real 19.1 -> 16.4%).
+- Note: Kept: the punctuation model's sentence ends (F1 0.43-0.52 -> 0.70-0.72 on the call and board room, 0.67 -> 0.56 on the real recording, which one person reads and was already punctuated), for 2-4% of a core; word errors unchanged. Not kept: its commas and capitals; the January checkpoint (better punctuation on the board room, but 6.6-6.9% word errors there against 4.1%).
+
+### Live notes with full stops, safer restarts and the busy note (PR #161) in real time
+
+`2026-12-16-live-notes-with-full-stops-safer-restarts-and-the-busy-note-pr-161-in-real-time` · 2026-12-16 · 02-board-room, 01-teams-call, 03-board-room-5min · `streaming-live-notes`
+
+lag_words.py, real time, draft read every 0.2 s, branch live-notes-followup (before merging the standby worker); rebased-stopfast is the same night's run of the code without these changes. The 5-minute meeting was played twice: the first run fell while other programs kept 9-12 of the 12 cores busy.
+
+- rebased-stopfast: 02-board-room {"turn_shown_after_s_median_p90_max": [0.3, 0.8, 11.4], "turn_named_after_s_median_p90_max": [29.5, 46.7, 48.7], "first_words_shown_at_s": 6.5, "worker_cpu_cores": 1.494, "worker_peak_memory_mb": 4525, "stop_to_done_s": 7.79, "wer_percent": 3.79, "wrong_speaker_percent": 0.0, "cores_busy_before": 1.3}; 01-teams-call {"turn_shown_after_s_median_p90_max": [0.7, 2.2, 2.8], "turn_named_after_s_median_p90_max": [11.1, 28.9, 31.8], "first_words_shown_at_s": 7.3, "worker_cpu_cores": 2.591, "worker_peak_memory_mb": 4592, "stop_to_done_s": 2.92, "wer_percent": 3.95, "wrong_speaker_percent": 0.0, "cores_busy_before": 1.4}; 03-board-room-5min {"turn_shown_after_s_median_p90_max": [0.5, 2.8, 6.5], "turn_named_after_s_median_p90_max": [26.9, 34.7, 41.2], "first_words_shown_at_s": 7.5, "worker_cpu_cores": 1.647, "worker_peak_memory_mb": 5073, "stop_to_done_s": 4.96, "wer_percent": 2.25, "wrong_speaker_percent": 6.93, "cores_busy_before": 0.4}; 03-board-room-30min {"turn_shown_after_s_median_p90_max": [0.5, 1.5, 23.8], "turn_named_after_s_median_p90_max": [25.0, 33.1, 45.0], "first_words_shown_at_s": 7.5, "worker_cpu_cores": 1.645, "worker_peak_memory_mb": 5618, "stop_to_done_s": 6.82, "wer_percent": 2.55, "wrong_speaker_percent": 0.34, "cores_busy_before": 1.6}
+- followup-quiet: 02-board-room {"turn_shown_after_s_median_p90_max": [0.5, 2.2, 3.8], "turn_named_after_s_median_p90_max": [23.7, 32.7, 32.7], "first_words_shown_at_s": 7.3, "worker_cpu_cores": 1.581, "worker_peak_memory_mb": 4625, "stop_to_done_s": 8.24, "wer_percent": 3.79, "wrong_speaker_percent": 0.0, "cores_busy_before": 1.6}; 01-teams-call {"turn_shown_after_s_median_p90_max": [0.6, 1.3, 12.6], "turn_named_after_s_median_p90_max": [12.2, 33.6, 45.3], "first_words_shown_at_s": 7.1, "worker_cpu_cores": 2.65, "worker_peak_memory_mb": 4662, "stop_to_done_s": 3.47, "wer_percent": 3.95, "wrong_speaker_percent": 0.0, "cores_busy_before": 5.2}; 03-board-room-5min {"turn_shown_after_s_median_p90_max": [5.5, 35.6, 48.1], "turn_named_after_s_median_p90_max": [35.3, 47.2, 49.9], "first_words_shown_at_s": 8.1, "worker_cpu_cores": 1.778, "worker_peak_memory_mb": 5077, "stop_to_done_s": 6.49, "wer_percent": 2.25, "wrong_speaker_percent": 6.93, "cores_busy_before": 1.9}
+- followup-quiet-2: 03-board-room-5min {"turn_shown_after_s_median_p90_max": [0.6, 2.8, 37.8], "turn_named_after_s_median_p90_max": [28.0, 37.8, 51.4], "first_words_shown_at_s": 10.7, "worker_cpu_cores": 1.685, "worker_peak_memory_mb": 5142, "stop_to_done_s": 4.6, "wer_percent": 2.25, "wrong_speaker_percent": 6.93, "cores_busy_before": 4.2}
+- Note: Turns shown 0.5/0.6 s after they end on the board room and call (p90 2.2/1.3 s; before 0.3/0.7 s, p90 0.8/2.2 s), first words 7.1-7.3 s, worker 1.58/2.65 cores, wait after Stop 8.2/3.5 s; transcripts and speakers identical. 5-minute meeting: first run 5.5 s (p90 35.6 s) with speaker numbers late too (35 s), under the other load; repeat 0.6 s (p90 2.8 s, one turn at 37.8 s), speaker numbers 28 s, 1.69 cores, wait 4.6 s: as before the change.
+
 ## Notes on runs
 
 - `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).
