@@ -66,6 +66,11 @@ BASE_URL_SETTING = "ai_base_url"  # the web address of the "custom" service
 # address saved at the time, BASE_URL_SETTING.
 KEY_ADDRESS_SETTING = "ai_custom_key_address"
 MODEL_SETTING = "ai_model_{}"  # the model chosen for each service, by its key
+# Settings' Speed choice, for the OpenAI service only: "" for OpenAI's standard tier, or OPENAI_FAST for its fast
+# tier, where the same model answers about three times sooner at about twice the price for each token
+# (measured 16 Dec 2026: benchmarks/README.md). Standard unless the user chooses Fast: it costs more.
+OPENAI_TIER_SETTING = "ai_openai_tier"
+OPENAI_FAST = "fast"
 
 ANTHROPIC_URL = "https://api.anthropic.com"  # given to the SDK, so an ANTHROPIC_BASE_URL in the environment cannot send the key elsewhere
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")  # this computer
@@ -94,8 +99,11 @@ EFFORT = "medium"  # Claude: how hard it thinks first. Reading and condensing do
 # for it (the word check: app/corrections.py). Other services may not know it. A model that refuses it (one that
 # does not reason) is asked again without it.
 OPENAI_EFFORT_FIELD = "reasoning_effort"
+# OpenAI's field for the tier a request is served on, sent only to OpenAI and only for the fast tier. A model
+# with no fast tier that refuses it is asked again without it, and answers at the standard speed and price.
+OPENAI_TIER_FIELD = "service_tier"
 # Fields an OpenAI-compatible service may not know: when it refuses one by name, it is asked again without it.
-OPTIONAL_FIELDS = (OPENAI_EFFORT_FIELD, "stream_options")
+OPTIONAL_FIELDS = (OPENAI_EFFORT_FIELD, OPENAI_TIER_FIELD, "stream_options")
 TIMEOUT_SECONDS = 300
 # If Claude declines a request for policy reasons (a false alarm on, say, a meeting about a cyber-security
 # incident), the API tries the model's standard fallback in the same call instead of returning nothing.
@@ -125,20 +133,25 @@ class AIError(Exception):
 @dataclass(frozen=True)
 class Usage:
     """The tokens one request used, as the service counted them: what it read (the transcript and
-    instructions) and what it wrote (the answer, and any thinking first). Services charge by these."""
+    instructions) and what it wrote (the answer, and any thinking first). Services charge by these.
+    `tier`: the tier the service says it answered on, which sets the price of each token ("default" or
+    "fast" from OpenAI); empty when it does not say."""
 
     input_tokens: int
     output_tokens: int
+    tier: str = ""
 
 
 @dataclass(frozen=True)
 class Choice:
-    """The service, model and key chosen under Settings: what a request needs."""
+    """The service, model and key chosen under Settings: what a request needs.
+    `tier`: OPENAI_FAST to ask OpenAI for its fast tier; empty for the standard one, and for every other service."""
 
     service: str
     base_url: str
     model: str
     key: str | None
+    tier: str = ""
 
     @property
     def kind(self) -> str:
@@ -171,10 +184,16 @@ def model(db, service: str) -> str:
     return (db.get_setting(MODEL_SETTING.format(service), "") or "").strip() or SERVICES[service].model
 
 
+def openai_tier(db) -> str:
+    """The tier chosen for OpenAI under Settings: OPENAI_FAST, or "" for the standard one."""
+    return OPENAI_FAST if db.get_setting(OPENAI_TIER_SETTING, "") == OPENAI_FAST else ""
+
+
 def choice(db, data_dir: Path, service: str | None = None) -> Choice:
     service = service or service_key(db)
     address = base_url(db, service)
-    return Choice(service, address, model(db, service), saved_key(db, data_dir, service, address))
+    tier = openai_tier(db) if service == "openai" else ""
+    return Choice(service, address, model(db, service), saved_key(db, data_dir, service, address), tier)
 
 
 def destination(db) -> str:
@@ -309,6 +328,8 @@ def compatible_request(chosen: Choice, content: str, schema: dict | None = None,
         request["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema, "strict": True}}
     if openai_effort and chosen.service == "openai":
         request[OPENAI_EFFORT_FIELD] = openai_effort
+    if chosen.tier and chosen.service == "openai":
+        request[OPENAI_TIER_FIELD] = chosen.tier
     return request
 
 
@@ -357,7 +378,11 @@ def compatible_usage(response) -> Usage | None:
     usage = getattr(response, "usage", None)
     if usage is None:
         return None
-    return Usage(_count(getattr(usage, "prompt_tokens", 0)), _count(getattr(usage, "completion_tokens", 0)))
+    tier = getattr(response, OPENAI_TIER_FIELD, None)
+    return Usage(
+        _count(getattr(usage, "prompt_tokens", 0)), _count(getattr(usage, "completion_tokens", 0)),
+        tier if isinstance(tier, str) else "",
+    )
 
 
 def _report(spent, usage: Usage | None) -> None:
@@ -406,9 +431,10 @@ def _create(client, request: dict):
 def _gather(chunks, on_text):
     """A streamed answer put back together in the shape of one that was not, with `on_text` told the
     text so far as it arrives."""
-    parts, refusal, finish_reason, usage = [], [], None, None
+    parts, refusal, finish_reason, usage, tier = [], [], None, None, None
     for chunk in chunks:
         usage = getattr(chunk, "usage", None) or usage
+        tier = getattr(chunk, OPENAI_TIER_FIELD, None) or tier
         for choice in getattr(chunk, "choices", None) or []:
             if getattr(choice, "index", 0) != 0:
                 continue
@@ -420,7 +446,9 @@ def _gather(chunks, on_text):
                 refusal.append(delta.refusal)
             finish_reason = choice.finish_reason or finish_reason
     message = SimpleNamespace(content="".join(parts), refusal="".join(refusal) or None)
-    return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=finish_reason)], usage=usage)
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=message, finish_reason=finish_reason)], usage=usage, service_tier=tier
+    )
 
 
 def _complete_compatible(chosen: Choice, content: str, schema: dict | None, client, spent,

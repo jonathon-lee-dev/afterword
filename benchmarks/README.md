@@ -2265,6 +2265,54 @@ docker build -f server/Dockerfile from main d7c3939; each meeting copied fresh a
 - Note: Parakeet was 3-5x slower when the models were read from the Windows folder through Docker Desktop's file sharing; on a Docker volume it took 37-44 s, like Windows. Mount models from a Linux disk on a real server.
 - Note: Peak memory as the container counts it includes the file cache of the 4 GB model: plan on about 11-12 GB for each Cohere worker. Docker here had 12 cores and 16.7 GB.
 
+### AI word check: gpt-6-luna, fast tier, and no reasons vs as sent now
+
+`2026-12-15-ai-word-check-gpt-6-luna-fast-tier-and-no-reasons-vs-as-sent-now` · 2026-12-15
+
+First 30 min of 03-board-room-hour (248 lines, ~7,600 tokens), sent with main's own code (98234a1: word check at low effort, summary streamed) to OpenAI with the app's key, from this PC on 16 Dec 2026. 3 rounds, order shuffled in each; medians (ranges). The standard tier was slower than on 15 Dec (same word check: 25 s vs 15.5 s), so compare within this run only. Raw answers, scripts and summary-comparison.md: test-data/benchmark-runs/2026-12-16-ai-speed-model-and-tier.
+
+- terra now seconds: 25.3
+- terra now range: 25.3-32.7
+- terra no reasons seconds: 18.0
+- terra no reasons range: 16.8-18.8
+- terra fast seconds: 8.6
+- terra fast range: 7.6-11.0
+- luna seconds: 20.3
+- luna range: 18.7-21.9
+- luna fast seconds: 15.6
+- luna fast range: 15.5-15.8
+- errors no check: 147
+- errors left terra now: 119-121
+- errors left terra no reasons: 116-118
+- errors left terra fast: 118-122
+- errors left luna: 127-131
+- errors left luna fast: 126-131
+- terra output tokens: 1130
+- luna output tokens: 2718
+- cost per check usd: terra 0.013, terra fast 0.027, luna 0.002, luna fast 0.004
+- Note: Errors left are against reference.json (4,475 words). Fast tier: same model, 3x faster, double price, same accuracy. gpt-6-luna thinks about 1,800 tokens even at low effort, so it is not faster than terra on the fast tier, and it fixes fewer words. Without the reason field the check is about 7 s faster and fixes as many words or slightly more.
+
+### AI summary: gpt-6-luna and fast tier vs as sent now, with a checklist score
+
+`2026-12-15-ai-summary-gpt-6-luna-and-fast-tier-vs-as-sent-now-with-a-checklist-score` · 2026-12-15
+
+First 30 min of 03-board-room-hour (248 lines, ~7,600 tokens), sent with main's own code (98234a1: word check at low effort, summary streamed) to OpenAI with the app's key, from this PC on 16 Dec 2026. 3 rounds, order shuffled in each; medians (ranges). The standard tier was slower than on 15 Dec (same word check: 25 s vs 15.5 s), so compare within this run only. Raw answers, scripts and summary-comparison.md: test-data/benchmark-runs/2026-12-16-ai-speed-model-and-tier.
+
+- terra now seconds: 29.1
+- terra now range: 19.1-37.9
+- terra fast seconds: 10.0
+- terra fast range: 9.1-11.7
+- luna seconds: 18.8
+- luna range: 18.6-23.6
+- luna fast seconds: 16.8
+- luna fast range: 15.4-16.8
+- first text seconds: terra 5.5, terra fast 3.3, luna 13.1, luna fast 10.5
+- checklist of 50: terra 46 (44,47,46), terra fast 46 (46,48,46), luna 42 (43,42,41), luna fast 42 (42,39,42)
+- decisions of 12: terra 12,12,12; terra fast 12,12,12; luna 12,11,11; luna fast 11,11,11
+- actions of 20: terra 20,20,20; terra fast 20,20,20; luna 17,17,18; luna fast 17,16,17
+- cost per summary usd: terra 0.015, terra fast 0.031, luna 0.002, luna fast 0.004
+- Note: Checklist: 12 decisions, 20 actions, 18 facts from the reference transcript, matched by patterns (score_summaries.py); 4 of the 12 summaries also read in full against the reference. Both terra settings gave every decision and action in every run. gpt-6-luna left out 2-4 actions a run and made small mistakes in who does what (for example James testing the air conditioning; Helen giving the auditors the schedule). No invented figures found in any summary.
+
 ### Summary check, draft-minutes layout on the board-room test meetings
 
 `2026-12-16-summary-check-draft-minutes-layout-on-the-board-room-test-meetings` · 2026-12-16 · 02-board-room, 03-board-room-hour
