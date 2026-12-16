@@ -14,7 +14,7 @@ its ticks (the step, then drawing the window again, then any work it leaves for 
 Lighthouse calls a long task. Under 50 ms reads as instant, 50-100 ms is just noticeable, over 100 ms
 is lag. "done after" is how long until all the step's work, including work done in slices, was over.
 
---profile writes Python's profile of the steps (read it with `python -m pstats file`).
+--profile writes Python's profile of the steps, or with --steps of only some (read it with `python -m pstats file`).
 """
 
 import argparse
@@ -87,10 +87,11 @@ class Steps:
         state["last"] = time.perf_counter()
         beat.start()
         QTimer.singleShot(0, go)
-        if self.profile:
+        profiled = self.profile is not None and self.profiled_steps in name
+        if profiled:
             self.profile.enable()
         loop.exec()
-        if self.profile:
+        if profiled:
             self.profile.disable()
         beat.stop()
         self.freezes.setdefault(name, []).append(state["longest"] * 1000)
@@ -107,6 +108,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("data", nargs="?", help="data folder to copy (default: your own)")
     parser.add_argument("--profile", help="write a profile of the steps here")
+    parser.add_argument("--steps", default="", help="with --profile: only the steps whose names hold this")
     parser.add_argument("--rounds", type=int, default=2, help="times to go down the list (the first is colder)")
     args = parser.parse_args()
 
@@ -119,6 +121,7 @@ def main() -> int:
         data = _copy(source, temp)
         application = QApplication(sys.argv[:1])
         steps = Steps(application, profile)
+        steps.profiled_steps = args.steps
         started = time.perf_counter()
         from app.ui import main_window as main_module
         from app.ui import meeting_header, theme
@@ -171,6 +174,7 @@ def main() -> int:
             QTimer.singleShot(0, answer)  # cancelled straight after it is drawn; the freeze is its opening
             window.open_settings()
 
+        window._use_look(theme.chosen_look(window._look_choice()))  # the saved look, which Cancel goes back to
         for _ in range(2):
             steps.run("open and cancel Settings", settings)
         steps.run("show a summary", lambda: window._meeting_clicked(meetings[0]))
