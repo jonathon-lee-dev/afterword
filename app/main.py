@@ -7,6 +7,7 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -22,6 +23,8 @@ UNDONE_LOG = "update/undone.log"  # in the app's data folder: an update cut shor
 BUSY, PUT_BACK = "busy", "put back"
 # How long an update by an older runner, which takes no lock, is taken to be still at work (update_in_the_way).
 OLDER_RUNNER_MINUTES = 30
+# How long after starting the app takes up meetings left unfinished (MainWindow.process_unfinished).
+UNFINISHED_AFTER_MS = 10_000
 
 
 def _minutes_since(path: Path) -> float:
@@ -145,6 +148,9 @@ def main(argv: list[str] | None = None) -> int:
     window.ensure_owner()
     window.report_update(updates.take_result())  # the update that started this run, if one did
     window.watch_meetings()
+    # Meetings an earlier run left unfinished (a crash, a power cut, Windows restarting mid-meeting) are
+    # processed without being asked, once the window is up and the start-up work is out of the way.
+    QTimer.singleShot(UNFINISHED_AFTER_MS, window.process_unfinished)
     try:
         autostart.switch_on_once(window.db)  # a copy installed before starting at login was the default
         autostart.keep_current(window.db)
