@@ -2680,6 +2680,21 @@ lag_words.py, real time, draft read every 0.2 s, branch live-notes-followup (bef
 - followup-quiet-2: 03-board-room-5min {"turn_shown_after_s_median_p90_max": [0.6, 2.8, 37.8], "turn_named_after_s_median_p90_max": [28.0, 37.8, 51.4], "first_words_shown_at_s": 10.7, "worker_cpu_cores": 1.685, "worker_peak_memory_mb": 5142, "stop_to_done_s": 4.6, "wer_percent": 2.25, "wrong_speaker_percent": 6.93, "cores_busy_before": 4.2}
 - Note: Turns shown 0.5/0.6 s after they end on the board room and call (p90 2.2/1.3 s; before 0.3/0.7 s, p90 0.8/2.2 s), first words 7.1-7.3 s, worker 1.58/2.65 cores, wait after Stop 8.2/3.5 s; transcripts and speakers identical. 5-minute meeting: first run 5.5 s (p90 35.6 s) with speaker numbers late too (35 s), under the other load; repeat 0.6 s (p90 2.8 s, one turn at 37.8 s), speaker numbers 28 s, 1.69 cores, wait 4.6 s: as before the change.
 
+### Summaries by meeting length: decisions and tasks left out, with and without asking for every one
+
+`2026-12-16-summaries-by-meeting-length-decisions-and-tasks-left-out-with-and-without-asking-for-every-one` · 2026-12-16 · 03-board-room-hour and its first 15, 20, 30 and 45 minutes
+
+scripts/summary_check.py --make --plant on the hour test meeting and on copies of its transcript cut to its first 15, 20, 30 and 45 minutes, gpt-6.1-terra, the app's general layout (meeting_kind found it general), 2 summaries each way (4 without at 30 min). 'with' adds summary.EVERY_ITEM to the prompt. The hour 'without' runs are the default-prompt entry of the same day. Each figure lists the runs.
+
+- 15 min: left out without 1, 2; not in transcript without 0, 0; words without 640, 687; wrong detail without 0, 0
+- 20 min: left out without 3, 2; not in transcript without 0, 0; words without 711, 694; wrong detail without 1, 0
+- 30 min: left out with 1, 4; left out without 2, 1, 2, 4; not in transcript with 0, 0; not in transcript without 0, 0, 0, 0; words with 1198, 1082; words without 890, 953, 852, 849; wrong detail with 2, 2; wrong detail without 0, 1, 0, 0
+- 45 min: left out with 1, 2; left out without 3, 3; not in transcript with 0, 0; not in transcript without 0, 0; words with 1393, 1563; words without 1219, 1275; wrong detail with 0, 1; wrong detail without 1, 0
+- 61 min: left out with 3, 1; left out without 11, 8; not in transcript with 0, 0; not in transcript without 0, 0; words with 1949, 1964; words without 1364, 1315; wrong detail with 0, 0; wrong detail without 0, 0
+- tokens: requests 32; input tokens 337814; output tokens 68460
+- Note: Without the request, about 2 decisions or tasks are left out at any length from 15 to 45 minutes, then 8-11 at an hour. Asking for every one does nothing at 30 minutes (1 and 4 left out; 4 wrong details against 1; 30% longer), helps a little at 45 (3 and 3 down to 1 and 2; 20% longer) and a lot at the hour (11 and 8 down to 3 and 1; 45% longer). So the app asks from 45 minutes (LONG_MEETING_MINUTES). Nothing invented in any run; 64 of 64 planted statements caught. One meeting cut to lengths, synthetic voices: real meetings may differ.
+- Note: Tokens are the four new files' (32 requests): 337,814 read, 68,460 written.
+
 ## Notes on runs
 
 - `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).

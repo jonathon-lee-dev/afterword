@@ -138,6 +138,37 @@ def test_each_kind_has_its_own_prompt_until_the_user_writes_one(db, tmp_path):
         assert summary.prompt_for(db, transcript) == ("List the action items only.", "")
 
 
+class Lines:
+    """A stand-in transcript: these lines, the last ending `minutes` into the meeting."""
+
+    def __init__(self, lines, minutes):
+        self.meeting = {}
+        self.turns = [{"speaker": speaker, "text": text, "end": 60.0 * minutes * (n + 1) / len(lines)} for n, (speaker, text) in enumerate(lines)]
+
+
+def test_a_long_meeting_is_asked_for_every_decision_and_task_under_its_own_headings(db):
+    pair = [("S1", CHAT), ("S2", CHAT), ("S1", CHAT), ("S2", CHAT)]
+    general = [("S1", CHAT), ("S2", CHAT), ("S3", CHAT)]
+    for lines, prompt, headings in (
+        (general, summary.DEFAULT_PROMPT, ('"Decisions"', '"Action items"')),
+        (FORMAL_LINES, summary.FORMAL_PROMPT, ('"Motions and decisions"', '"Action items"')),
+        (pair, summary.ONE_TO_ONE_PROMPT, ('"Agreed"', '"Actions"')),
+    ):
+        short, _ = summary.prompt_for(db, Lines(lines, summary.LONG_MEETING_MINUTES - 1))
+        long, kind = summary.prompt_for(db, Lines(lines, summary.LONG_MEETING_MINUTES))
+        assert short == prompt  # a shorter meeting's summary is not made longer
+        assert long.startswith(prompt) and "leave none out" in long and kind != ""
+        assert all(heading in long for heading in headings) and "{" not in long
+        assert all(f"## {heading.strip(chr(34))}" in prompt for heading in headings)  # the headings it names are the layout's own
+    summary.set_prompt(db, "List the action items only.")
+    assert summary.prompt_for(db, Lines(general, 90)) == ("List the action items only.", "")  # the user's own, word for word
+
+
+def test_how_long_a_meeting_ran_is_told_from_its_last_line():
+    assert summary.minutes_long(Lines([("S1", CHAT), ("S2", CHAT)], 42)) == pytest.approx(42)
+    assert summary.minutes_long(Lines([], 0)) == 0
+
+
 def test_the_apps_prompts_share_their_cautions():
     for prompt in (summary.DEFAULT_PROMPT, summary.ONE_TO_ONE_PROMPT, summary.FORMAL_PROMPT):
         assert "say so rather than guessing" in prompt and "Australian English" in prompt

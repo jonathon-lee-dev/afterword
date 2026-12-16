@@ -53,6 +53,27 @@ def test_planted_statements_go_under_their_own_headings_and_are_marked():
     assert [item["text"] for item in found if not item.get("planted")] == [item["text"] for item in summary_check.statements(SUMMARY)]
 
 
+def test_smaller_headings_inside_a_section_keep_its_name():
+    text = "## Action items\n### Finance\n- Pay the invoice: Tom.\n### Office\n- Book the movers: Priya.\n## Open questions\nNone."
+    assert [item["section"] for item in summary_check.statements(text)] == ["action items", "action items", "open questions"]
+
+
+def test_the_minutes_and_one_to_one_headings_count_as_decisions_and_tasks():
+    for decisions, tasks in (("Motions and decisions", "Action items"), ("Agreed", "Actions")):
+        text = f"## Overview\nA meeting.\n\n## {decisions}\n- The budget was carried.\n\n## {tasks}\n- Send the figures: Priya."
+        found = summary_check.with_plants(summary_check.statements(text), "Priya")
+        assert summary_check.counts(found, {})["decisions_and_actions"] == 2
+        assert {item["section"] for item in found if item.get("planted")} == {decisions.lower(), tasks.lower()}
+
+
+def test_the_check_writes_with_the_prompt_the_app_would_use():
+    transcript = type("T", (), {"meeting": {}, "turns": [{"speaker": "S1", "text": "Hello there.", "end": 45 * 60.0}]})()
+    assert summary_check.prompt_for(transcript, "My own prompt.", 30) == ("My own prompt.", "")
+    asked, _ = summary_check.prompt_for(transcript, None, 30)
+    assert asked.startswith(summary.DEFAULT_PROMPT) and "leave none out" in asked
+    assert summary_check.prompt_for(transcript, None, 9999) == (summary.DEFAULT_PROMPT, summary.GENERAL)
+
+
 def test_a_summary_without_those_headings_gets_the_plants_at_the_end():
     found = summary_check.with_plants(summary_check.statements("The budget was agreed."), "Tom")
     assert [bool(item.get("planted")) for item in found] == [False, True, True, True, True]
