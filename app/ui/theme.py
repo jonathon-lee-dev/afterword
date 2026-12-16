@@ -325,6 +325,10 @@ def apply(application: QApplication, name: str) -> None:
         _prepared = True
     application.setPalette(_palette(tokens()))
     pictures = {name: _picture_file(name, colour_name) for name, colour_name in (("tick", "on_accent"), ("down", "muted"), ("up", "muted"))}
+    if application.styleSheet():
+        # Clear the old sheet first: Qt then restyles each widget once. Swapping one sheet straight for
+        # another restyles a widget once for every widget it sits inside, about twice the wait here.
+        application.setStyleSheet("")
     application.setStyleSheet(_QSS.substitute(tokens(), **pictures))
 
 
