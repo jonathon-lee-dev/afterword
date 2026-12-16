@@ -137,6 +137,9 @@ ANIMATION_STEPS = 32  # frames to one breath of the recording light or one turn 
 # How often to look for a Teams meeting. A reading takes about 0.03 ms outside a meeting
 # (one registry read) and 0.3 ms in one (plus the window titles), so ten a second is cheap.
 MEETING_POLL_MS = 100
+# Teams' pre-join screen is looked for on every this many checks for a meeting (once a second), while not
+# recording: seen, the live worker is started ahead of the meeting (record_view.prepare_live).
+PREJOIN_EVERY_POLLS = 10
 
 # Set once the first "still running in the notification area" note has been shown.
 TRAY_HINT_SETTING = "tray_hint_shown"
@@ -520,6 +523,8 @@ class MainWindow(QMainWindow):
         self._recording_folder: str | None = None  # the meeting being recorded now, if any
         self._processing_folder: str | None = None  # the meeting being processed now, if any
         self._probe = None  # set by watch_meetings()
+        self._about_to_join = None  # set by watch_meetings(): is Teams showing its pre-join screen?
+        self._polls = 0
         self._probe_failing = False  # the last check for a Teams meeting failed (and was logged)
         self._probe_noted: str | None = None  # the recording a failed check has been mentioned for, by the clock
         self._detector = teams.MeetingDetector()
@@ -1666,13 +1671,14 @@ class MainWindow(QMainWindow):
 
     # Teams meetings: offer to record when one starts, stop when it ends (plan.md section 17)
 
-    def watch_meetings(self, probe=None) -> None:
-        """Start looking for Teams meetings. `probe` answers "in a meeting right now?"; Windows only by default."""
+    def watch_meetings(self, probe=None, about_to_join=None) -> None:
+        """Start looking for Teams meetings. `probe` answers "in a meeting right now?", and `about_to_join`
+        "on the pre-join screen?" (or is None); Windows only by default."""
         if probe is None:
             if not teams.available():
                 return
-            probe = teams.probe
-        self._probe = probe
+            probe, about_to_join = teams.probe, teams.about_to_join
+        self._probe, self._about_to_join = probe, about_to_join
         self._meeting_timer.start()
 
     def _poll_meeting(self) -> None:
@@ -1706,6 +1712,15 @@ class MainWindow(QMainWindow):
             self._meeting_started()
         elif event == teams.ENDED:
             self._meeting_ended()
+        elif not reading and not self.record_view.is_recording and self._about_to_join is not None:
+            self._polls += 1
+            if self._polls % PREJOIN_EVERY_POLLS == 0:
+                try:
+                    joining = self._about_to_join()
+                except Exception:  # noqa: BLE001 - only a head start is lost
+                    joining = False
+                if joining:
+                    self.record_view.prepare_live()
 
     def _meeting_started(self) -> None:
         if self.record_view.is_recording:
@@ -2133,6 +2148,7 @@ class MainWindow(QMainWindow):
         if self.record_view.is_recording:
             self._stop_recording_to_quit()
         self._meeting_timer.stop()
+        self.record_view.drop_standby()
         self._server_timer.stop()
         self._recordings_first.stop()
         self._recordings_timer.stop()

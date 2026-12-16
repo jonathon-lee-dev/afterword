@@ -63,6 +63,7 @@ def window(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(record_module, "system_capture", _FakeSystem)
     monkeypatch.setattr(record_module, "MicSource", _FakeSource)
     monkeypatch.setattr(record_module, "rescan_microphones", lambda: True)
+    monkeypatch.setattr(record_module, "live_standby", lambda db: None)  # no live worker started ahead
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("1", True)))
     monkeypatch.setattr(meeting_list, "today", lambda: TODAY)
     main = MainWindow()

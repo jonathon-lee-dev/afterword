@@ -5,6 +5,7 @@ test_update_runner.py."""
 import hashlib
 import json
 import sqlite3
+import time
 import zipfile
 from pathlib import Path
 
@@ -213,10 +214,16 @@ def dialog(tmp_path, monkeypatch):
 
 
 def _choose(dialog) -> None:
+    """Choose a file, and wait until the window has shown what the check found. It re-enables the button
+    once it has (_prepare_done). Waiting for the thread alone, then handling events once, could look too
+    soon on a busy computer: the full test run once saw "Checking the file…"."""
     dialog._choose_update()
-    if dialog._prepare_worker is not None:
-        dialog._prepare_worker.wait(5000)
-    QApplication.processEvents()
+    if dialog._prepare_worker is None:
+        return
+    deadline = time.monotonic() + 30
+    while not dialog._install_file.isEnabled() and time.monotonic() < deadline:
+        dialog._prepare_worker.wait(50)
+        QApplication.processEvents()
 
 
 def test_settings_says_why_this_copy_cannot_update_itself(dialog, monkeypatch):

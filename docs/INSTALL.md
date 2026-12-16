@@ -186,6 +186,8 @@ Each meeting's **Summary** tab shows its summary, or **Summarise** to make one. 
 
 **The prompt** is what the AI is asked to do after it reads the transcript. Afterword comes with one that asks for the headings above, in Australian English, using only what is in the transcript. Edit it under **Settings**, or with **Edit prompt…** on the Summary tab. **Reset to default** puts back the one Afterword comes with. The new prompt is used for every summary from then on, whichever service you use.
 
+Until you write your own prompt, Afterword picks the layout to suit the meeting. A formal meeting of a board or committee (its calendar subject says so, or it was run with motions, seconders and apologies) is written up as draft minutes: who was present, each matter in order, each motion with who moved and seconded it and the outcome, the action items, and what was held over. A conversation between two people gets what was discussed, what was agreed, and the actions under each person's name. Every other meeting gets the headings above. The line under a summary says which layout was used.
+
 ### Word corrections
 
 **Check words** above the transcript asks the service to look for misheard words. It is given the attendees, the names of the voices, the meeting's subject and your vocabulary list, and is told which words the speech engine was unsure of.
@@ -246,7 +248,7 @@ Click **Settings** at the bottom of the bar down the left edge.
 - **Teams meetings.** Untick the box if you do not want the app to offer to record when a Teams meeting starts.
 - **Microsoft 365 (optional).** Sign in to have the attendees filled in from your calendar, and voices matched against the invited people first. A second box names the people on a Teams call from Teams' own transcript (see above).
 - **Processing.** Four boxes choose how a meeting is turned into a transcript. The first, second and fourth are ticked to begin with, and each can be changed at any time:
-  - **Start on the transcript while the meeting is still being recorded.** Untick it if calls stutter while you record: the app then does all the work after the meeting, and there are no live notes.
+  - **Start on the transcript while the meeting is still being recorded.** Untick it if calls stutter while you record: the app then does all the work after the meeting, and there are no live notes. While it is ticked, the app gets the live notes ready when you open the Record page or Teams shows its "join" screen, so the first words appear about a second after recording starts. This holds about 0.75 GB of memory until the recording starts, or for ten minutes if none does.
   - **Separate the speakers with the newer model (Nemotron).** Untick it to go back to the earlier model, pyannote, which is slower.
   - **Use the smaller speech model (8-bit).** It needs less memory. Its words differ from the full model's in a few places.
   - **Use the faster voiceprint check.** Untick it to make every voiceprint after the meeting, the earlier way.

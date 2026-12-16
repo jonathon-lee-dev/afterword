@@ -19,6 +19,16 @@ not, and so it does if it is left waiting too long. The pipeline is then run on
 its own, picks up whatever is in the folder and does the rest. If this never
 ran, or crashed, the pipeline does everything, and the transcript is the same.
 
+It can also be started before there is a meeting, to stand by:
+
+    python -m app.pipeline.live --standby 600
+
+It then loads the live notes' streaming model and waits, up to that many
+seconds, for a message naming the meeting ({"do": "begin"}, live_wire.py).
+Loading that model takes about five seconds, and the first words of the live
+notes waited for it: started ahead (live_feed.Standby), they show about a
+second after they are said. Its output goes to the meeting's log from then on.
+
 While the meeting is recorded it runs at low priority on a few processor cores,
 so the call keeps the computer. Like the pipeline, it has no access to the network.
 """
@@ -106,6 +116,9 @@ PRINTS_EVERY_SECONDS = 30.0
 # worker when the meeting must wait behind another (record_view.stop); then the
 # meeting is processed by the pipeline on its own. The wait is a safety net.
 WAIT_TO_FINISH_SECONDS = 300.0
+
+# A worker standing by (--standby) with no meeting named in this long goes, giving its memory back.
+STANDBY_SECONDS = 600.0
 
 
 def default_threads() -> int:
@@ -650,6 +663,7 @@ def follow(
     voiceprints: bool = True,
     wait_to_finish: float = WAIT_TO_FINISH_SECONDS,
     live_words: str | None = None,
+    streaming_model=None,
 ) -> tuple[dict | None, Loaded]:
     """Process the sound arriving on `stream` until it closes, or until the app asks for the meeting to be
     finished. `rates` gives each track's sample rate, in the order the blocks number them.
@@ -660,6 +674,7 @@ def follow(
 
     `live_words` says where the live notes' newest words come from: "streaming" (streaming.py), or "quick"
     (QuickNotes). By default, AFTERWORD_LIVE_WORDS, else streaming when its model is installed.
+    `streaming_model` is that model, already loaded (`standby`): the live notes then use it.
 
     Returns the app's "finish" message, or None if the pipe closed or the wait for it ran out, and the
     models that are in memory (see `finish`)."""
@@ -667,7 +682,7 @@ def follow(
 
     from . import streaming as streaming_module
 
-    live_words = live_words or os.environ.get("AFTERWORD_LIVE_WORDS") or "auto"
+    live_words = "streaming" if streaming_model is not None else live_words or os.environ.get("AFTERWORD_LIVE_WORDS") or "auto"
     if live_words == "auto":
         live_words = "streaming" if streaming_module.available(models_dir) else "quick"
 
@@ -682,7 +697,7 @@ def follow(
     names = list(rates)
     # The live notes' streaming model is loaded first and hears the sound straight from the pipe, so the
     # first words show within seconds, while the other models load (about ten seconds more).
-    streaming = _streaming_model(models_dir) if live_words == "streaming" else None
+    streaming = (streaming_model or _streaming_model(models_dir)) if live_words == "streaming" else None
     streams: dict = {}
     early = None
     if streaming is not None:
@@ -892,6 +907,71 @@ def finish(folder: Path, command: dict, models_dir: Path, loaded: Loaded, report
     return 0
 
 
+def standby(models_dir: Path, stream, wait: float = STANDBY_SECONDS, report=lambda **_: None):
+    """Get ready for a meeting not yet named: load the live notes' streaming model, then wait up to `wait`
+    seconds for the app's {"do": "begin"} message on `stream`.
+
+    Returns that message, or None if the pipe closed or the wait ran out, and the model (None when the
+    quick draft fills the notes instead). Nothing is read past the message: the sound after it is `follow`'s."""
+    from . import streaming as streaming_module
+
+    live_words = os.environ.get("AFTERWORD_LIVE_WORDS") or "auto"
+    model = None
+    if live_words == "streaming" or (live_words == "auto" and streaming_module.available(models_dir)):
+        model = _streaming_model(models_dir)
+    # Loaded now rather than after Record: the libraries the other models need take a second or two to load.
+    import soxr  # noqa: F401
+
+    from . import nemotron, transcribe  # noqa: F401
+
+    report(stage="standing by", live_words="streaming" if model is not None else "quick")
+    found: dict = {}
+    done = threading.Event()
+
+    def read() -> None:
+        try:
+            for track, body in live_wire.read_messages(stream):
+                if track == live_wire.COMMAND and body.get("do") == "begin":
+                    found["begin"] = body
+                    break  # the rest is the meeting's
+        finally:
+            done.set()
+
+    threading.Thread(target=read, daemon=True, name="live-standby").start()
+    done.wait(wait)
+    return found.get("begin"), model
+
+
+def begun(command: dict) -> dict | None:
+    """`follow`'s choices from the app's {"do": "begin"} message, or None if it cannot be used."""
+    try:
+        folder, mode, log = Path(command["folder"]), command["mode"], Path(command["log"])
+        tracks = {str(name): int(rate) for name, rate in command["tracks"]}
+    except (KeyError, TypeError, ValueError):
+        return None
+    if mode not in MODES or not tracks or min(tracks.values()) <= 0:
+        return None
+    engine = command.get("engine") if command.get("engine") in PARAKEET_ENGINES else DEFAULT_ENGINE
+    diarizer = command.get("diarizer") if command.get("diarizer") in ("auto", "nemotron", "pyannote") else "auto"
+    return {
+        "folder": folder, "mode": mode, "rates": tracks, "log": log, "engine": engine, "diarizer": diarizer,
+        "voiceprints": command.get("voiceprints") is not False,
+    }
+
+
+def log_to(path: Path) -> None:
+    """Send this program's output, from now on, to `path`: the meeting's log, where the app reads it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0))
+    try:
+        os.dup2(handle, 1)
+        os.dup2(handle, 2)
+    finally:
+        os.close(handle)
+
+
 def _streaming_model(models_dir: Path):
     """The live notes' streaming model (streaming.StreamingModel), or None: the quick draft then fills the notes."""
     from .streaming import THREADS, StreamingModel
@@ -961,10 +1041,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m app.pipeline.live", description="Start processing a meeting while it is being recorded."
     )
-    parser.add_argument("folder", type=Path, help="the meeting folder being recorded into")
-    parser.add_argument("--mode", choices=MODES, required=True)
+    parser.add_argument("folder", type=Path, nargs="?", help="the meeting folder being recorded into")
+    parser.add_argument("--mode", choices=MODES)
+    parser.add_argument("--track", type=_track, action="append", help="a track and its sample rate, as name=rate; in block order")
     parser.add_argument(
-        "--track", type=_track, action="append", required=True, help="a track and its sample rate, as name=rate; in block order"
+        "--standby",
+        type=float,
+        metavar="SECONDS",
+        help="no meeting yet: load the live notes' model and wait this long to be told the meeting, its tracks and choices",
     )
     parser.add_argument("--models", type=Path, default=MODELS_DIR, help="folder holding the models")
     parser.add_argument("--threads", type=int, help="processor cores to use (default: about half)")
@@ -977,22 +1061,39 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--no-voiceprints", action="store_true", help="leave the voiceprints for after the meeting")
     args = parser.parse_args(argv)
+    if args.standby is None and (args.folder is None or args.mode is None or not args.track):
+        parser.error("a meeting folder, --mode and --track are needed, unless standing by (--standby)")
 
     block_network()
     lower_priority()
     from .transcribe import ModelMissingError
 
+    model = None
+    if args.standby is None:
+        folder, mode, rates = args.folder, args.mode, dict(args.track)
+        engine, diarizer, voiceprints = args.engine, args.diarizer, not args.no_voiceprints
+    else:
+        command, model = standby(args.models, sys.stdin.buffer, args.standby, report=_emit)
+        if command is None:
+            return 0  # no meeting came: the memory goes back
+        chosen = begun(command)
+        if chosen is None:
+            _emit(stage="error", message=f"Not a meeting to follow: {command!r}")
+            return 1
+        log_to(chosen["log"])
+        folder, mode, rates = chosen["folder"], chosen["mode"], chosen["rates"]
+        engine, diarizer, voiceprints = chosen["engine"], chosen["diarizer"], chosen["voiceprints"]
     try:
         command, loaded = follow(
-            args.folder, args.mode, dict(args.track), sys.stdin.buffer, args.models, args.threads,
-            report=_emit, engine=args.engine, diarizer=args.diarizer, voiceprints=not args.no_voiceprints,
+            folder, mode, rates, sys.stdin.buffer, args.models, args.threads,
+            report=_emit, engine=engine, diarizer=diarizer, voiceprints=voiceprints, streaming_model=model,
         )
     except ModelMissingError as error:
         _emit(stage="error", message=str(error))
         return 1
     if command is None:
         return 0
-    return finish(args.folder, command, args.models, loaded, report=_emit)
+    return finish(folder, command, args.models, loaded, report=_emit)
 
 
 if __name__ == "__main__":

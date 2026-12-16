@@ -826,6 +826,18 @@ class Database:
                 [(wrong.strip(), right.strip()) for wrong, right in pairs if wrong.strip() and right.strip()],
             )
 
+    def add_vocabulary(self, wrong: str, right: str) -> bool:
+        """Add one rule to the end of the list (app/learned_words.py). False, and nothing changes, when the
+        list already has a rule for the same words, whatever it writes: the user's own rule wins."""
+        wrong, right = " ".join(wrong.split()), " ".join(right.split())
+        if not wrong or not right:
+            return False
+        if any(" ".join(had.split()).lower() == wrong.lower() for had, _ in self.vocabulary()):
+            return False
+        with self._db:
+            self._db.execute("INSERT INTO vocabulary (wrong, right) VALUES (?, ?)", (wrong, right))
+        return True
+
     # Settings
 
     def get_setting(self, key: str, default: str | None = None) -> str | None:
