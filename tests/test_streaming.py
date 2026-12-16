@@ -168,14 +168,16 @@ def test_early_drafts_show_the_stream_s_words_until_stopped(tmp_path):
     from app.pipeline import live, pieces
     from app.pipeline.types import Word
 
-    stream = SimpleNamespace(words_from=lambda seconds: [Word("Hello", 0.5, 0.9), Word("there.", 1.0, 1.4)])
-    early = live._EarlyDrafts(tmp_path, "own-laptop", {"mic": stream, "system": SimpleNamespace(words_from=lambda s: [])})
+    stream = SimpleNamespace(words_from=lambda seconds: [Word("Hello", 0.5, 0.9), Word("there.", 1.0, 1.4)], heard_seconds=2.0)
+    quiet = SimpleNamespace(words_from=lambda s: [], heard_seconds=2.0)
+    early = live._EarlyDrafts(tmp_path, "own-laptop", {"mic": stream, "system": quiet})
     deadline = time.monotonic() + 5
     while pieces.load_draft(tmp_path) is None and time.monotonic() < deadline:
         time.sleep(0.05)
     early.stop()
     turns = pieces.load_draft(tmp_path)
     assert [(t["track"], t["speaker"], t["text"]) for t in turns] == [("mic", live._OWNER, "Hello there.")]
+    assert pieces.load_draft_info(tmp_path)[1] == 2.0
 
 
 def test_a_quiet_track_is_not_read_until_it_is_louder_and_then_begins_again_warm(monkeypatch):

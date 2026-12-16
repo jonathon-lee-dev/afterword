@@ -118,6 +118,19 @@ _CLOCK_AT_REST = "0:00:00"
 # a second (live.DRAFT_EVERY_SECONDS); a look that finds none newer costs one file stat.
 _NOTES_EVERY_MS = 200
 _NOTES_WAITING = "Words appear here moments after they are said."
+# The live worker runs below other programs, so a busy computer gives the call its turn first and the notes
+# wait (a 2-core laptop with three busy programs gave the worker a tenth of a core and no notes at all).
+# Said so once the notes have got this far behind the recording, or once nothing at all has come this long.
+_NOTES_BUSY_AFTER_SECONDS = 20.0
+_NOTES_FIRST_WAIT_SECONDS = 60.0
+_NOTES_BUSY = (
+    "This computer is busy, so the live notes are {behind} behind and will catch up when it is less busy. "
+    "The full transcript is still made after the meeting."
+)
+_NOTES_BUSY_NONE_YET = (
+    "This computer is busy, so the live notes have not started yet. "
+    "The full transcript is still made after the meeting."
+)
 _NOTES_STOPPED = (
     "Live notes stopped: this computer could not keep up while recording. "
     "The full transcript is still made after the meeting."
@@ -335,6 +348,7 @@ class RecordView(QWidget):
         self._notes_stamp: tuple | None = None
         self._notes_text = ""  # the text the notes show
         self._notes_until: float | None = None  # where in the recording the draft's last words end
+        self._notes_heard: float | None = None  # how far into the recording the live notes have got
         self._notes_timer = QTimer(self)
         self._notes_timer.setInterval(_NOTES_EVERY_MS)
         self._notes_timer.timeout.connect(self._refresh_notes)
@@ -720,7 +734,7 @@ class RecordView(QWidget):
     def _begin_notes(self, live: bool) -> None:
         """Show the live notes for the recording just started, if a live worker is making them."""
         self.notes.clear()
-        self._notes_stamp = self._notes_until = None
+        self._notes_stamp = self._notes_until = self._notes_heard = None
         self._notes_text = ""
         self._notes_state.setText(_NOTES_WAITING)
         self._notes_box.setVisible(live)
@@ -747,9 +761,12 @@ class RecordView(QWidget):
         except OSError:
             stamp = None
         if stamp is not None and stamp != self._notes_stamp:
-            turns = pieces.load_draft(self._folder)
-            if turns:  # one that cannot be read now is read at the next look
+            turns, heard = pieces.load_draft_info(self._folder)
+            if turns is not None:  # one that cannot be read now is read at the next look
                 self._notes_stamp = stamp
+                if heard is not None:
+                    self._notes_heard = heard
+            if turns:
                 self._notes_until = max(turn["end"] for turn in turns)
                 owner = self._db.owner()
                 bar = self.notes.verticalScrollBar()
@@ -769,8 +786,11 @@ class RecordView(QWidget):
                 self._notes_text = text
                 bar.setValue(bar.maximum() if following else place)
         live = recorder.live
+        busy = self._notes_busy(recorder.elapsed())
         if live is None or not live.running:
             self._notes_state.setText(_NOTES_STOPPED)
+        elif busy is not None:
+            self._notes_state.setText(busy)
         elif self._notes_until is not None:
             behind = max(0.0, recorder.elapsed() - self._notes_until)
             self._notes_state.setText(
@@ -778,6 +798,17 @@ class RecordView(QWidget):
                 "Speaker ? is someone not yet told apart. Who said what can still change, "
                 "and names are added after the meeting."
             )
+
+    def _notes_busy(self, elapsed: float) -> str | None:
+        """What to say when a busy computer is holding the live notes back, or None."""
+        if self._notes_heard is not None:
+            late = elapsed - self._notes_heard
+            if late > _NOTES_BUSY_AFTER_SECONDS:
+                return _NOTES_BUSY.format(behind=behind_text(late)) if self._notes_until is not None else _NOTES_BUSY_NONE_YET
+            return None
+        if self._notes_until is None and elapsed > _NOTES_FIRST_WAIT_SECONDS:
+            return _NOTES_BUSY_NONE_YET  # not a word, nor a draft saying how far the notes have got
+        return None
 
     def _set_controls_enabled(self, enabled: bool) -> None:
         for widget in (*self._modes.values(), self._mic, self._check_button):

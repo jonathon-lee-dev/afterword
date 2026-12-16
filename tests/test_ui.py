@@ -432,6 +432,8 @@ def test_live_notes_show_the_workers_draft_while_recording(window, monkeypatch):
     assert view._notes_state.text() == record_module._NOTES_WAITING
     view._refresh_notes()  # no draft yet
     assert view._notes_state.text() == record_module._NOTES_WAITING
+    assert view._notes_busy(59.0) is None  # the models are still loading, maybe
+    assert view._notes_busy(61.0) == record_module._NOTES_BUSY_NONE_YET  # a minute and still nothing
 
     pieces.save_draft(view._folder, [
         Turn(5.0, 7.0, "SPEAKER_02", "system", [Word("Morning", 5.0, 6.0), Word("all.", 6.0, 7.0)]),
@@ -463,6 +465,15 @@ def test_live_notes_show_the_workers_draft_while_recording(window, monkeypatch):
     assert [record_module.same_start(a, b) for a, b in (("", "x"), ("abc", "abd"), ("ab", "abc"), ("abc", "abc"))] == [
         0, 2, 2, 3,
     ]  # fmt: skip
+
+    # A busy computer holds the worker back: the draft says how far the notes have got, and the note says so.
+    pieces.save_draft(view._folder, [hello], heard=20.0)
+    monkeypatch.setattr(view._recorder, "elapsed", lambda: 39.0)
+    view._refresh_notes()
+    assert view._notes_state.text().startswith("A draft, up to 0:04")  # 19 s late: nothing said yet
+    monkeypatch.setattr(view._recorder, "elapsed", lambda: 70.0)
+    view._refresh_notes()
+    assert view._notes_state.text() == record_module._NOTES_BUSY.format(behind="about 50 s")
 
     made[0].running = False  # the worker gave up: too far behind
     view._refresh_notes()

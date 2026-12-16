@@ -48,6 +48,11 @@ from .run import _OWNER, MODES, Loaded, PipelineError, diarized_tracks, run
 # What has been found is written to the meeting folder at least this often.
 SAVE_EVERY_SECONDS = 5.0
 
+# How far the live notes have got goes into the draft in steps of this many seconds (pieces.save_draft): so
+# the draft is written at least this often, words or not, and the app can tell a worker held back by a busy
+# computer from a meeting where nobody is talking.
+HEARD_STEP_SECONDS = 2.0
+
 # The draft the live notes show (pieces.save_draft) is written this often, when it has changed. Each look
 # rebuilds only the newest words (SpeakersTrack.draft keeps the rest), so four a second cost little.
 DRAFT_EVERY_SECONDS = 0.25
@@ -230,6 +235,11 @@ class QuickNotes:
         """The words said from `seconds` on, as fresh copies."""
         return [Word(w.text, w.start, w.end, w.conf) for w in list(self._transcript.words) if _middle(w) >= seconds]
 
+    @property
+    def heard_seconds(self) -> float:
+        """How far into the track the quick draft has looked, words or not (skipped sound included)."""
+        return max(self._transcript.done, self._transcript.checked) / MODEL_SAMPLE_RATE
+
 
 class SingleTrack:
     """A track with one speaker: speech to text, cut at pauses."""
@@ -267,6 +277,11 @@ class SingleTrack:
     @property
     def behind_seconds(self) -> float:
         return (self._tail.end - self._transcript.done) / MODEL_SAMPLE_RATE
+
+    @property
+    def notes_heard(self) -> float:
+        """How far into the track the live notes have got (pieces.save_draft's `heard`)."""
+        return self._quick.heard_seconds
 
     def save(self, folder: Path) -> None:
         if self._changed:
@@ -517,6 +532,11 @@ class SpeakersTrack:
     @property
     def behind_seconds(self) -> float:
         return self._tail.end / MODEL_SAMPLE_RATE - self._pass.scored_seconds if self._heard_sound else 0.0
+
+    @property
+    def notes_heard(self) -> float:
+        """How far into the track the live notes have got (pieces.save_draft's `heard`)."""
+        return self._quick.heard_seconds if self._quick is not None else self._pass.scored_seconds
 
     def save(self, folder: Path) -> None:
         if self._pass_changed:
@@ -812,8 +832,9 @@ class _EarlyDrafts:
                     own = self._mode == "own-laptop" and name == "mic"
                     label = _OWNER if own else pieces.UNKNOWN_SPEAKER
                     turns += build_turns(words, [label] * len(words), name)
-                if turns and not self._stopped.is_set():
-                    last = pieces.save_draft(self._folder, turns, unless=last)
+                heard = _heard([stream.heard_seconds for stream in self._streams.values()])
+                if not self._stopped.is_set():
+                    last = pieces.save_draft(self._folder, turns, unless=last, heard=heard)
             except Exception:  # noqa: BLE001 - a draft is a nicety
                 pass
 
@@ -831,9 +852,17 @@ def _save_draft(folder: Path, mode: str, tracks: dict, last: str | None = None) 
         turns = []
         for name, track in tracks.items():
             turns += track.draft(_OWNER if mode == "own-laptop" and name == "mic" else "SPEAKER_00")
-        return pieces.save_draft(folder, turns, unless=last)
+        return pieces.save_draft(folder, turns, unless=last, heard=_heard([track.notes_heard for track in tracks.values()]))
     except Exception:  # noqa: BLE001 - a draft is a nicety; the work saved beside it is what counts
         return last
+
+
+def _heard(seconds: list[float]) -> float | None:
+    """How far into the recording the live notes have got, on every track: in steps of HEARD_STEP_SECONDS,
+    so the draft is written again for it no more often than that when no words change."""
+    if not seconds:
+        return None
+    return min(seconds) // HEARD_STEP_SECONDS * HEARD_STEP_SECONDS
 
 
 def finish(folder: Path, command: dict, models_dir: Path, loaded: Loaded, report=lambda **_: None) -> int:

@@ -425,6 +425,7 @@ class _FakeTrack:
     work_left = 0
     saves = 0
     behind_seconds = 0.0
+    notes_heard = 0.0
 
     def __init__(self, name, *models, quick_thread=False, streaming=None):
         self.name, self.received = name, 0
@@ -713,6 +714,21 @@ def test_the_draft_is_written_only_when_it_changes(tmp_path):
     assert pieces.save_draft(tmp_path, turns, unless=text) == text and not draft.exists()
     pieces.save_draft(tmp_path, turns + [Turn(3.0, 4.0, "", "system", [Word("Yes.", 3.0, 4.0)])], unless=text)
     assert [turn["speaker"] for turn in pieces.load_draft(tmp_path)] == ["OWNER", ""]
+
+
+def test_the_draft_says_how_far_the_live_notes_have_got_in_steps_so_it_is_written_again_for_it_rarely(tmp_path):
+    turns = [Turn(1.0, 2.0, "OWNER", "mic", [Word("Hi.", 1.0, 2.0)])]
+    tracks = {"mic": SimpleNamespace(draft=lambda label: turns, notes_heard=5.3),
+              "system": SimpleNamespace(draft=lambda label: [], notes_heard=4.9)}  # fmt: skip
+    text = live_module._save_draft(tmp_path, "own-laptop", tracks)
+    assert pieces.load_draft_info(tmp_path) == (pieces.load_draft(tmp_path), 4.0)  # the slower track, in 2 s steps
+    tracks["system"].notes_heard = 5.9
+    assert live_module._save_draft(tmp_path, "own-laptop", tracks, text) == text  # still 4: not written again
+    tracks["mic"].notes_heard, tracks["system"].notes_heard = 7.3, 6.1
+    assert live_module._save_draft(tmp_path, "own-laptop", tracks, text) != text
+    assert pieces.load_draft_info(tmp_path)[1] == 6.0
+    pieces.save_draft(tmp_path, [], heard=8.0)  # nobody talking yet: no words, and still how far
+    assert pieces.load_draft_info(tmp_path) == ([], 8.0) and pieces.load_draft(tmp_path) is None
 
 
 def test_a_saved_draft_is_refused_when_it_is_not_one_this_version_wrote(tmp_path):

@@ -387,6 +387,11 @@ class StreamingTrack:
     def close(self, wait: float = 0.0) -> None:  # the model's thread is closed with the model
         pass
 
+    @property
+    def heard_seconds(self) -> float:
+        """How far into the track the stream has read, words or not (skipped sound included)."""
+        return self._fed / MODEL_SAMPLE_RATE
+
     def words_from(self, seconds: float) -> list[Word]:
         """The words said from `seconds` on, as fresh copies, with the sentence ends the stream left out."""
         words = self._done + self._current
