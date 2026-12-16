@@ -2,12 +2,13 @@
 key check and the model list. The clients are stand-ins (ai_fakes.py): nothing goes online."""
 
 import os
+from dataclasses import replace
 
 import anthropic
 import openai
 import pytest
 
-from ai_fakes import CLAUDE, GROK, LOCAL, OPENAI, FakeClaude, FakeOpenAI, connection_error, status_error
+from ai_fakes import CLAUDE, GROK, LOCAL, OPENAI, OPENAI_FAST, FakeClaude, FakeOpenAI, connection_error, status_error
 from app import ai
 from app.store.db import Database
 
@@ -109,6 +110,56 @@ def test_a_model_that_refuses_the_effort_is_asked_again_without_it():
     with pytest.raises(ai.AIError, match="credit balance"):
         ai.complete(OPENAI, "x", client=other, openai_effort="low")
     assert len(other.requests) == 1
+
+
+def test_openais_fast_tier_is_asked_for_only_when_chosen_under_settings(db, tmp_path):
+    data = tmp_path / "data"
+    db.set_setting(ai.SERVICE_SETTING, "openai")
+    ai.save_key(data, "openai", "sk-test")
+    assert ai.choice(db, data) == OPENAI  # the standard tier until the user chooses: Fast costs more
+    standard = FakeOpenAI()
+    ai.complete(ai.choice(db, data), "x", client=standard)
+    assert "service_tier" not in standard.requests[0]
+
+    db.set_setting(ai.OPENAI_TIER_SETTING, "fast")
+    assert ai.choice(db, data) == OPENAI_FAST
+    fast = FakeOpenAI(answer="{}")
+    ai.complete(ai.choice(db, data), "x", client=fast)  # as the summary asks
+    ai.complete_json(ai.choice(db, data), "x", {"type": "object"}, fast, openai_effort="low")  # as the word check asks
+    assert [request["service_tier"] for request in fast.requests] == ["fast", "fast"]
+    assert fast.requests[1]["reasoning_effort"] == "low"
+
+    db.set_setting(ai.OPENAI_TIER_SETTING, "no-such-tier")
+    assert ai.choice(db, data) == OPENAI
+
+
+def test_the_fast_tier_is_openais_alone(db, tmp_path):
+    db.set_setting(ai.OPENAI_TIER_SETTING, "fast")  # chosen for OpenAI, then another service picked
+    assert {service: ai.choice(db, tmp_path, service).tier for service in ai.SERVICES} == {
+        "anthropic": "", "openai": "fast", "xai": "", "custom": "",
+    }
+    grok, local, claude = FakeOpenAI(), FakeOpenAI(), FakeClaude()
+    ai.complete(replace(GROK, tier="fast"), "x", client=grok)
+    ai.complete(replace(LOCAL, tier="fast"), "x", client=local)
+    ai.complete(replace(CLAUDE, tier="fast"), "x", client=claude)
+    assert "service_tier" not in grok.requests[0] and "service_tier" not in local.requests[0]
+    assert "service_tier" not in claude.requests[0] and "speed" not in claude.requests[0]
+
+
+class _NoFastTier(FakeOpenAI):
+    """An OpenAI model that has no fast tier, and refuses a request that asks for it."""
+
+    def _create(self, **request):
+        if "service_tier" in request:
+            self.requests.append(request)
+            raise status_error(openai, "BadRequestError", 400, "Invalid value for 'service_tier': not supported by this model")
+        return super()._create(**request)
+
+
+def test_a_model_with_no_fast_tier_is_asked_again_at_the_standard_one():
+    client = _NoFastTier(answer="Fine.")
+    assert ai.complete(OPENAI_FAST, "x", client=client, openai_effort="low") == ("Fine.", False)
+    assert [("service_tier" in request, "reasoning_effort" in request) for request in client.requests] == [(True, True), (False, True)]
 
 
 @pytest.mark.parametrize("chosen, fake", [(CLAUDE, FakeClaude), (OPENAI, FakeOpenAI), (LOCAL, FakeOpenAI)])
