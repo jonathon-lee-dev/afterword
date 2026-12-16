@@ -135,6 +135,12 @@ def test_the_word_checks_corrections_are_read_from_the_line(tmp_path):
     assert learned_words.from_check(transcript.turns[0]) == []
 
 
+def test_a_stutter_taken_out_teaches_nothing(tmp_path):
+    transcript = MeetingTranscript(make_meeting(tmp_path))  # line 2: "Yes, Pria will send the figures by Friday."
+    transcript.correct_words({1: [{"wrong": "Yes, Pria", "right": "Pria", "reason": ""}]}, "m")
+    assert learned_words.from_check(transcript.turns[1]) == []
+
+
 # ---------------------------------------------------------------- when a pair becomes a rule
 
 
