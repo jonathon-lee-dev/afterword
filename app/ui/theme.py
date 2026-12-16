@@ -36,6 +36,7 @@ THEMES: dict[str, dict[str, str]] = {
     # Each surface a clear step lighter than the one under it: the page, the panels, then the controls.
     DARK: {
         "bg": "#1C1C1C", "panel": "#242424", "raised": "#2E2E2E", "field": "#1F1F1F",
+        "pane": "#202020",  # the calendar's column, as Outlook's folder pane: a shade off the meetings list
         "line": "#3B3B3B", "line_soft": "#2B2B2B",
         "ink": "#F5F5F5", "ink_2": "#D9D9D9", "muted": "#ADADAD", "faint": "#7C7C7C",
         "accent": "#60CDFF", "on_accent": "#00131F", "accent_ink": "#99DCFF",
@@ -55,6 +56,7 @@ THEMES: dict[str, dict[str, str]] = {
     },
     LIGHT: {
         "bg": "#EDF3FB", "panel": "#FFFFFF", "raised": "#E4ECF7", "field": "#FFFFFF",  # light blue page, white panels
+        "pane": "#F5F8FC",
         "line": "#CCD8E8", "line_soft": "#DDE6F2",
         "ink": "#151A21", "ink_2": "#3A4350", "muted": "#566170", "faint": "#9AA3AF",
         "accent": "#1A62C7", "on_accent": "#FFFFFF", "accent_ink": "#1557B0",
@@ -230,8 +232,28 @@ QCheckBox::indicator:checked { background: $accent; border-color: $accent; image
 
 QFrame#sidebar QListWidget { background: transparent; border: 0; outline: 0; }
 QFrame#date_popup { background: $panel; border: 1px solid $line; border-radius: 8px; }
-QFrame#calendar_pane { background: $panel; border: 0; border-right: 1px solid $line; }
+QFrame#calendar_pane { background: $pane; border: 0; border-right: 1px solid $line_soft; }
 QCalendarWidget#meeting_calendar QWidget#qt_calendar_navigationbar { background: $panel; }
+QCalendarWidget#meeting_calendar[surface="pane"] QWidget#qt_calendar_navigationbar { background: $pane; }
+QCalendarWidget#meeting_calendar[surface="pane"] QAbstractItemView { background: $pane; }
+/* The column's rows, as Outlook's folders: flat until pointed at; the one shown washed pale blue (with a
+   bar at its edge, drawn by ViewRow). Its count sits at the right in a quieter grey. */
+QPushButton[navrow="true"] {
+    background: transparent; color: $ink; border: 1px solid transparent; border-radius: 4px;
+    padding: 0; min-height: 32px; max-height: 32px; font-weight: 400;
+}
+QPushButton[navrow="true"]:hover { background: $raised; border-color: transparent; }
+QPushButton[navrow="true"]:focus { border-color: $accent; }
+QPushButton[navrow="true"][current="true"] { background: $accent_soft; }
+QPushButton[navrow="true"] QLabel { background: transparent; color: $ink; }
+QFrame#calendar_pane QLabel#count { background: transparent; color: $muted; font-size: 9pt; }
+QFrame#calendar_pane QWidget#room { background: transparent; }
+QPushButton[sectionhead="true"] {
+    background: transparent; color: $ink_2; border: 1px solid transparent; border-radius: 4px;
+    padding: 4px 6px; min-height: 0; text-align: left; font-weight: 600;
+}
+QPushButton[sectionhead="true"]:hover { background: $raised; border-color: transparent; }
+QPushButton[sectionhead="true"]:focus { border-color: $accent; }
 QCalendarWidget#meeting_calendar QToolButton {
     background: transparent; color: $ink; border: 0; border-radius: 4px; padding: 4px 6px; font-weight: 600;
 }

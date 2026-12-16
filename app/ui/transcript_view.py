@@ -826,6 +826,11 @@ class TranscriptView(QWidget):
         self._fitting = False
         self._rows_fitted_for = None  # what the row heights were last fitted for (_fit_rows)
         self._rows_to_fit: list[int] = []  # a long transcript's lines not fitted yet, the next last (_fit_more)
+        # What every line was last fitted for, all of them, and the lines fitted since for something else: the page
+        # passes through other widths on its way back to the same one, and only those lines need fitting again.
+        self._rows_settled_for = None
+        self._rows_off: set[int] = set()
+        self._fitting_held = False  # the lines not in sight wait while the columns slide (hold_fitting)
         self._fit_more_timer = QTimer(self)
         self._fit_more_timer.setSingleShot(True)
         self._fit_more_timer.setInterval(0)
@@ -1130,7 +1135,7 @@ class TranscriptView(QWidget):
             if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
                 for delegate in self._delegates:
                     delegate.forget_sizes()
-                self._rows_fitted_for = None
+                self._forget_row_fit()
                 self._fit_fixed_columns()
             return super().eventFilter(watched, event)
         # The table's own width is what matters, and it changes after this view's: with the splitter, or a scroll bar.
@@ -1226,31 +1231,69 @@ class TranscriptView(QWidget):
         if table.rowCount() <= _FIT_AT_ONCE:
             self._rows_to_fit = []
             table.resizeRowsToContents()
+            self._settled(state)
+            return
+        first = max(table.rowAt(0), 0)
+        if state == self._rows_settled_for:
+            # Back to what every line was fitted for (the Transcript tab again, after the Summary's narrower page):
+            # only the lines fitted since, on the way, change. Those in sight now, the rest a slice at a time.
+            off = sorted(self._rows_off)
+            self._rows_off = set()
+            self._rows_to_fit = []
+            bottom = table.rowAt(table.viewport().height() + _FIT_AHEAD)
+            bottom = table.rowCount() - 1 if bottom < 0 else bottom
+            for row in off:
+                if first <= row <= bottom:
+                    table.resizeRowToContents(row)
+                else:
+                    self._rows_to_fit.append(row)
+            self._rows_off = set(self._rows_to_fit)
+            self._rows_to_fit.reverse()  # popped from the end: the top one first
+            if self._rows_to_fit:
+                self._fit_more_timer.start()
             return
         # A long transcript: the lines in sight now, so nothing waits on the rest, which follow a slice at a
         # time between whatever else the window has to do (_fit_more). Downwards first, then the lines above.
-        first = max(table.rowAt(0), 0)
         row, filled, room = first, 0, table.viewport().height() + _FIT_AHEAD
         while row < table.rowCount() and filled < room:
             table.resizeRowToContents(row)
+            self._rows_off.add(row)
             filled += table.rowHeight(row)
             row += 1
         self._rows_to_fit = list(range(first)) + list(range(table.rowCount() - 1, row - 1, -1))  # popped from the end
-        self._fit_more_timer.start()
+        if self._rows_to_fit:
+            self._fit_more_timer.start()
+        else:
+            self._settled(state)
+
+    def _settled(self, state) -> None:
+        """Every line is fitted for `state`."""
+        self._rows_settled_for = state
+        self._rows_off = set()
+
+    def hold_fitting(self, held: bool) -> None:
+        """Keep the lines out of sight waiting, or let them go on being fitted. While the columns beside the page slide
+        (main_window._sliding), a slice of fitting between two frames would hold one back and make the slide jump."""
+        self._fitting_held = held
+        if not held and self._rows_to_fit:
+            self._fit_more_timer.start()
 
     def _fit_more(self) -> None:
         """Fit the next slice of a long transcript's lines (_fit_rows), keeping the line at the top of the view where it is."""
         table, rows = self._table, self._rows_to_fit
-        if not rows:
+        if not rows or self._fitting_held:
             return
         anchor = table.rowAt(0)
         before = table.rowViewportPosition(anchor) if anchor >= 0 else 0
         deadline = time.perf_counter() + _FIT_SLICE_S
         count = table.rowCount()
+        # Each line fitted now is either back as every line was fitted, or off it until the rest catch up.
+        mark = self._rows_off.discard if self._rows_fitted_for == self._rows_settled_for else self._rows_off.add
         while rows and time.perf_counter() < deadline:
             row = rows.pop()
             if row < count:
                 table.resizeRowToContents(row)
+                mark(row)
         if anchor >= 0:
             moved = table.rowViewportPosition(anchor) - before  # lines above it grew or shrank
             if moved:
@@ -1259,9 +1302,13 @@ class TranscriptView(QWidget):
                 bar.setValue(bar.value() + moved)
         if rows:
             self._fit_more_timer.start()
+        else:
+            self._settled(self._rows_fitted_for)
 
     def _forget_row_fit(self, *_) -> None:
         self._rows_fitted_for = None
+        if self._rows_settled_for is not None or self._rows_off:  # once, not for every cell of a table being filled
+            self._settled(None)  # a line changed: what it was fitted for no longer holds
 
     # Loading and drawing
 

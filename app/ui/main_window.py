@@ -151,13 +151,14 @@ TRAY_HINT_SETTING = "tray_hint_shown"
 # Below this width the window shows one thing at a time: the sidebar, or the view picked from it.
 NARROW_BELOW = 720
 SHORT_BELOW = 640  # a window shorter than this keeps the sidebar's processing panel brief
+READY_AFTER_MS = 300  # how long a meeting's Summary stays in front before its transcript is built out of sight
 SIDEBAR_WIDTH, SIDEBAR_MAX = 272, 380
 # From this width the calendar sits in its own column left of the meetings, as in Outlook; below
 # it, the calendar button beside the search opens it instead.
 CALENDAR_PANE_FROM = 1240  # the rail, the calendar, the meetings, and a preview wide enough for two columns of cards
 _NO_LIMIT = 16_777_215  # Qt's "no maximum size"
 
-_DETAILS = Qt.ItemDataRole.UserRole + 1  # (first line, second line, status, status text) for the list's drawing
+_DETAILS = Qt.ItemDataRole.UserRole + 1  # (first line, second line, status, status text, first line's right) for the list's drawing
 _HEADING = Qt.ItemDataRole.UserRole + 2  # on a group's heading: (heading, meetings in it, open, can be folded)
 
 # A processed meeting needs no badge in the list: it is how most meetings are, so a badge on each
@@ -396,13 +397,14 @@ def show_menu(menu: QMenu, position: QPoint) -> None:
 
 
 class _MeetingDelegate(QStyledItemDelegate):
-    """Draws the list. A group's heading: its name in semibold, how many meetings it holds, and
-    an arrow showing whether it is open or folded. A meeting: its subject (or when it was) in bold,
-    under it when it was, what kind and how long, a badge while it is not yet processed, and a "⋯"
-    button at the right that opens the meeting's menu."""
+    """Draws the list, as Outlook's mail list. A group's heading: an arrow showing whether it is open or
+    folded, its name, and how many meetings it holds in a small pill. A meeting: a flat row with a fine
+    line under it; its subject (or day) in bold with the time (or day) at the right; under it the rest,
+    and a badge while it is not yet processed. The selected row is washed pale blue with a short bar at its
+    left edge. The "⋯" button that opens the meeting's menu shows on the selected row and under the pointer."""
 
-    PAD, GAP = 8, 4
-    HEADING_HEIGHT = 30
+    PAD, GAP = 9, 0
+    HEADING_HEIGHT = 34
     MORE_WIDTH, MORE_HEIGHT = 26, 22  # the "⋯" button
 
     def __init__(self, parent=None):
@@ -413,10 +415,11 @@ class _MeetingDelegate(QStyledItemDelegate):
 
     @classmethod
     def more_rect(cls, rect: QRect) -> QRectF:
-        """Where the "⋯" button is in a row: at the right, halfway down the meeting's box."""
+        """Where the "⋯" button is in a row: at the right of the second line, under the time."""
         box = QRectF(rect).adjusted(0.5, 0.5, -0.5, -cls.GAP - 0.5)
-        top = box.center().y() - cls.MORE_HEIGHT / 2
-        return QRectF(box.right() - 4 - cls.MORE_WIDTH, top, cls.MORE_WIDTH, cls.MORE_HEIGHT)
+        line = (box.height() - 2 * cls.PAD - 6) / 2  # one line of text (sizeHint: two lines, 6 apart, padded)
+        middle = box.bottom() - cls.PAD - line / 2
+        return QRectF(box.right() - 6 - cls.MORE_WIDTH, middle - cls.MORE_HEIGHT / 2, cls.MORE_WIDTH, cls.MORE_HEIGHT)
 
     def _paint_more(self, painter: QPainter, area: QRectF, active: bool) -> None:
         if active:
@@ -446,7 +449,7 @@ class _MeetingDelegate(QStyledItemDelegate):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(theme.colour("raised"))
             painter.drawRoundedRect(box, 4, 4)
-        ink = theme.colour("muted")
+        ink = theme.colour("ink_2")
         left = box.left() + 10
         if foldable:  # an arrow: down while open, right while folded
             pen = QPen(ink, 1.6)
@@ -460,18 +463,29 @@ class _MeetingDelegate(QStyledItemDelegate):
                 points = [QPointF(x - 1.8, y - 3.5), QPointF(x + 1.8, y), QPointF(x - 1.8, y + 3.5)]
             painter.drawPolyline(points)
             left += 16
-        font = QFont(option.font)  # in sentence case and semibold, as Outlook heads its groups
+        # The count in a small grey pill just after the name, so the two read together.
+        small = QFont(option.font)
+        small.setPointSizeF(max(option.font.pointSizeF() - 1.5, 7))
+        small.setWeight(QFont.Weight.DemiBold)
+        small_metrics = QFontMetrics(small)
+        number = str(count)
+        pill_height = small_metrics.height() + 2
+        pill_width = max(small_metrics.horizontalAdvance(number) + 12, pill_height)
+        font = QFont(option.font)
         font.setWeight(QFont.Weight.DemiBold)
         metrics = QFontMetrics(font)
+        room = int(box.right() - 10 - pill_width - 8 - left)
+        shown = metrics.elidedText(name, Qt.TextElideMode.ElideRight, max(room, 0))
         painter.setFont(font)
         painter.setPen(ink)
-        number = str(count)
-        right = box.right() - 10 - metrics.horizontalAdvance(number)
-        painter.drawText(QRectF(right, box.top(), box.right() - right, box.height()), Qt.AlignmentFlag.AlignVCenter, number)
-        room = int(right - 8 - left)
-        painter.setPen(theme.colour("ink"))
-        painter.drawText(QRectF(left, box.top(), room, box.height()), Qt.AlignmentFlag.AlignVCenter,
-                         metrics.elidedText(name, Qt.TextElideMode.ElideRight, room))
+        painter.drawText(QRectF(left, box.top(), room, box.height()), Qt.AlignmentFlag.AlignVCenter, shown)
+        pill = QRectF(left + metrics.horizontalAdvance(shown) + 8, box.center().y() - pill_height / 2, pill_width, pill_height)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(theme.colour("chip_bg"))
+        painter.drawRoundedRect(pill, pill_height / 2, pill_height / 2)
+        painter.setFont(small)
+        painter.setPen(ink)
+        painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, number)
         painter.restore()
 
     def paint(self, painter: QPainter, option, index) -> None:
@@ -479,36 +493,52 @@ class _MeetingDelegate(QStyledItemDelegate):
         if heading is not None:
             self._paint_heading(painter, option, heading)
             return
-        title, detail, status, status_text = index.data(_DETAILS)
-        box = QRectF(option.rect).adjusted(0.5, 0.5, -0.5, -self.GAP - 0.5)
+        title, detail, status, status_text, aside = index.data(_DETAILS)
+        box = QRectF(option.rect).adjusted(0, 0, 0, -self.GAP)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        pointed_at = bool(option.state & QStyle.StateFlag.State_MouseOver)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if option.state & QStyle.StateFlag.State_Selected:
-            painter.setPen(QPen(theme.colour("accent_line"), 1))
+        painter.setPen(Qt.PenStyle.NoPen)
+        if selected:
             painter.setBrush(theme.colour("accent_soft"))
-            painter.drawRoundedRect(box, 4, 4)
-        elif option.state & QStyle.StateFlag.State_MouseOver:
-            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRect(box)
+            bar = box.height() * 0.45
+            painter.setBrush(theme.colour("accent"))
+            painter.drawRoundedRect(QRectF(box.left(), box.center().y() - bar / 2, 3, bar), 1.5, 1.5)
+        elif pointed_at:
             painter.setBrush(theme.colour("raised"))
-            painter.drawRoundedRect(box, 4, 4)
+            painter.drawRect(box)
+        painter.fillRect(QRectF(box.left(), box.bottom() - 0.5, box.width(), 1), theme.colour("line_soft"))
 
-        left = box.left() + 10
+        left = box.left() + 14
+        right = box.right() - 8
         more = self.more_rect(option.rect)
-        self._paint_more(painter, more, index.row() in (self.hover_more, self.menu_row))
+        if selected or pointed_at or index.row() == self.menu_row:
+            self._paint_more(painter, more, index.row() in (self.hover_more, self.menu_row))
         strong = QFont(option.font)
         strong.setWeight(QFont.Weight.DemiBold)
         metrics = QFontMetrics(strong)
+        top = box.top() + self.PAD
+        small = QFont(option.font)
+        small.setPointSizeF(max(option.font.pointSizeF() - 0.5, 7))
+        small_metrics = QFontMetrics(small)
+        # The time (or day) at the right of the first line, and the subject (or day) up to it.
+        aside_width = small_metrics.horizontalAdvance(aside) if aside else 0
+        if aside:
+            painter.setFont(small)
+            painter.setPen(theme.colour("ink_2"))
+            painter.drawText(QRectF(right - aside_width, top, aside_width, metrics.height()),
+                             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, aside)
+        room = int(right - (aside_width + 10 if aside else 0) - left)
         painter.setFont(strong)
         painter.setPen(theme.colour("ink"))
-        top = box.top() + self.PAD
-        room = int(more.left() - 4 - left)  # both lines stop short of the "⋯" button
         painter.drawText(QRectF(left, top, room, metrics.height()), Qt.AlignmentFlag.AlignVCenter,
                          metrics.elidedText(title, Qt.TextElideMode.ElideRight, room))
 
-        small = QFont(option.font)
-        small.setPointSizeF(max(option.font.pointSizeF() - 0.5, 7))
-        metrics = QFontMetrics(small)
+        metrics = small_metrics
         top += option.fontMetrics.height() + 6
+        room = int(more.left() - 4 - left)  # the second line stops short of the "⋯" button
         painter.setFont(small)
         painter.setPen(theme.colour("muted"))
         words = status_text[:1].upper() + status_text[1:] if status_text and status not in QUIET_STATUSES else ""
@@ -671,7 +701,8 @@ class MainWindow(QMainWindow):
             button.setProperty("nav", "true")  # a square the height of a small button (theme.py)
             button.clicked.connect(lambda _=False, step=direction: self._step_dates(step))
         # The three stay together: in a narrow sidebar, or with long dates, they move to a line of their own.
-        steps = QWidget()
+        # With the calendar's column in view they are hidden: its calendar and rows do the same.
+        self._steps = steps = QWidget()
         steps_row = QHBoxLayout(steps)
         steps_row.setContentsMargins(0, 0, 0, 0)
         steps_row.setSpacing(4)
@@ -826,6 +857,13 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self._splitter = splitter
         self._slide: slide.ColumnSlide | None = None  # the columns sliding away or back (_sliding)
+        # A meeting's transcript is built out of sight a moment after its Summary shows (_get_transcript_ready); a
+        # click on another meeting before then puts it off again, so going down the list builds none on the way.
+        self._ready_folder: str | None = None
+        self._ready_timer = QTimer(self)
+        self._ready_timer.setSingleShot(True)
+        self._ready_timer.setInterval(READY_AFTER_MS)
+        self._ready_timer.timeout.connect(self._get_transcript_ready)
         self._sliding_depth = 0
 
         # Fit the screen it opens on: a small laptop or a tablet gets a smaller window, never one that hangs off the edge.
@@ -871,7 +909,7 @@ class MainWindow(QMainWindow):
         # so the switch waits only for what can be seen.
         for page in (self.people_view, self.record_view, self.meeting_preview, self._meeting_header):
             self._restyle_when_shown(page)
-        self._calendar_pane.picker.calendar.restyle()
+        self._calendar_pane.restyle()
 
     def _restyle_when_shown(self, page: QWidget) -> None:
         if page.isVisible():
@@ -915,7 +953,9 @@ class MainWindow(QMainWindow):
         self._end_slide()
         splitter = self._splitter
         before = self._content.x()
-        picture = splitter.grab() if self.isVisible() and self._content.isVisible() and slide.motion_on() else None
+        # Only the columns are pictured, not the meeting beside them: drawing all of it would add to the wait.
+        moving = self.isVisible() and self._content.isVisible() and slide.motion_on()
+        picture = splitter.grab(QRect(0, 0, before, splitter.height())) if moving else None
         self._sliding_depth += 1
         try:
             change()
@@ -928,13 +968,15 @@ class MainWindow(QMainWindow):
         if after == before or not self._content.isVisible():
             return
         showing = after > before
-        now = splitter.grab()
+        now = splitter.grab(QRect(0, 0, max(before, after) + slide.MARGIN_ROOM, splitter.height()))
         wide = now if showing else picture  # the columns shown: as they will be, or as they were
         at = QRect(splitter.mapTo(self.centralWidget(), QPoint(0, 0)), QSize(max(before, after), splitter.height()))
         self._slide = slide.ColumnSlide(self.centralWidget(), at, wide, now, abs(after - before), showing)
         self._slide.ended.connect(self._slide_ended)
+        self.transcript_view.hold_fitting(True)  # its lines out of sight wait: fitting them would hold frames back
 
     def _slide_ended(self) -> None:
+        self.transcript_view.hold_fitting(False)
         if self._slide is self.sender():
             self._slide = None
 
@@ -943,9 +985,10 @@ class MainWindow(QMainWindow):
             self._slide.end()  # its ended clears _slide
             self._slide = None
 
-    def _apply_layout(self) -> None:
+    def _apply_layout(self, current: QWidget | None = None) -> None:
+        """Show or hide the columns for the page in front, or for `current`, the page about to be."""
         narrow = self.width() < NARROW_BELOW
-        current = self._stack.currentWidget()
+        current = self._stack.currentWidget() if current is None else current
         # A processed meeting's summary or transcript: the heading with its tabs goes over it, and Focus
         # can hide the calendar and the meetings list. A narrow window shows one thing at a time anyway.
         meeting_shown = current in (self.meeting_preview, self.transcript_view)
@@ -958,7 +1001,9 @@ class MainWindow(QMainWindow):
         wide = self.width() >= CALENDAR_PANE_FROM and browsing and not focused
         self._calendar_pane.setVisible(wide)
         self._dates.setVisible(not wide)  # the pane's calendar is always in view
-        people = self._stack.currentWidget() is self.people_view
+        self._steps.setVisible(not wide)
+        self._filtered.setVisible(self._calendar_pane.filtering() and not wide)
+        people = current is self.people_view
         self._side_pages.setCurrentIndex(1 if people else 0)  # on People, the column lists the people
         self._side.setMaximumWidth(_NO_LIMIT if narrow else SIDEBAR_MAX)
         self._side.setVisible((not narrow or self._show_side) and not focused)
@@ -1009,6 +1054,12 @@ class MainWindow(QMainWindow):
         elif self._focus:
             self._set_focus(False)  # Focus is for a meeting: any other page has the meetings list beside it
         self._show_side = False
+        if view is self.transcript_view and self._stack.currentWidget() is not view:
+            # The transcript is the costly page to lay out: the columns it gives up go first, so that it is laid out
+            # once, at the width it keeps, and not first squeezed beside the calendar (another layout, and its lines
+            # fitted again).
+            self._apply_layout(view)
+            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
         self._stack.setCurrentWidget(view)
         self._apply_layout()
 
@@ -1060,6 +1111,7 @@ class MainWindow(QMainWindow):
         sound_gone = self.db.sound_gone_from_library()
         sound_kept = self.db.sound_in_library()
         self._meeting_days = {when.date() for when in map(meeting_list.started, meetings) if when}
+        pane_entries: list[meeting_list.PaneEntry] = []  # every meeting, for the counts in the calendar's column
         groups: dict[str, list] = {}  # by heading, in the order they first come: newest first
         for meeting in meetings:
             status = meeting_status(
@@ -1072,6 +1124,8 @@ class MainWindow(QMainWindow):
             waiting_for_server = waiting_for_server or status == "server-wait"  # hidden by a search or not
             info = meeting_list.meeting_info(meeting.folder)
             kind, words = meeting_kind(meeting), STATUS_TEXT.get(status, status)
+            when = meeting_list.started(meeting)
+            pane_entries.append(meeting_list.PaneEntry(when.date() if when else None, meeting.mode, status not in QUIET_STATUSES))
             if filtering and not (
                 meeting_list.in_range(meeting, self._dates_shown)
                 and meeting.mode not in hidden_kinds
@@ -1100,7 +1154,7 @@ class MainWindow(QMainWindow):
             showing += len(rows)
             for meeting, status, info, kind, words in rows:
                 item = QListWidgetItem(meeting_label(meeting, status))
-                title, detail = meeting_list.row_text(meeting, info, kind, Path(meeting.folder).name)
+                title, aside, detail = meeting_list.row_text(meeting, info, kind, Path(meeting.folder).name)
                 elsewhere = library_origin(meeting, library)
                 if (elsewhere and not has_sound(meeting)) or keep_recordings.deleted_here(self.db, meeting):
                     # Another computer's, fetched when opened; or this one's, deleted after the time in Settings.
@@ -1108,7 +1162,7 @@ class MainWindow(QMainWindow):
                     where = "sound on the server" if on_server else "sound no longer kept"
                     detail = f"{detail} · {where}" if detail else where
                 item.setData(Qt.ItemDataRole.UserRole, meeting.id)
-                item.setData(_DETAILS, (title, detail, status, words))
+                item.setData(_DETAILS, (title, detail, status, words, aside))
                 hint = STATUS_HINTS.get(status, "")
                 if elsewhere:
                     hint = f"Recorded on {elsewhere}. {hint}".strip()
@@ -1130,11 +1184,12 @@ class MainWindow(QMainWindow):
         if picked is not None and self._selected_id != selected_before:
             self._list.scrollToItem(picked, QAbstractItemView.ScrollHint.EnsureVisible)
         self._no_match.setVisible(filtering and not groups)
-        self._filtered.setVisible(pane.filtering())
+        self._filtered.setVisible(pane.filtering() and pane.isHidden())  # in view, the column's rows say so themselves
         # The pane's calendar marks the days with meetings, and the days shown; its page turns only when they change.
         turn = self._pane_turned_to != self._dates_shown
         self._pane_turned_to = self._dates_shown
         pane.picker.show_days(self._meeting_days, self._dates_shown, turn_page=turn)
+        pane.set_meetings(pane_entries, self._dates_shown)  # its rows' counts, and the row shown marked
         self._shown_dates.setVisible(self._dates_shown is not None)
         self._count.setVisible(self._dates_shown is None)
         counted = f"{matching} meeting{'' if matching == 1 else 's'}"
@@ -1450,16 +1505,46 @@ class MainWindow(QMainWindow):
             self.open_preview(meeting.folder)
 
     def _open_transcript_tab(self, folder: str) -> None:
-        """The Transcript tab: the transcript already open stays as it is (the line picked, Undo); another
-        is read from its file."""
-        if self._showing(folder) and folder != self._processing_folder and folder not in self._queue:
+        """The Transcript tab: the transcript already open (or got ready behind the Summary) stays as it is (the
+        line picked, Undo); another, or one written since by something else, is read from its file."""
+        if self._held_as_is(folder):
             self._show_transcript_again(folder)
         else:
             self.open_transcript(folder)
 
+    def _held_as_is(self, folder: str) -> bool:
+        """The transcript view holds this meeting's transcript, as its file still is, and it is not being processed again."""
+        return (self._showing(folder) and folder != self._processing_folder and folder not in self._queue
+                and not self.transcript_view.transcript.changed_on_disk())
+
+    def _get_transcript_ready(self) -> None:
+        """Build the transcript of the meeting whose Summary is in front, out of sight, so that its tab opens at once
+        rather than after a fifth of a second of building on a long meeting. It replaces the transcript held before
+        (and its Undo), as opening the tab would."""
+        folder = self._ready_folder
+        if (self._stack.currentWidget() is not self.meeting_preview or self._meeting_header.folder != folder
+                or self._held_as_is(folder) or folder == self._processing_folder or folder in self._queue
+                or not (Path(folder) / TRANSCRIPT_JSON).is_file()):
+            return
+        meeting = self._meeting_for(folder)
+        try:
+            self.transcript_view.open(folder, meeting.id if meeting else None)
+        except (OSError, ValueError, KeyError):
+            return  # it is read again, and says what is wrong, when its tab is opened
+
+    def _prepare_sound(self, meeting: Meeting | None) -> None:
+        """What playing a line will find: a library meeting's sound is fetched now, and what to say while there is none."""
+        if meeting is not None and self._library_sync is not None and not has_sound(meeting):
+            self._library_sync.want_sound(meeting.uid)  # a meeting from the library: its sound is fetched now
+        # What playing a line says while there is no sound here: on its way, or no longer kept.
+        self.transcript_view.sound_on_server = (
+            meeting is None or not keep_recordings.deleted_here(self.db, meeting) or self._sound_on_server(meeting)
+        )
+
     def _show_transcript_again(self, folder: str) -> None:
         """Bring back the transcript that is still open, with its meeting picked in the list."""
         meeting = self._meeting_for(folder)
+        self._prepare_sound(meeting)
         self._selected_id = meeting.id if meeting else None
         self._show_heading(folder, meeting, len(self.transcript_view.transcript.flagged()))
         self._select_in_list(meeting)
@@ -1500,6 +1585,8 @@ class MainWindow(QMainWindow):
         self._selected_id = meeting.id
         self._select_in_list(meeting)
         self._show_view(self.meeting_preview)
+        self._ready_folder = folder
+        self._ready_timer.start()  # once the summary is on screen: its transcript, out of sight
 
     def show_record(self) -> None:
         self._selected_id = None
@@ -1512,12 +1599,7 @@ class MainWindow(QMainWindow):
             self.open_pending(folder)
             return
         meeting = self._meeting_for(folder)
-        if meeting is not None and self._library_sync is not None and not has_sound(meeting):
-            self._library_sync.want_sound(meeting.uid)  # a meeting from the library: its sound is fetched now
-        # What playing a line says while there is no sound here: on its way, or no longer kept.
-        self.transcript_view.sound_on_server = (
-            meeting is None or not keep_recordings.deleted_here(self.db, meeting) or self._sound_on_server(meeting)
-        )
+        self._prepare_sound(meeting)
         self._show_heading(folder, meeting, 0)  # first, so the count the transcript sends when drawn is its own
         self.transcript_view.open(folder, meeting.id if meeting else None)
         self._selected_id = meeting.id if meeting else None

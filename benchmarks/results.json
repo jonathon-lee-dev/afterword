@@ -27391,6 +27391,40 @@
     "cpu_load_percent_at_start": 59
    },
    "notes": []
+  },
+  {
+   "id": "2026-12-16-summary-transcript-tab-slide-biggest-transcript-533-lines-on-screen-6-round-trips-main-9f80b64-vs-branch-seamless-tab-slide-header-people-kept-transcript-remembers-its-settled-fit-columns-hidden-before-the-transcript-shows-strip-only-pictures-fitting-held-during-slide-inoutcubic-both-ways-pc-20-35-busy",
+   "when": "2026-12-16T23:00:07+00:00",
+   "kind": "other",
+   "name": "Summary/Transcript tab slide, biggest transcript (533 lines), on screen, 6 round trips: main 9f80b64 vs branch seamless-tab-slide (header people kept, transcript remembers its settled fit, columns hidden before the transcript shows, strip-only pictures, fitting held during slide, InOutCubic both ways); PC 20-35% busy",
+   "solution": null,
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "4c47596 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": null,
+   "results": {
+    "main_to_transcript_wait_ms": 150,
+    "branch_to_transcript_wait_ms": 37,
+    "main_to_summary_wait_ms": 117,
+    "branch_to_summary_wait_ms": 40,
+    "main_first_open_wait_ms": 416,
+    "branch_first_open_wait_ms": 266,
+    "main_first_moving_frame_px": "80-94_of_265",
+    "branch_first_moving_frame_px": "3_of_265",
+    "ui_speed_transcript_tab_freeze_median_ms": "146_to_93",
+    "ui_speed_summary_tab_freeze_median_ms": "53_to_26"
+   },
+   "notes": []
   }
  ]
 }

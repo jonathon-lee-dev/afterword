@@ -2738,6 +2738,21 @@ scripts/summary_check.py --make --plant on the hour test meeting and on copies o
 - back to recording ms: 120
 - cpu load percent at start: 59
 
+### Summary/Transcript tab slide, biggest transcript (533 lines), on screen, 6 round trips: main 9f80b64 vs branch seamless-tab-slide (header people kept, transcript remembers its settled fit, columns hidden before the transcript shows, strip-only pictures, fitting held during slide, InOutCubic both ways); PC 20-35% busy
+
+`2026-12-16-summary-transcript-tab-slide-biggest-transcript-533-lines-on-screen-6-round-trips-main-9f80b64-vs-branch-seamless-tab-slide-header-people-kept-transcript-remembers-its-settled-fit-columns-hidden-before-the-transcript-shows-strip-only-pictures-fitting-held-during-slide-inoutcubic-both-ways-pc-20-35-busy` · 2026-12-16
+
+- main to transcript wait ms: 150
+- branch to transcript wait ms: 37
+- main to summary wait ms: 117
+- branch to summary wait ms: 40
+- main first open wait ms: 416
+- branch first open wait ms: 266
+- main first moving frame px: 80-94_of_265
+- branch first moving frame px: 3_of_265
+- ui speed transcript tab freeze median ms: 146_to_93
+- ui speed summary tab freeze median ms: 53_to_26
+
 ## Notes on runs
 
 - `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).
