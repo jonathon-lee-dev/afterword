@@ -325,3 +325,97 @@ def test_copy_or_export_and_summary_windows_are_deleted_after_use(view, monkeypa
     view.show_summary()
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
     assert view.findChildren(QDialog) == []
+
+
+# The To check card
+
+
+def _flag_unsure(folder, row, word):
+    """Make a line of the saved transcript one the speech engine was unsure of, at one word."""
+    data = _saved(folder)
+    turn = data["turns"][row]
+    for item in turn["words"]:
+        if item["w"].strip(",.?") == word:
+            item["conf"] = 0.3
+    turn["flags"] = [*turn["flags"], "low-confidence"]
+    (folder / "transcript.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def _check_items(view):
+    return [view._checks.itemAt(i).widget() for i in range(view._checks.count())]
+
+
+def test_the_to_check_card_lists_the_flagged_lines_and_a_click_goes_to_one(view, qapp):
+    assert not view._check_card.isHidden()
+    assert view.checks_shown() == [1, 3] and view._check_count.text() == "2"
+    first = _check_items(view)[0]
+    texts = [label.text() for label in first.findChildren(transcript_module.QLabel)]
+    assert texts == ["00:00:09 · Speaker 2", "Fine by me.", "Sounds like Speaker 3?"]
+    QTest.mouseClick(_check_items(view)[1], Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert view.current_row() == 3
+    picked = [item for item in _check_items(view) if item.property("selected")]
+    assert [item.row for item in picked] == [3]
+    # The selected line's answers: Play and Edit, and no Looks right, for this is not about its words.
+    assert [b.text() for b in picked[0].findChildren(QPushButton)] == ["Play", "Edit"]
+
+
+def test_looks_right_takes_the_unsure_words_flag_off_and_undo_puts_it_back(qapp, db, folder):
+    _flag_unsure(folder, 0, "Morning")
+    page = TranscriptView(db)
+    page.open(str(folder))
+    try:
+        page.select_row(0)
+        item = _check_items(page)[0]
+        assert item.row == 0
+        assert "Unsure: Morning" in [label.text() for label in item.findChildren(transcript_module.QLabel)]
+        looks_right = next(b for b in item.findChildren(QPushButton) if b.text() == "Looks right")
+        looks_right.click()
+        assert "low-confidence" not in _saved(folder)["turns"][0]["flags"]
+        assert page.checks_shown() == [1, 3]
+        page.undo()
+        assert "low-confidence" in _saved(folder)["turns"][0]["flags"]
+        assert page.checks_shown() == [0, 1, 3]
+    finally:
+        page.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+
+
+def test_with_nothing_flagged_there_is_no_to_check_card(view):
+    view.select_row(1)
+    view.keep_speaker()
+    view.select_row(3)
+    view.keep_speaker()
+    assert view._check_card.isHidden() and view.checks_shown() == []
+
+
+def test_a_long_list_shows_a_cardful_from_the_selected_line_on(qapp, db, tmp_path):
+    folder = tmp_path / "long"
+    folder.mkdir()
+    turns = [_turn(i * 2, "S1", f"Line {i}", suggested="S2") for i in range(30)]
+    data = {"meta": {"mode": "board-room"}, "speakers": [_speaker("S1"), _speaker("S2")], "turns": turns}
+    (folder / "transcript.json").write_text(json.dumps(data), encoding="utf-8")
+    (folder / "meeting.json").write_text(json.dumps({"mode": "board-room"}), encoding="utf-8")
+    page = TranscriptView(db)
+    page.open(str(folder))
+    try:
+        shown = transcript_module.CHECKS_SHOWN
+        assert page.checks_shown() == list(range(shown))
+        assert page._checks_more.text() == f"{30 - shown} more flagged. Next flagged goes through them all."
+        page.select_row(5)
+        assert page.checks_shown()[0] == 5
+        page.select_row(29)  # near the end, the card stays full
+        assert page.checks_shown() == list(range(30 - shown, 30))
+    finally:
+        page.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+
+
+def test_a_long_line_is_quoted_in_part_and_its_unsure_words_named():
+    assert transcript_module.excerpt("short line") == "short line"
+    quoted = transcript_module.excerpt("word " * 40, 30)
+    assert quoted.endswith("…") and len(quoted) <= 31 and not quoted[:-1].endswith(" ")
+    turn = {"text": "a b c", "flags": ["low-confidence"],
+            "words": [{"w": w, "conf": c} for w, c in (("uh,", 0.2), ("fine", 0.9), ("uh", 0.1), ("SSH", 0.3))]}
+    assert transcript_module.unsure_words(turn, 0.6) == ["uh", "SSH"]
+    assert transcript_module.check_summary(turn, {}, 0.6) == "Unsure: uh, SSH"

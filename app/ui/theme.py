@@ -39,6 +39,7 @@ THEMES: dict[str, dict[str, str]] = {
         "cross_bg": "#33261A", "cross_ink": "#FFC078",
         "unsure_bg": "#44381A", "unsure_ink": "#F2C14E",
         "info_bg": "#1B2A40", "info_ink": "#8CBEFF", "chip_bg": "#262D38",
+        "notice_bg": "#2A2416",  # the transcript's strip saying how many lines are flagged: a quieter yellow than a badge
         "rec": "#E5484D", "rec_ring": "#4A2326",
         "wave_mic": "#5AA2FF", "wave_sys": "#7CC7D8", "wave_idle": "#2A323D",
     },
@@ -54,6 +55,7 @@ THEMES: dict[str, dict[str, str]] = {
         "cross_bg": "#FDEFD9", "cross_ink": "#7A4300",
         "unsure_bg": "#FFEDB0", "unsure_ink": "#6B5200",
         "info_bg": "#E2ECFB", "info_ink": "#174EA6", "chip_bg": "#DDE6F2",
+        "notice_bg": "#FFF6DB",
         "rec": "#E5484D", "rec_ring": "#F8D4D5",
         "wave_mic": "#1A62C7", "wave_sys": "#1F7F99", "wave_idle": "#CCD8E8",
     },
@@ -80,8 +82,27 @@ QSplitter::handle { background: $line; }
 QScrollArea { background: transparent; border: 0; }
 QScrollArea > QWidget > QWidget { background: transparent; }
 
-QFrame#sidebar, QFrame#stage, QFrame#flagbar, QScrollArea#naming { background: $panel; }
-QFrame#bar, QFrame#flagbar { border: 0; border-bottom: 1px solid $line; }
+QFrame#sidebar, QFrame#stage { background: $panel; }
+QFrame#bar { border: 0; border-bottom: 1px solid $line; }
+
+/* The transcript page, in the People page's look: white cards with round corners on the light blue page. */
+QSplitter#transcript_split::handle { background: transparent; }
+QFrame#transcript_card, QFrame#check_card { background: $panel; border: 1px solid $line; border-radius: 12px; }
+QFrame#transcript_card QFrame#bar { border: 0; }
+QFrame#flagbar { background: transparent; border: 0; border-radius: 10px; }
+QFrame#flagbar[flagged="true"] { background: $notice_bg; }
+QFrame#flagbar[flagged="true"] QLabel { color: $unsure_ink; }
+QScrollArea#naming QFrame#card { background: $panel; border-radius: 12px; }
+QFrame#check_item { background: $panel; border: 1px solid $line_soft; border-radius: 8px; }
+QFrame#check_item:hover { border-color: $line; }
+QFrame#check_item[selected="true"] { background: $accent_soft; border-color: $accent_line; }
+QLabel[role="count"] { background: $unsure_bg; color: $unsure_ink; border-radius: 9px; padding: 1px 8px; font-size: 9pt; font-weight: 600; }
+/* A line's tools over the transcript: flat until pointed at, so a row of them reads as one quiet bar. */
+QPushButton[kind="tool"] { background: transparent; border-color: transparent; padding: 7px 7px; }
+QPushButton[kind="tool"]:hover { background: $raised; border-color: transparent; }
+QPushButton[kind="tool"]:focus { border-color: $accent; }
+QPushButton[kind="tool"][danger="true"] { color: $doubt_ink; }
+QPushButton[kind="tool"]:disabled { background: transparent; color: $faint; }
 QFrame#stage { border: 0; border-left: 1px solid $line; }
 QFrame#stage[stacked="true"] { border-left: 0; border-bottom: 1px solid $line; }
 QFrame#card { background: $raised; border: 1px solid $line; border-radius: 8px; }
@@ -192,6 +213,8 @@ QHeaderView::section {
     padding: 9px 10px; font-size: 9pt; font-weight: 500;
 }
 QHeaderView::section:vertical { padding: 0; border: 0; }
+QTableWidget#transcript, QTableWidget#transcript QHeaderView, QTableWidget#transcript QHeaderView::section { background: $panel; }
+QTableWidget#transcript QHeaderView::section { border-bottom-color: $line_soft; }
 QTableWidget#transcript QHeaderView::section:first { padding-left: 16px; }
 QTableWidget#transcript QHeaderView::section:last { padding-right: 16px; }
 QDialog#settings, QDialog#export, QDialog#process, QDialog#meetingsummary { background: $panel; }
@@ -472,6 +495,23 @@ def _draw(name: str, colour_name: str, size: int, scale: int = 3) -> QPixmap:
     elif name == "collapse":  # four corners pointing in: back from Focus
         lines(6, 2.5, 6, 6, 6, 6, 2.5, 6, 10, 2.5, 10, 6, 10, 6, 13.5, 6,
               13.5, 10, 10, 10, 10, 10, 10, 13.5, 2.5, 10, 6, 10, 6, 10, 6, 13.5)
+    elif name == "stop":
+        painter.setBrush(colour(colour_name))
+        painter.drawRoundedRect(QRectF(4.5, 4.5, 7, 7), 1.2, 1.2)
+    elif name == "pencil":  # Edit words
+        path = QPainterPath(QPointF(3, 13))
+        for point in ((3.4, 10.4), (10.6, 3.2), (12.8, 5.4), (5.6, 12.6), (3, 13)):
+            path.lineTo(QPointF(*point))
+        painter.drawPath(path)
+        lines(9.2, 4.6, 11.4, 6.8)
+    elif name == "split":  # Split line: a line cut in two
+        lines(2.5, 8, 6, 8, 10, 8, 13.5, 8, 8, 3, 8, 13)
+    elif name == "trash":  # Delete line
+        lines(3, 4.5, 13, 4.5, 6.5, 4.5, 6.5, 2.8, 6.5, 2.8, 9.5, 2.8, 9.5, 2.8, 9.5, 4.5)
+        path = QPainterPath(QPointF(4.4, 4.5))
+        for point in ((5.2, 13.5), (10.8, 13.5), (11.6, 4.5)):
+            path.lineTo(QPointF(*point))
+        painter.drawPath(path)
     elif name == "flag":
         lines(4, 14, 4, 2.6)
         path = QPainterPath(QPointF(4, 3))

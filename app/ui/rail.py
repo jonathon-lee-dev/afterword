@@ -4,7 +4,10 @@ People), and at the foot Settings."""
 from string import Template
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtWidgets import QButtonGroup, QFrame, QLabel, QToolButton, QVBoxLayout
+from PySide6.QtGui import QIcon, QPainter
+from PySide6.QtWidgets import QButtonGroup, QFrame, QToolButton, QVBoxLayout, QWidget
+
+from app.store.paths import ICON_FILE
 
 from . import theme
 
@@ -13,7 +16,6 @@ COMPACT_WIDTH = 52  # a narrow window: the pictures alone, the words in the tool
 
 _QSS = Template("""
 QFrame#rail { background: $panel; border: 0; border-right: 1px solid $line; }
-QLabel[role="rail_mark"] { background: $accent; color: $on_accent; border-radius: 10px; font-size: 12pt; font-weight: 700; }
 QToolButton[rail="true"] {
     background: transparent; color: $ink_2; border: 0; border-radius: 8px; padding: 6px 2px;
     font-size: 8.25pt; font-weight: 500;
@@ -22,6 +24,22 @@ QToolButton[rail="true"]:hover { background: $raised; }
 QToolButton[rail="true"]:focus { border: 1px solid $accent; }
 QToolButton[rail="true"]:checked { background: $accent_soft; color: $accent_ink; font-weight: 600; }
 """)
+
+
+class _Mark(QWidget):
+    """The app's own icon, the one in the taskbar, drawn at paint time so it stays sharp on any screen."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._icon = QIcon(str(ICON_FILE))
+        self.setAccessibleName("Afterword")
+        self.setToolTip("Afterword")
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        self._icon.paint(painter, self.rect())
+        painter.end()
 
 
 class Rail(QFrame):
@@ -33,12 +51,8 @@ class Rail(QFrame):
         layout.setContentsMargins(6, 14, 6, 12)
         layout.setSpacing(4)
 
-        self.mark = QLabel("A")
-        self.mark.setProperty("role", "rail_mark")
-        self.mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.mark = _Mark()
         self.mark.setFixedSize(36, 36)
-        self.mark.setAccessibleName("Afterword")
-        self.mark.setToolTip("Afterword")
 
         self.meetings = self._button("Meetings", "Your meetings and their summaries")
         self.people = self._button("People", "The people the app knows, and their saved voices")
