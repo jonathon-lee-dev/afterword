@@ -337,17 +337,6 @@ def show_menu(menu: QMenu, position: QPoint) -> None:
     menu.exec(position)
 
 
-def menu_style() -> str:
-    """The look of a meeting's menu, in the current look's colours."""
-    colour = lambda name: theme.colour(name).name()  # noqa: E731
-    return (
-        f"QMenu {{ background: {colour('panel')}; color: {colour('ink')}; border: 1px solid {colour('line')}; padding: 4px; }}"
-        f"QMenu::item {{ padding: 6px 16px 6px 8px; border-radius: 5px; }}"
-        f"QMenu::item:selected {{ background: {colour('raised')}; color: {colour('ink')}; }}"
-        "QMenu::icon { padding-left: 8px; }"
-    )
-
-
 class _MeetingDelegate(QStyledItemDelegate):
     """Draws the list. A group's heading: its name in small capitals, how many meetings it holds, and
     an arrow showing whether it is open or folded. A meeting: its subject (or when it was) in bold,
@@ -1188,8 +1177,7 @@ class MainWindow(QMainWindow):
     def meeting_menu(self, meeting_id: int) -> QMenu:
         """The menu behind a meeting's "⋯" button (also the list's right-click and Menu key): what can be
         done with it now, then Delete. Each action carries what it does and the meeting (_menu_chosen)."""
-        menu = QMenu(self)
-        menu.setStyleSheet(menu_style())
+        menu = QMenu(self)  # drawn by the theme's stylesheet, as every menu is
         meeting = self._meeting(meeting_id)
         if meeting is not None:
             folder = meeting.folder
