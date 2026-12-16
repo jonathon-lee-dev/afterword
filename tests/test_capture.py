@@ -275,6 +275,9 @@ def test_microphone_check_verdicts():
     assert assess(np.clip(_speech(1.5, 0.001), -1, 1), RATE).verdict == "clipping"
     assert assess(_speech(0.05, 0.03), RATE).verdict == "noisy"
     assert assess(np.zeros(RATE, dtype=np.float32), RATE).verdict == "silent"
+    # A voice sample, made louder before use, passes a lower bar (app/ui/people_view.py).
+    assert assess(_speech(0.005, 0.0001), RATE, quiet_dbfs=-60).verdict == "ok"
+    assert assess(_speech(0.0005, 0.00001), RATE, quiet_dbfs=-60).verdict == "too-quiet"
 
 
 def test_the_microphone_list_is_read_afresh_only_while_no_microphone_is_open(monkeypatch):
