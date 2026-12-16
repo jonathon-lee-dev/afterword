@@ -21,6 +21,9 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 SHOW = b"show"  # started from a shortcut: bring the window forward
 TRAY = b"tray"  # started at login: nothing to show
+# A developer's copy that runs from a git checkout, asked to make way for newer code on main
+# (scripts/follow_main.ps1): it quits only when nothing would be cut short, and otherwise ignores it.
+QUIT_IF_IDLE = b"quit-if-idle"
 
 LOCK_FILE = "afterword.lock"
 _ANSWER = b"ok\n"
