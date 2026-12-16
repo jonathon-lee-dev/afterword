@@ -491,14 +491,14 @@ class DatePopup(QFrame):
     picked = Signal(object)
 
     def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
-        # A see-through window round a panel with rounded corners, as the drop-downs' lists are.
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        super().__init__(parent, Qt.WindowType.Popup)
+        # A see-through window round a panel with rounded corners and a soft shadow, as the drop-downs' lists are.
+        theme.shadowed(self, radius=10)  # the panel's corner, as QFrame#date_popup in the stylesheet
         self.setObjectName("date_popup_window")
         panel = QFrame()
         panel.setObjectName("date_popup")
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setContentsMargins(theme.SHADOW, theme.SHADOW, theme.SHADOW, theme.SHADOW)
         outer.addWidget(panel)
         self.picker = DatePicker()
         self.picker.picked.connect(self._pick)
@@ -512,19 +512,21 @@ class DatePopup(QFrame):
         self.picked.emit(chosen)
 
     def open_under(self, button: QWidget, days: set[date], shown: DateRange | None) -> None:
-        """Open below `button`, lined up with its right edge and kept on the screen."""
+        """Open below `button`, lined up with its right edge and kept on the screen. The panel is placed;
+        the window round it is SHADOW larger on every side, room for the shadow, which may run off the screen."""
         self.calendar.restyle()
         self.picker.show_days(days, shown)
         self.adjustSize()
+        width, height = self.width() - 2 * theme.SHADOW, self.height() - 2 * theme.SHADOW  # the panel's size
         corner = button.mapToGlobal(QPoint(button.width(), button.height() + 4))
-        x, y = corner.x() - self.width(), corner.y()
+        x, y = corner.x() - width, corner.y()
         screen = QGuiApplication.screenAt(corner) or QGuiApplication.primaryScreen()
         if screen is not None:
             room = screen.availableGeometry()
-            x = max(room.left(), min(x, room.right() - self.width()))
-            if y + self.height() > room.bottom():
-                y = button.mapToGlobal(QPoint(0, 0)).y() - self.height() - 4
-        self.move(x, y)
+            x = max(room.left(), min(x, room.right() - width))
+            if y + height > room.bottom():
+                y = button.mapToGlobal(QPoint(0, 0)).y() - height - 4
+        self.move(x - theme.SHADOW, y - theme.SHADOW)
         self.show()
         self.calendar.setFocus()
 
