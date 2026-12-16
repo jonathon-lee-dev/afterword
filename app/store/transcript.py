@@ -382,6 +382,17 @@ class MeetingTranscript:
         del self.turns[index]
         self.save()
 
+    def words_checked(self, index: int) -> bool:
+        """The reviewer listened to a line the speech engine was unsure of, and its words are right: the flag goes
+        and the words stay as they are. False when the line had no such flag."""
+        turn = self.turns[index]
+        flags = turn.get("flags", [])
+        if LOW_CONFIDENCE not in flags:
+            return False
+        turn["flags"] = [flag for flag in flags if flag != LOW_CONFIDENCE]
+        self.save()
+        return True
+
     def keep_speaker(self, index: int) -> None:
         """The reviewer checked a doubted line and its speaker is right."""
         self.set_speaker(index, self.turns[index]["speaker"])
