@@ -185,6 +185,20 @@ _NO = QMessageBox.StandardButton.No
 # match_people uses: the match the best person must reach (how alike two voiceprints are, from 0 to 1) and
 # how far ahead of the next person. Normal is the app's own default. Stricter asks for a closer match and a
 # clearer lead, so fewer voices are named and fewer wrongly; Looser the other way.
+# OpenAI's two tiers (ai.OPENAI_TIER_SETTING), with what each costs in time and money. The figures are from one
+# 30-minute meeting on gpt-6.1-terra, three rounds, 16 Dec 2026 (benchmarks/README.md): the word check and then
+# the summary took 25 s + 29 s on the standard tier and 9 s + 10 s on the fast one, for 2.9 and 5.8 US cents.
+SPEED_CHOICES = (
+    ("Standard: about 55 seconds and 3 US cents", ""),
+    ("Fast: about 20 seconds and 6 US cents (3 times quicker, twice the price)", ai.OPENAI_FAST),
+)
+SPEED_NOTE = (
+    "The time and cost of the word check and the summary together, for a 30-minute meeting on gpt-6.1-terra "
+    "(tested in December 2026, at OpenAI's prices then; the wait varies from day to day). Fast asks OpenAI for "
+    "its fast tier: the same model, and the summaries were as good in the test. A model with no fast tier "
+    "answers at the standard speed and price."
+)
+
 NAMING_QUESTION = "How sure must Afterword be before naming a voice by itself?"
 NAMING_CHOICES = (
     ("Stricter: name fewer voices, and fewer wrongly", 0.8, 0.2),
@@ -412,6 +426,19 @@ class SettingsDialog(QDialog):
         self._service_form.addRow("Service", self._service)
         self._service_form.addRow("Web address", self._address)
         self._service_form.addRow("Model", model_row)
+        # Speed: OpenAI's standard or fast tier, with what each costs. Shown for OpenAI only (_show_service).
+        self._speed = theme.DropDown()
+        self._speed.setAccessibleName("Speed")
+        for label, tier in SPEED_CHOICES:
+            self._speed.addItem(label, tier)
+        self._speed.setCurrentIndex(self._speed.findData(ai.openai_tier(db)))
+        speed = QWidget()
+        speed_box = QVBoxLayout(speed)
+        speed_box.setContentsMargins(0, 0, 0, 0)
+        speed_box.setSpacing(4)
+        speed_box.addWidget(self._speed)
+        speed_box.addWidget(self._note(SPEED_NOTE))
+        self._service_form.addRow("Speed", speed)
         self._key = QLineEdit()
         self._key.setEchoMode(QLineEdit.EchoMode.Password)
         self._key.setAccessibleName("API key")
@@ -1101,7 +1128,8 @@ class SettingsDialog(QDialog):
         service = self._shown_service
         info = ai.SERVICES[service]
         self._service_form.setRowVisible(1, service == "custom")
-        chosen = self._models.get(service) or info.model
+        self._service_form.setRowVisible(3, service == "openai")  # Speed: only OpenAI has the two tiers
+        chosen =self._models.get(service) or info.model
         self._model.clear()
         self._model.addItems([model for model in dict.fromkeys([info.model, chosen]) if model])
         self._model.setCurrentText(chosen)
@@ -1132,7 +1160,8 @@ class SettingsDialog(QDialog):
         # A saved key for the custom service is only used at the address it was saved for: typing a new address
         # does not send the old service's key there.
         key = self._key.text().strip() or ai.saved_key(self._db, app_data_dir(), service, address)
-        return ai.Choice(service, address, self._model.currentText().strip(), key)
+        tier = self._speed.currentData() if service == "openai" else ""
+        return ai.Choice(service, address, self._model.currentText().strip(), key, tier)
 
     def _missing(self, chosen: ai.Choice, need_model: bool = True) -> str | None:
         """What must be filled in before the service can be asked, in words for the user."""
@@ -1255,6 +1284,7 @@ class SettingsDialog(QDialog):
             self._db.set_setting(ai.MODEL_SETTING.format(service), "" if model == ai.SERVICES[service].model else model)
         self._db.set_setting(ai.SERVICE_SETTING, self._shown_service)
         self._db.set_setting(ai.BASE_URL_SETTING, self._address.text().strip())
+        self._db.set_setting(ai.OPENAI_TIER_SETTING, self._speed.currentData())
         self._db.set_setting(summary.ENABLED_SETTING, "1" if self._ai_on.isChecked() else "0")
         self._db.set_setting(summary.AUTO_SETTING, "1" if self._auto_summary.isChecked() else "0")
         self._db.set_setting(corrections.ENABLED_SETTING, "1" if self._corrections.isChecked() else "0")

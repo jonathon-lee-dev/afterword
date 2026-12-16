@@ -25112,6 +25112,90 @@
    ]
   },
   {
+   "id": "2026-12-15-ai-word-check-gpt-6-luna-fast-tier-and-no-reasons-vs-as-sent-now",
+   "when": "2026-12-15T23:38:05+00:00",
+   "kind": "other",
+   "name": "AI word check: gpt-6-luna, fast tier, and no reasons vs as sent now",
+   "solution": null,
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "98234a1",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "First 30 min of 03-board-room-hour (248 lines, ~7,600 tokens), sent with main's own code (98234a1: word check at low effort, summary streamed) to OpenAI with the app's key, from this PC on 16 Dec 2026. 3 rounds, order shuffled in each; medians (ranges). The standard tier was slower than on 15 Dec (same word check: 25 s vs 15.5 s), so compare within this run only. Raw answers, scripts and summary-comparison.md: test-data/benchmark-runs/2026-12-16-ai-speed-model-and-tier.",
+   "results": {
+    "terra_now_seconds": 25.3,
+    "terra_now_range": "25.3-32.7",
+    "terra_no_reasons_seconds": 18.0,
+    "terra_no_reasons_range": "16.8-18.8",
+    "terra_fast_seconds": 8.6,
+    "terra_fast_range": "7.6-11.0",
+    "luna_seconds": 20.3,
+    "luna_range": "18.7-21.9",
+    "luna_fast_seconds": 15.6,
+    "luna_fast_range": "15.5-15.8",
+    "errors_no_check": 147,
+    "errors_left_terra_now": "119-121",
+    "errors_left_terra_no_reasons": "116-118",
+    "errors_left_terra_fast": "118-122",
+    "errors_left_luna": "127-131",
+    "errors_left_luna_fast": "126-131",
+    "terra_output_tokens": 1130,
+    "luna_output_tokens": 2718,
+    "cost_per_check_usd": "terra 0.013, terra fast 0.027, luna 0.002, luna fast 0.004"
+   },
+   "notes": [
+    "Errors left are against reference.json (4,475 words). Fast tier: same model, 3x faster, double price, same accuracy. gpt-6-luna thinks about 1,800 tokens even at low effort, so it is not faster than terra on the fast tier, and it fixes fewer words. Without the reason field the check is about 7 s faster and fixes as many words or slightly more."
+   ]
+  },
+  {
+   "id": "2026-12-15-ai-summary-gpt-6-luna-and-fast-tier-vs-as-sent-now-with-a-checklist-score",
+   "when": "2026-12-15T23:38:15+00:00",
+   "kind": "other",
+   "name": "AI summary: gpt-6-luna and fast tier vs as sent now, with a checklist score",
+   "solution": null,
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "98234a1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "First 30 min of 03-board-room-hour (248 lines, ~7,600 tokens), sent with main's own code (98234a1: word check at low effort, summary streamed) to OpenAI with the app's key, from this PC on 16 Dec 2026. 3 rounds, order shuffled in each; medians (ranges). The standard tier was slower than on 15 Dec (same word check: 25 s vs 15.5 s), so compare within this run only. Raw answers, scripts and summary-comparison.md: test-data/benchmark-runs/2026-12-16-ai-speed-model-and-tier.",
+   "results": {
+    "terra_now_seconds": 29.1,
+    "terra_now_range": "19.1-37.9",
+    "terra_fast_seconds": 10.0,
+    "terra_fast_range": "9.1-11.7",
+    "luna_seconds": 18.8,
+    "luna_range": "18.6-23.6",
+    "luna_fast_seconds": 16.8,
+    "luna_fast_range": "15.4-16.8",
+    "first_text_seconds": "terra 5.5, terra fast 3.3, luna 13.1, luna fast 10.5",
+    "checklist_of_50": "terra 46 (44,47,46), terra fast 46 (46,48,46), luna 42 (43,42,41), luna fast 42 (42,39,42)",
+    "decisions_of_12": "terra 12,12,12; terra fast 12,12,12; luna 12,11,11; luna fast 11,11,11",
+    "actions_of_20": "terra 20,20,20; terra fast 20,20,20; luna 17,17,18; luna fast 17,16,17",
+    "cost_per_summary_usd": "terra 0.015, terra fast 0.031, luna 0.002, luna fast 0.004"
+   },
+   "notes": [
+    "Checklist: 12 decisions, 20 actions, 18 facts from the reference transcript, matched by patterns (score_summaries.py); 4 of the 12 summaries also read in full against the reference. Both terra settings gave every decision and action in every run. gpt-6-luna left out 2-4 actions a run and made small mistakes in who does what (for example James testing the air conditioning; Helen giving the auditors the schedule). No invented figures found in any summary."
+   ]
+  },
+  {
    "id": "2026-12-15-summary-faithfulness-on-the-three-test-meetings-the-default-prompt-each-statement-checked-against-the-transcript",
    "when": "2026-12-15T23:46:44+00:00",
    "kind": "summary-check",
