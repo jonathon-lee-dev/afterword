@@ -51,6 +51,33 @@ class _FakeSource:
         pass
 
 
+class _FakeLive:
+    """Stands in for the live worker, so the recording picture has live notes: it makes none itself."""
+
+    running = True
+
+    def start(self, rates):
+        return True
+
+    def tap(self, track):
+        return lambda frames: None
+
+    def use_standby(self, standby):
+        pass
+
+    def recording_stopped(self):
+        pass
+
+    def finish(self, db_path):
+        return False
+
+    def close(self):
+        pass
+
+    def wait(self):
+        pass
+
+
 class _FakeSystem:
     SystemSource = _FakeSource
 
@@ -63,6 +90,7 @@ def _stand_ins() -> None:
     record_module.input_devices = lambda: [Device("Headset (USB Audio Device)", True), Device("Microphone Array (Realtek Audio)", False)]
     record_module.system_capture = _FakeSystem
     record_module.MicSource = _FakeSource
+    record_module.live_feed = lambda db, folder, mode, engine: _FakeLive()
     meeting_list.today = lambda: TODAY
     QInputDialog.getText = staticmethod(lambda *a, **k: ("3", True))  # any question asking for text
 
@@ -133,6 +161,7 @@ def _recording(window, on: bool) -> None:
         view.start(detected=True)
         view._timer.stop()
         rng = np.random.default_rng(3)
+        _live_notes(view, rng)
         for i in range(56):
             view._meters["mic"].setValue(int(8 + 44 * rng.random() * (0.5 + 0.5 * np.sin(i / 4))))
             view._meters["system"].setValue(int(6 + 40 * rng.random() * (0.5 + 0.5 * np.cos(i / 5))))
@@ -140,6 +169,34 @@ def _recording(window, on: bool) -> None:
         view._status.setText("Stops by itself when the Teams meeting ends.")
     elif not on and view.is_recording:
         view.stop()
+
+
+def _live_notes(view, rng) -> None:
+    """A few minutes of made-up live notes, the last words just said by a voice not told apart yet."""
+    from app.pipeline import pieces
+    from app.pipeline.types import Turn, Word
+
+    def turn(start, speaker, track, text):
+        words = [Word(word, start + i * 0.4, start + i * 0.4 + 0.35) for i, word in enumerate(text.split())]
+        return Turn(start, words[-1].end, speaker, track, words)
+
+    pieces.save_draft(view._folder, [
+        turn(727.0, "OWNER", "mic", "Okay, let's get started. Thanks everyone for joining."),
+        turn(731.0, "SPEAKER_01", "system", "First item is last month's figures. Enrolments are up about four per cent."),
+        turn(737.0, "SPEAKER_02", "system", "Do we know how much of that came from the new outreach program?"),
+        turn(742.0, "SPEAKER_01", "system", "Roughly half, from what the team has told me."),
+        turn(746.0, "OWNER", "mic", "Great. Can we put the building works on the agenda for next quarter?"),
+        turn(751.0, "", "system", "Yes, I'll check the quotes with facilities and"),
+    ])  # fmt: skip
+    view._recorder.elapsed = lambda: 754.0
+    view._refresh_notes()
+    view.notes.set_live(True)
+    view.notes._fade.stop()
+    view.notes._fade_from = None
+    view.notes._paint_from(0)  # the words as they look once faded in
+    for _ in range(12):
+        view._tick()
+        view._people.set_speaking("?", int(20 + 30 * rng.random()))
 
 
 def draw_docs(application, window, folder: Path) -> None:

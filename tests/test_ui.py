@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 from PySide6.QtCore import QEvent, QRect, Qt
-from PySide6.QtGui import QFontMetricsF
+from PySide6.QtGui import QFont, QFontMetricsF
 from shiboken6 import isValid
 from PySide6.QtWidgets import QApplication, QBoxLayout, QInputDialog, QLabel, QMessageBox, QPushButton, QStyleOptionViewItem, QWidget
 
@@ -1683,7 +1683,8 @@ def test_a_doubted_line_carries_its_own_answers(window, tmp_path):
 def test_the_app_is_set_in_its_own_typeface(window, qapp):
     assert qapp.font().family() == theme.FONT_FAMILY  # loaded from app/assets/fonts, not installed on the computer
     assert theme.mono(9).family() == theme.MONO_FAMILY  # fixed-width, for the clock and the times
-    assert window.record_view._clock.font().family() == theme.MONO_FAMILY
+    clock = window.record_view._clock.font()  # the record page's timer: the display face, its digits one width
+    assert clock.family() != theme.MONO_FAMILY and clock.isFeatureSet(QFont.Tag("tnum"))
 
 
 def test_the_look_is_picked_in_settings_shown_at_once_and_kept_with_save(window, qapp, monkeypatch):
