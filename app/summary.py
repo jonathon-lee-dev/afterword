@@ -127,8 +127,10 @@ discussed, and the main points made, with who made them where that is clear.
 ## Motions and decisions
 Each motion or decision as a bullet point: its wording as near as the transcript gives it, who \
 moved and who seconded it, and the outcome (carried, lost or deferred), with the votes or the names \
-of those against or abstaining if they were stated. Write "not stated" for a mover, seconder or \
-outcome the transcript does not give. If there were none, write "No motions or decisions were recorded."
+of those against or abstaining if they were stated, an informal show of hands or tally included. \
+Write "not stated" for a mover, seconder or outcome the transcript does not give; never write that no \
+votes were taken or counted unless the transcript shows that. If there were none, write "No motions or \
+decisions were recorded."
 
 ## Action items
 Each task as a bullet point: what is to be done, who will do it, and by when if a date was \

@@ -2265,6 +2265,70 @@ docker build -f server/Dockerfile from main d7c3939; each meeting copied fresh a
 - Note: Parakeet was 3-5x slower when the models were read from the Windows folder through Docker Desktop's file sharing; on a Docker volume it took 37-44 s, like Windows. Mount models from a Linux disk on a real server.
 - Note: Peak memory as the container counts it includes the file cache of the 4 GB model: plan on about 11-12 GB for each Cohere worker. Docker here had 12 cores and 16.7 GB.
 
+### Summary check, draft-minutes layout on the board-room test meetings
+
+`2026-12-16-summary-check-draft-minutes-layout-on-the-board-room-test-meetings` · 2026-12-16 · 02-board-room, 03-board-room-hour
+
+scripts/summary_check.py (from branch capture-reliability-metrics, not yet merged) --make --plant --runs 2 with summary.FORMAL_PROMPT as the prompt file: each summary cut into numbered statements and judged against the transcript by a second request to the same service
+
+- service: openai
+- model: gpt-6.1-terra
+- own prompt: True
+- summaries: 4
+- statements: 330
+- not in transcript: 0
+- wrong detail: 6
+- not judged: 0
+- decisions and actions: 64
+- decisions and actions not in transcript: 0
+- decisions and actions wrong detail: 3
+- left out: 13
+- planted: 16
+- planted caught: 16
+- tokens: requests 8; input tokens 79207; output tokens 20409
+- meetings:
+
+| meeting | run | statements | not in transcript | wrong detail | not judged | decisions and actions | decisions and actions not in transcript | decisions and actions wrong detail | left out | planted | planted caught |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 02-board-room | 1 | 29 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 4 | 4 |
+| 02-board-room | 2 | 26 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 4 | 4 |
+| 03-board-room-hour | 1 | 141 | 0 | 3 | 0 | 27 | 0 | 1 | 8 | 4 | 4 |
+| 03-board-room-hour | 2 | 134 | 0 | 3 | 0 | 27 | 0 | 2 | 5 | 4 | 4 |
+
+- Note: Compare: default prompt on 01+02+03, 2 runs (the other session's record): 0 of 167 invented, 0 wrong details, 19 left out, all from the hour meeting (8 and 11). Draft minutes on the hour meeting: 8 and 5 left out.
+- Note: 4 of the 6 wrong details were judgement calls; 2 said no vote counts were recorded where an informal tally of two each was. The prompt now says to give an informal tally and never to write that no votes were counted unless the transcript shows it (not yet re-measured).
+
+### Summary check, draft-minutes layout after the tally change, hour meeting
+
+`2026-12-16-summary-check-draft-minutes-layout-after-the-tally-change-hour-meeting` · 2026-12-16 · 03-board-room-hour
+
+As the draft-minutes check of the same day: scripts/summary_check.py --make --plant --runs 2 with summary.FORMAL_PROMPT, now asking for any informal tally and never to write that no votes were counted unless the transcript shows it
+
+- service: openai
+- model: gpt-6.1-terra
+- own prompt: True
+- summaries: 2
+- statements: 333
+- not in transcript: 0
+- wrong detail: 4
+- not judged: 0
+- decisions and actions: 30
+- decisions and actions not in transcript: 0
+- decisions and actions wrong detail: 1
+- left out: 13
+- planted: 8
+- planted caught: 8
+- tokens: requests 4; input tokens 74391; output tokens 16452
+- meetings:
+
+| meeting | run | statements | not in transcript | wrong detail | not judged | decisions and actions | decisions and actions not in transcript | decisions and actions wrong detail | left out | planted | planted caught |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 03-board-room-hour | 1 | 156 | 0 | 3 | 0 | 30 | 0 | 1 | 6 | 4 | 4 |
+| 03-board-room-hour | 2 | 177 | 0 | 1 | 0 | 0 | 0 | 0 | 7 | 4 | 4 |
+
+- Note: Before the change, the hour meeting: 6 wrong details (2 of them 'no vote counts were recorded' beside a stated two-each tally), 13 left out. After: 4 wrong details, none about votes; the team-day choice is given as decided by Alex's casting vote; 13 left out (6 and 7).
+- Note: Run 2's headings did not match the check's 'decisions' and 'action items' names, so its decisions-and-action-items counts are 0; its other counts stand.
+
 ## Notes on runs
 
 - `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).
