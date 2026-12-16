@@ -28,7 +28,7 @@ Afterword records a meeting on your laptop and turns it into a transcript of who
 
 ## Status
 
-Version 0.2.47. Runs on Windows 10 and 11. Mac (macOS 14.2 or later, Apple Silicon) and Linux (PulseAudio or PipeWire desktops) versions are written but have not yet been run on either.
+Version 0.2.48. Runs on Windows 10 and 11. Mac (macOS 14.2 or later, Apple Silicon) and Linux (PulseAudio or PipeWire desktops) versions are written but have not yet been run on either.
 
 On a six-core desktop CPU, the transcript of a one-hour board-room meeting is ready about 20 seconds after you press **Stop**, because the app starts on the transcript while the meeting is still being recorded. With that switched off in Settings, the same meeting takes 8 to 9 minutes after it ends. No laptop has been timed yet, so the estimate the app shows while processing is a cautious one: half the meeting's length. No graphics card is needed.
 
