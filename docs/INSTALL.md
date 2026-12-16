@@ -194,6 +194,8 @@ Until you write your own prompt, Afterword picks the layout to suit the meeting.
 
 Afterword makes the corrections itself, without asking. Each one is marked on its line with a green badge showing the change, such as *Pria → Priya*, and the new words are underlined. Corrected lines get no stripe and do not count as flagged for checking. Under the line, **Put back “Pria”** undoes the correction; hover over it to see the reason the service gave. **Undo** (Ctrl+Z) takes back a Put back.
 
+**Show changes**, at the right of the bar above the transcript, shows what was changed: the words a correction replaced, struck through in grey just before the new ones, and on a line you typed over, the words you took out struck through and the words you typed in underlined. Press it again to hide them. It appears once anything in the transcript has been changed. A line typed over more than once is shown against the words the speech engine heard, not against the last edit. Lines typed over before this version show no changes: their earlier words were not kept.
+
 Transcripts checked before version 0.2.40 may still hold suggestions from that time, with a blue badge such as *Pria → Priya?*: **Use “Priya”** makes the change, **Keep “Pria”** drops it, and **Accept all corrections** makes every one at once.
 
 To keep the record safe, Afterword throws out any correction that:

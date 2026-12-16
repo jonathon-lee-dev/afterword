@@ -8,14 +8,14 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ai_fakes import CLAUDE, GROK, OPENAI, FakeClaude, FakeOpenAI, make_meeting, switch_on
 from app import corrections
 from app.pipeline.flags import CORRECTED_WORDS, LOW_CONFIDENCE, SUGGESTED_WORDS
 from app.store.db import Database
-from app.store.transcript import MeetingTranscript
+from app.store.transcript import TYPED_OVER, MeetingTranscript, cut_typed_over
 from app.ui.ai_service import WORDS, AIService
 from app.ui.transcript_view import STRIPE_ROLE, TranscriptView, check_badges, turn_html
 
@@ -333,6 +333,73 @@ def test_the_correction_badge_and_underline():
     html = turn_html(turn, 0.6, "#ff0", "#00f")
     assert '<span style="text-decoration: underline">Priya</span>' in html
     assert 'background-color:#ff0">will</span>' in html
+
+
+def test_show_changes_strikes_through_the_words_a_correction_replaced():
+    turn = {"text": "Yes, Priya will", "flags": [CORRECTED_WORDS],
+            "words": [{"w": "Yes,", "start": 0, "conf": 0.9}, {"w": "Priya", "start": 1, "conf": None}, {"w": "will", "start": 2, "conf": 0.9}],
+            "corrected_words": [{"wrong": "Pria", "right": "Priya", "reason": "", "was": [{"w": "Pria", "start": 1, "end": 2, "conf": 0.3}]}]}
+    assert "line-through" not in turn_html(turn, 0.6, "#ff0", "#00f")  # off: only the underline
+    html = turn_html(turn, 0.6, "#ff0", "#00f", "#888")
+    assert html == ('Yes, <span style="color:#888; text-decoration: line-through">Pria</span> '
+                    '<span style="text-decoration: underline">Priya</span> will')
+
+
+def test_a_line_typed_over_keeps_what_was_heard_and_shows_it_struck_through(tmp_path):
+    transcript = MeetingTranscript(make_meeting(tmp_path))  # line 2: "Yes, Pria will send the figures by Friday."
+    transcript.correct_words({1: [{"wrong": "Pria", "right": "Priya", "reason": ""}]}, "m")
+    transcript.set_text(1, "Yes, Priya will send them by Friday.")
+    turn = MeetingTranscript(transcript.folder).turns[1]  # saved
+    assert turn[TYPED_OVER] == "Yes, Pria will send the figures by Friday."  # as heard: the correction put back
+    html = turn_html(turn, 0.6, "#ff0", "#00f", "#888")
+    assert html == ('Yes, <span style="color:#888; text-decoration: line-through">Pria</span> '
+                    '<span style="text-decoration: underline">Priya</span> will send '
+                    '<span style="color:#888; text-decoration: line-through">the figures</span> '
+                    '<span style="text-decoration: underline">them</span> by Friday.')
+    assert turn_html(turn, 0.6, "#ff0", "#00f") == "Yes, Priya will send them by Friday."  # Show changes off
+
+    transcript.set_text(1, "Yes, Priya will send it by Friday.")  # typed over again: still against what was heard
+    assert transcript.turns[1][TYPED_OVER] == "Yes, Pria will send the figures by Friday."
+    transcript.set_text(1, "Yes, Pria will send the figures by Friday.")  # typed back as it was heard
+    assert TYPED_OVER not in transcript.turns[1]
+
+
+def test_a_typed_over_line_split_in_two_gives_each_half_its_share_of_what_was_heard(tmp_path):
+    transcript = MeetingTranscript(make_meeting(tmp_path))
+    transcript.set_text(1, "Yes, Priya will send them by Friday.")
+    transcript.split(1, 3)  # "Yes, Priya will" | "send them by Friday."
+    assert transcript.turns[1][TYPED_OVER] == "Yes, Pria will"
+    assert transcript.turns[2][TYPED_OVER] == "send the figures by Friday."
+    transcript.set_text(2, "send the figures by Friday.")
+    assert TYPED_OVER not in transcript.turns[2]
+
+
+def test_cutting_what_was_heard_follows_the_words_typed_in():
+    heard = "one two three four five"
+    assert cut_typed_over(heard, "one two three four five".split(), 2) == ("one two", "three four five")
+    assert cut_typed_over(heard, "one TWO three four five".split(), 2) == ("one two", "three four five")
+    assert cut_typed_over(heard, "one two three five".split(), 3) == ("one two three four", "five")  # a word taken out
+    assert cut_typed_over(heard, "one two X Y three four five".split(), 3) == ("one two", "three four five")
+    assert cut_typed_over(heard, "one two".split(), 1) == ("one", "two three four five")
+
+
+def test_the_show_changes_button_shows_only_with_changes_and_draws_them(qapp, db, tmp_path):
+    folder = make_meeting(tmp_path)
+    view = TranscriptView(db)
+    view.open(str(folder))
+    button = view._buttons["changes"]
+    assert button.isHidden()  # nothing changed yet
+    view.select_row(1)
+    view._change(view._transcript.set_text, 1, "Yes, Priya will send the figures by Friday.")
+    view.refresh()
+    assert not button.isHidden() and not button.isChecked()
+    assert "line-through" not in view._table.item(1, 2).data(Qt.ItemDataRole.UserRole)
+    button.click()
+    assert button.isChecked() and "line-through" in view._table.item(1, 2).data(Qt.ItemDataRole.UserRole)
+    view.undo()  # the line as heard again: the button stays while it is on, so it can be turned off
+    assert not button.isHidden()
+    button.click()
+    assert button.isHidden()
 
 
 def test_suggestions_are_kept_on_their_lines_and_accepted_or_kept(tmp_path):

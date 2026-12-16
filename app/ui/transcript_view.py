@@ -5,6 +5,7 @@ import math
 import weakref
 from collections.abc import Callable
 from datetime import datetime
+from difflib import SequenceMatcher
 from html import escape
 from pathlib import Path
 
@@ -53,7 +54,7 @@ from app.export.txt import hhmmss
 from app.pipeline.flags import CORRECTED_WORDS, CROSSTALK, LOW_CONFIDENCE, SPEAKER_DOUBT, SUGGESTED_WORDS
 from app.store.db import Database
 from app.store.paths import meeting_folder_time
-from app.store.transcript import MeetingTranscript
+from app.store.transcript import TYPED_OVER, MeetingTranscript
 
 from . import plain_tip, teams_naming, theme
 from .badges import badge_width, draw_badge
@@ -125,6 +126,20 @@ _TRACE_COLOURS = {"mic": "wave_mic", "system": "wave_sys"}
 TRACE_BARS = 28
 
 
+def _corrections_at(turn: dict) -> dict[int, dict]:
+    """Each correction the word check made, by the place in the line of the first word it put in: where its
+    old words started, while that word still carries no confidence (a person has not rewritten it)."""
+    words = turn.get("words") or []
+    found: dict[int, dict] = {}
+    for item in turn.get("corrected_words") or []:
+        start = (item.get("was") or [{}])[0].get("start")
+        for i, word in enumerate(words):
+            if word.get("start") == start and word.get("conf") is None:
+                found.setdefault(i, item)
+                break
+    return found
+
+
 def corrected_positions(turn: dict) -> set[int]:
     """Which of a line's words the word check put in: those starting where a correction's old words did,
     as many as it put in, while they still carry no confidence (a person has not rewritten them)."""
@@ -140,10 +155,42 @@ def corrected_positions(turn: dict) -> set[int]:
     return found
 
 
-def turn_html(turn: dict, low_confidence_below: float, highlight: str, suggested: str | None = None) -> str:
+def _struck(text: str, colour: str) -> str:
+    return f'<span style="color:{colour}; text-decoration: line-through">{escape(text)}</span>'
+
+
+def _typed_changes_html(turn: dict, colour: str) -> str:
+    """A line a person typed over, word by word against what it said before: the words taken out struck
+    through, in `colour`, and the words put in underlined."""
+    old, new = turn[TYPED_OVER].split(), turn["text"].split()
+    parts = []
+    for tag, i1, i2, j1, j2 in SequenceMatcher(a=old, b=new, autojunk=False).get_opcodes():
+        if tag == "equal":
+            parts.extend(escape(word) for word in new[j1:j2])
+            continue
+        if i2 > i1:
+            parts.append(_struck(" ".join(old[i1:i2]), colour))
+        if j2 > j1:
+            parts.append(f'<span style="text-decoration: underline">{escape(" ".join(new[j1:j2]))}</span>')
+    return " ".join(parts)
+
+
+def has_changes(turn: dict) -> bool:
+    """Whether Show changes has anything to show on a line: words the word check corrected, or the line typed over."""
+    return TYPED_OVER in turn or bool(_corrections_at(turn))
+
+
+def turn_html(turn: dict, low_confidence_below: float, highlight: str, suggested: str | None = None,
+              changes: str | None = None) -> str:
     """A line's words, with the ones the speech engine was unsure of highlighted, the ones a suggested
     correction would change underlined (on `suggested`, the colour of their badge), and the ones the word
-    check corrected underlined."""
+    check corrected underlined.
+
+    With `changes` (a colour: Show changes is on), what was changed shows as well, struck through in that colour:
+    the words the word check replaced, before the words it put in, and on a line a person typed over, the words
+    taken out, with the words typed in underlined."""
+    if changes and TYPED_OVER in turn:
+        return _typed_changes_html(turn, changes)
     flags = turn.get("flags", [])
     marked: set[int] = set()
     if suggested and SUGGESTED_WORDS in flags:
@@ -152,10 +199,13 @@ def turn_html(turn: dict, low_confidence_below: float, highlight: str, suggested
             if span:
                 marked.update(range(*span))
     corrected = corrected_positions(turn) if CORRECTED_WORDS in flags else set()
+    replaced = {i: item.get("was") or [] for i, item in _corrections_at(turn).items()} if changes and corrected else {}
     if LOW_CONFIDENCE not in flags and not marked and not corrected:
         return escape(turn["text"])
     parts = []
     for i, word in enumerate(turn["words"]):
+        if i in replaced:
+            parts.append(_struck(" ".join(old["w"] for old in replaced[i]), changes))
         text = escape(word["w"])
         if i in corrected:
             text = f'<span style="text-decoration: underline">{text}</span>'
@@ -743,6 +793,8 @@ class TranscriptView(QWidget):
             ("next", "Next flagged", self.next_flagged, "accent"),
             ("accept_all", "Accept all suggestions", self.accept_all_suggestions, None),
             ("accept_words", "Accept all corrections", self.accept_all_word_suggestions, None),
+            "push",
+            ("changes", "Show changes", self._changes_toggled, None),
         )
         self._flag_count = QLabel()
         self._flag_count.setProperty("role", "strong")
@@ -775,6 +827,11 @@ class TranscriptView(QWidget):
             self._buttons[key].hide()  # until a transcript opens with the AI service switched on (_update_buttons)
         self._buttons["words"].setToolTip("Ask the AI service to correct misheard names and words; each correction is marked and can be put back")
         self._buttons["accept_words"].hide()  # only while there are suggested corrections
+        changes = self._buttons["changes"]
+        changes.setCheckable(True)
+        changes.setProperty("toggle", True)
+        changes.setToolTip("Show the words the word check replaced, and what was typed over, struck through beside the new words")
+        changes.hide()  # only while there are changes to show (_update_buttons)
         self._buttons["split"].setToolTip("Cut the selected line in two, where another voice starts in it")
         self._buttons["edit"].setToolTip("Change the words of the selected line (F2 or Enter)")
         self._buttons["undo"].setToolTip("Take back the last change to this transcript (Ctrl+Z)")
@@ -1078,6 +1135,7 @@ class TranscriptView(QWidget):
         order = self._named_order()
         highlight = theme.colour("unsure_bg").name()  # the same yellow as the "Unsure words" badge
         suggested = theme.colour("info_bg").name()  # and the blue of a suggested correction's badge
+        changes = theme.colour("muted").name() if self._buttons["changes"].isChecked() else None  # Show changes
         threshold = transcript.low_confidence_below()
         # One typeface at one size in every cell: names a little heavier, times with digits of one width.
         name_font = QFont(self._table.font())
@@ -1115,7 +1173,7 @@ class TranscriptView(QWidget):
                     item.setData(AVATAR_ROLE, theme.avatar_colour(place) if place is not None else None)
                     item.setToolTip("Double-click to change the speaker")
                 elif column == TEXT:
-                    item.setData(Qt.ItemDataRole.UserRole, turn_html(turn, threshold, highlight, suggested))
+                    item.setData(Qt.ItemDataRole.UserRole, turn_html(turn, threshold, highlight, suggested, changes))
                     item.setToolTip("Double-click to edit")
                 else:
                     item.setData(BADGES_ROLE, badges)
@@ -1296,6 +1354,13 @@ class TranscriptView(QWidget):
         self._buttons["accept_all"].setEnabled(any_suggestion)
         self._buttons["accept_words"].setVisible(transcript is not None and transcript.has_word_suggestions())
         self._buttons["next"].setEnabled(transcript is not None and bool(transcript.flagged()))
+        changes = self._buttons["changes"]
+        changes.setVisible(changes.isChecked() or (transcript is not None and any(map(has_changes, transcript.turns))))
+
+    def _changes_toggled(self) -> None:
+        """Show changes, pressed: draw the lines again with what was changed in them, or without."""
+        if self._transcript is not None:
+            self.refresh()
 
     def current_row(self) -> int:
         return self._table.currentRow()
