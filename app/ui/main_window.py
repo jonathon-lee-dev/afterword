@@ -866,9 +866,9 @@ class MainWindow(QMainWindow):
             return
         showing = after > before
         now = splitter.grab()
-        wide, narrow = (now, picture) if showing else (picture, now)
+        wide = now if showing else picture  # the columns shown: as they will be, or as they were
         at = QRect(splitter.mapTo(self.centralWidget(), QPoint(0, 0)), QSize(max(before, after), splitter.height()))
-        self._slide = slide.ColumnSlide(self.centralWidget(), at, wide, narrow, abs(after - before), showing)
+        self._slide = slide.ColumnSlide(self.centralWidget(), at, wide, now, abs(after - before), showing)
         self._slide.ended.connect(self._slide_ended)
 
     def _slide_ended(self) -> None:
