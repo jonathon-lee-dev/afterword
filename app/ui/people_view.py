@@ -72,7 +72,7 @@ from app import library_sync
 from app.capture import CaptureError
 from app.capture.mic import MicSource, input_devices
 from app.capture.mic_check import assess
-from app.capture.sample import VoiceSample, write_sample
+from app.capture.sample import VoiceSample, louder, write_sample
 from app.pipeline.voiceprints import MATCH_THRESHOLD, match_people
 from app.store import voice_clips
 from app.store.db import FROM_FILE, FROM_SAMPLE, MAX_VOICEPRINTS_PER_PERSON, Database, Meeting, Person, SavedVoice, normal_email
@@ -96,6 +96,9 @@ PASSAGE = (
 # A sample shorter than this is not worth working out; one this long stops by itself.
 SAMPLE_MIN_SECONDS = 8.0
 SAMPLE_MAX_SECONDS = 45.0
+# A sample is made louder before use, so only speech fainter than this is refused as too quiet. A Jabra
+# headset at Windows' default level records clean speech near -45 dBFS, under the meeting check's -40.
+SAMPLE_QUIET_DBFS = -60.0
 
 # A microphone check verdict that makes a sample useless (app/capture/mic_check.py).
 _UNUSABLE = {"silent", "too-quiet", "clipping"}
@@ -1803,14 +1806,14 @@ class PeopleView(QWidget):
         samples = sample.stop()
         self._record.setText("Record a sample")
         self._trace.hide()
-        check = assess(samples, sample.sample_rate)
+        check = assess(samples, sample.sample_rate, quiet_dbfs=SAMPLE_QUIET_DBFS)
         if check.verdict in _UNUSABLE:
             self._say(f"{check.message} Nothing was saved.", "warn")
         elif seconds < SAMPLE_MIN_SECONDS:
             self._say(f"That was too short. Read for at least {SAMPLE_MIN_SECONDS:.0f} seconds. Nothing was saved.", "warn")
         else:
             path = self._temporary_file("voice-sample-")
-            write_sample(path, samples, sample.sample_rate)
+            write_sample(path, louder(samples), sample.sample_rate)
             self._work_out(path, FROM_SAMPLE, temporary=True)
         self._update_controls()
 
