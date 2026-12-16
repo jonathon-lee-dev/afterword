@@ -1893,7 +1893,7 @@ class TranscriptView(QWidget):
                 self,
                 "Same person?",
                 f"{guess.get('name') or name}'s name is also on another voice that Afterword named by itself. "
-                "Are they the same person?\n\nYes puts all their lines under one voice. No gives the name to this "
+                "Are they the same person?\n\nSame person puts all their lines under one voice. Not the same gives the name to this "
                 "voice only, and takes it off the other one.",
                 _YES_NO | _CANCEL,
                 _CANCEL,

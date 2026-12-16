@@ -34,6 +34,8 @@ STARTED = time.perf_counter()
 from PySide6.QtCore import QEventLoop, Qt, QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox  # noqa: E402
 
+from app.ui.message_box import MessageBox  # noqa: E402  (the app's own question boxes)
+
 LEFT_OUT = {"openai-key.bin", "afterword.lock"}  # never copied: the key, and the running app's lock
 QUIET_MS = 250  # a step is over once nothing has kept the window busy for this long
 LONGEST_MS = 20_000  # and is given up on after this
@@ -80,7 +82,7 @@ class Steps:
         def no_questions():
             # A step must never wait on an answer: any question box that opens is cancelled.
             for widget in self.application.topLevelWidgets():
-                if isinstance(widget, QMessageBox) and widget.isVisible():
+                if isinstance(widget, (QMessageBox, MessageBox)) and widget.isVisible():
                     widget.reject()
 
         guard = QTimer()
