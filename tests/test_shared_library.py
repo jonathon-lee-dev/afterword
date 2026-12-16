@@ -211,6 +211,88 @@ def test_the_owner_forgotten_elsewhere_keeps_their_name_here(a, b):
     assert b.db.voiceprints() == []
 
 
+def test_a_new_laptops_owner_is_not_someone_else_of_the_same_name(a, b):
+    alex = a.db.set_owner("Alex")
+    a.db.save_voiceprint(alex.id, voice(1), "mic")
+    a.sync()
+    b.db.set_owner("Alex")  # a new laptop: its owner has no voice yet
+    b.sync()
+    a.sync()
+    assert b.db.owner().uid != alex.uid
+    assert b.db.owner().name == "Alex (2)"
+    assert b.db.get_setting(library_sync.OWNER_RENAMED_SETTING) == "Alex (2)"
+    assert a.db.owner().name == "Alex" and a.db.get_setting(library_sync.OWNER_RENAMED_SETTING) is None
+    # B's own voice and name stay B's.
+    b.db.save_voiceprint(b.db.owner().id, voice(2), "mic")
+    b.db.set_owner("Alex Brown")
+    b.sync()
+    a.sync()
+    assert a.db.owner().name == "Alex"
+    assert a.db.voiceprint_counts()[alex.id] == 1
+    assert sorted(a.names()) == ["Alex", "Alex Brown"]
+
+
+def test_the_owner_is_not_a_colleague_of_the_same_name(a, b):
+    priya = a.db.get_or_add_person("Priya")
+    a.db.save_voiceprint(priya.id, voice(3), "system")
+    a.sync()
+    b.db.set_owner("Priya")
+    b.sync()
+    assert b.db.owner().uid != priya.uid
+    assert b.person("Priya").uid == priya.uid and not b.person("Priya").is_owner
+
+
+def test_the_library_person_brought_before_the_name_is_answered_stays_theirs(a, b):
+    alex = a.db.set_owner("Alex")
+    a.db.save_voiceprint(alex.id, voice(1), "mic")
+    a.sync()
+    b.sync()  # the library's Alex arrives while B's welcome box is still open
+    owner = b.db.set_owner("Alex")
+    assert owner.uid != alex.uid
+    assert b.person("Alex").uid == alex.uid and not b.person("Alex").is_owner
+    b.sync()
+    assert b.db.owner().name == "Alex (2)"
+
+
+def test_the_same_owner_is_found_by_email(a, b):
+    # A met Sam through a calendar invite, so A has their email; Sam's own laptop has it from Windows.
+    sam = a.db.get_or_add_person("Sam", "sam@example.org")
+    a.db.save_voiceprint(sam.id, voice(6), "system")
+    a.sync()
+    b.db.set_owner("Sam Lee", "Sam@Example.org")
+    b.sync()
+    assert b.db.owner().uid == sam.uid
+    assert b.db.get_setting(library_sync.OWNER_RENAMED_SETTING) is None
+
+
+def test_the_library_person_with_the_owners_email_becomes_the_owner(a, b):
+    sam = a.db.get_or_add_person("Sam", "sam@example.org")
+    a.sync()
+    b.sync()
+    owner = b.db.set_owner("Sam", "sam@example.org")
+    assert owner.uid == sam.uid
+
+
+def test_two_owners_of_one_name_with_different_emails_stay_two(a, b):
+    a.db.set_owner("Alex", "alex.a@example.org")
+    a.sync()
+    b.db.set_owner("Alex", "alex.b@example.org")
+    b.sync()
+    a.sync()
+    assert b.db.owner().name == "Alex (2)" and b.db.owner().email == "alex.b@example.org"
+    assert a.db.owner().name == "Alex" and a.db.owner().email == "alex.a@example.org"
+
+
+def test_the_same_owner_is_found_by_voice(a, b):
+    sam = a.db.get_or_add_person("Sam")
+    a.db.save_voiceprint(sam.id, voice(6), "system")
+    a.sync()
+    owner = b.db.set_owner("Sam")
+    b.db.save_voiceprint(owner.id, near(6), "mic")
+    b.sync()
+    assert b.db.owner().uid == sam.uid and b.db.owner().name == "Sam"
+
+
 def test_deleting_one_voiceprint_reaches_the_other_computer(a, b):
     priya = a.db.get_or_add_person("Priya")
     a.db.save_voiceprint(priya.id, voice(2), "mic")
