@@ -8,14 +8,14 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ai_fakes import CLAUDE, GROK, OPENAI, FakeClaude, FakeOpenAI, make_meeting, switch_on
 from app import corrections
 from app.pipeline.flags import CORRECTED_WORDS, LOW_CONFIDENCE, SUGGESTED_WORDS
 from app.store.db import Database
-from app.store.transcript import MeetingTranscript
+from app.store.transcript import TYPED_OVER, MeetingTranscript, cut_typed_over
 from app.ui.ai_service import WORDS, AIService
 from app.ui.transcript_view import STRIPE_ROLE, TranscriptView, check_badges, turn_html
 
@@ -67,7 +67,7 @@ def test_the_request_marks_unsure_words_and_gives_the_names_and_vocabulary(tmp_p
     assert "Speakers named so far: Alex" in text
     assert "Vocabulary (names and terms spelled this way): Harbourline" in text
     assert "2. Speaker 1: Yes, ⟨Pria⟩ will send the figures by Friday." in text
-    assert text.index("<transcript>") < text.index("Suggest a correction only")  # the transcript first, then the instructions
+    assert text.index("<transcript>") < text.index("Correct these two kinds")  # the transcript first, then the instructions
 
 
 # ---------------------------------------------------------------- the rules
@@ -150,6 +150,84 @@ def test_words_the_engine_was_sure_of_change_only_to_a_close_spelling_or_a_known
     assert len(corrections.valid(transcript, known_names, names)[0]) == 3
     kept = corrections.valid(transcript, known_names)
     assert [item["right"] for item in kept[0]] == ["Priya"]  # without them, only the attendee is known
+
+
+def _sure_line(tmp_path, text):
+    turns = [{"start": 0, "end": 9, "speaker": "S1", "track": "mic", "flags": [], "text": text,
+              "words": [{"w": w, "start": i, "end": i + 1, "conf": 0.95} for i, w in enumerate(text.split())]}]
+    return MeetingTranscript(make_meeting(tmp_path, turns=turns))
+
+
+def test_stutters_and_repeats_may_be_taken_out_even_where_the_engine_was_sure(tmp_path):
+    transcript = _sure_line(tmp_path, "So the the audio is tr converted, v which learning uh learning con contract.")
+    stutters = [
+        {"line": 1, "wrong": "the the", "right": "the", "reason": "repeat"},
+        {"line": 1, "wrong": "tr converted,", "right": "converted,", "reason": "broken off"},
+        {"line": 1, "wrong": "v which", "right": "which", "reason": "stray letter"},
+        {"line": 1, "wrong": "learning uh learning", "right": "learning", "reason": "repeat with a filler"},
+        {"line": 1, "wrong": "con contract.", "right": "contract.", "reason": "broken off"},
+    ]
+    kept = corrections.valid(transcript, stutters)
+    assert [item["right"] for item in kept[0]] == ["the", "converted,", "which", "learning", "contract."]
+    corrections.apply(transcript.turns[0], kept[0][0], transcript.low_confidence_below())
+    assert transcript.turns[0]["text"].startswith("So the audio is")
+
+
+def test_only_stutters_may_be_taken_out(tmp_path):
+    """A filler on its own, a short real word, or any other word stays: taking words out may not change what
+    was said."""
+    transcript = _sure_line(tmp_path, "We uh approved it in investments for forward planning, add additional staff.")
+    dropped = []
+    kept = corrections.valid(transcript, [
+        {"line": 1, "wrong": "We uh", "right": "We", "reason": "a filler on its own"},
+        {"line": 1, "wrong": "approved it", "right": "it", "reason": "a word taken out"},
+        {"line": 1, "wrong": "in investments", "right": "investments", "reason": "a short real word"},
+        {"line": 1, "wrong": "for forward", "right": "forward", "reason": "a short real word"},
+        {"line": 1, "wrong": "add additional", "right": "additional", "reason": "a short real word"},
+    ], dropped=dropped)
+    assert kept == {}
+    assert {item["why"] for item in dropped} == {"takes out words that are not a stutter"}
+
+
+def test_a_sure_word_may_change_its_first_letter_only_when_very_close_and_not_turned_around(tmp_path):
+    transcript = _sure_line(tmp_path, "If Bank features are illegal and we approve them.")
+    proposals_ = [
+        {"line": 1, "wrong": "If Bank", "right": "Fbank", "reason": "a misheard term"},
+        {"line": 1, "wrong": "illegal", "right": "legal", "reason": "turned around"},
+        {"line": 1, "wrong": "approve", "right": "disapprove", "reason": "turned around"},
+    ]
+    kept = corrections.valid(transcript, proposals_)
+    assert [item["right"] for item in kept[0]] == ["Fbank"]
+
+
+def test_each_proposal_thrown_out_is_told_with_the_rule_it_broke(tmp_path):
+    transcript = MeetingTranscript(make_meeting(tmp_path))
+    dropped = []
+    kept = corrections.valid(transcript, [
+        {"line": 2, "wrong": "Pria", "right": "Priya", "reason": "kept"},
+        {"line": 9, "wrong": "Pria", "right": "Priya", "reason": "r1"},
+        {"line": 2, "wrong": "Maria", "right": "Priya", "reason": "r2"},
+        {"line": 2, "wrong": "figures", "right": "accounts", "reason": "r3"},
+        "not even a dictionary",
+    ], dropped=dropped)
+    assert len(kept[1]) == 1
+    assert [(item.get("reason"), item["why"]) for item in dropped] == [
+        ("r1", "no such line"),
+        ("r2", "words not in the line"),
+        ("r3", "the engine was sure, and it is not a close spelling or a known name"),
+        (None, "not a correction"),
+    ]
+
+
+def test_check_writes_down_what_it_kept_and_threw_out(tmp_path):
+    transcript = MeetingTranscript(make_meeting(tmp_path))
+    client = FakeOpenAI(answer=proposals((2, "Pria", "Priya", "An attendee."), (1, "budget", "Siobhan", "A person.")))
+    log = tmp_path / corrections.CHECK_LOG
+    corrections.check(transcript, [], "Alex", GROK, client, log=log)
+    record = json.loads(log.read_text(encoding="utf-8"))
+    assert record["model"] == GROK.model
+    assert record["kept"] == [{"line": 2, "wrong": "Pria", "right": "Priya", "reason": "An attendee."}]
+    assert [(item["wrong"], item["right"]) for item in record["dropped"]] == [("budget", "Siobhan")]
 
 
 def test_check_knows_the_people_saved_in_the_app(tmp_path):
@@ -303,6 +381,73 @@ def test_the_correction_badge_and_underline():
     html = turn_html(turn, 0.6, "#ff0", "#00f")
     assert '<span style="text-decoration: underline">Priya</span>' in html
     assert 'background-color:#ff0">will</span>' in html
+
+
+def test_show_changes_strikes_through_the_words_a_correction_replaced():
+    turn = {"text": "Yes, Priya will", "flags": [CORRECTED_WORDS],
+            "words": [{"w": "Yes,", "start": 0, "conf": 0.9}, {"w": "Priya", "start": 1, "conf": None}, {"w": "will", "start": 2, "conf": 0.9}],
+            "corrected_words": [{"wrong": "Pria", "right": "Priya", "reason": "", "was": [{"w": "Pria", "start": 1, "end": 2, "conf": 0.3}]}]}
+    assert "line-through" not in turn_html(turn, 0.6, "#ff0", "#00f")  # off: only the underline
+    html = turn_html(turn, 0.6, "#ff0", "#00f", "#888")
+    assert html == ('Yes, <span style="color:#888; text-decoration: line-through">Pria</span> '
+                    '<span style="text-decoration: underline">Priya</span> will')
+
+
+def test_a_line_typed_over_keeps_what_was_heard_and_shows_it_struck_through(tmp_path):
+    transcript = MeetingTranscript(make_meeting(tmp_path))  # line 2: "Yes, Pria will send the figures by Friday."
+    transcript.correct_words({1: [{"wrong": "Pria", "right": "Priya", "reason": ""}]}, "m")
+    transcript.set_text(1, "Yes, Priya will send them by Friday.")
+    turn = MeetingTranscript(transcript.folder).turns[1]  # saved
+    assert turn[TYPED_OVER] == "Yes, Pria will send the figures by Friday."  # as heard: the correction put back
+    html = turn_html(turn, 0.6, "#ff0", "#00f", "#888")
+    assert html == ('Yes, <span style="color:#888; text-decoration: line-through">Pria</span> '
+                    '<span style="text-decoration: underline">Priya</span> will send '
+                    '<span style="color:#888; text-decoration: line-through">the figures</span> '
+                    '<span style="text-decoration: underline">them</span> by Friday.')
+    assert turn_html(turn, 0.6, "#ff0", "#00f") == "Yes, Priya will send them by Friday."  # Show changes off
+
+    transcript.set_text(1, "Yes, Priya will send it by Friday.")  # typed over again: still against what was heard
+    assert transcript.turns[1][TYPED_OVER] == "Yes, Pria will send the figures by Friday."
+    transcript.set_text(1, "Yes, Pria will send the figures by Friday.")  # typed back as it was heard
+    assert TYPED_OVER not in transcript.turns[1]
+
+
+def test_a_typed_over_line_split_in_two_gives_each_half_its_share_of_what_was_heard(tmp_path):
+    transcript = MeetingTranscript(make_meeting(tmp_path))
+    transcript.set_text(1, "Yes, Priya will send them by Friday.")
+    transcript.split(1, 3)  # "Yes, Priya will" | "send them by Friday."
+    assert transcript.turns[1][TYPED_OVER] == "Yes, Pria will"
+    assert transcript.turns[2][TYPED_OVER] == "send the figures by Friday."
+    transcript.set_text(2, "send the figures by Friday.")
+    assert TYPED_OVER not in transcript.turns[2]
+
+
+def test_cutting_what_was_heard_follows_the_words_typed_in():
+    heard = "one two three four five"
+    assert cut_typed_over(heard, "one two three four five".split(), 2) == ("one two", "three four five")
+    assert cut_typed_over(heard, "one TWO three four five".split(), 2) == ("one two", "three four five")
+    assert cut_typed_over(heard, "one two three five".split(), 3) == ("one two three four", "five")  # a word taken out
+    assert cut_typed_over(heard, "one two X Y three four five".split(), 3) == ("one two", "three four five")
+    assert cut_typed_over(heard, "one two".split(), 1) == ("one", "two three four five")
+
+
+def test_the_show_changes_button_shows_only_with_changes_and_draws_them(qapp, db, tmp_path):
+    folder = make_meeting(tmp_path)
+    view = TranscriptView(db)
+    view.open(str(folder))
+    button = view._buttons["changes"]
+    assert button.isHidden()  # nothing changed yet
+    view.select_row(1)
+    view._change(view._transcript.set_text, 1, "Yes, Priya will send the figures by Friday.")
+    view.refresh()
+    assert not button.isHidden() and not button.isChecked()
+    assert "line-through" not in view._table.item(1, 2).data(Qt.ItemDataRole.UserRole)
+    button.click()
+    assert button.isChecked() and "line-through" in view._table.item(1, 2).data(Qt.ItemDataRole.UserRole)
+    view.undo()  # the line as heard again: the button stays while it is on, so it can be turned off
+    assert not button.isHidden()
+    button.click()
+    assert button.isHidden()
 
 
 def test_suggestions_are_kept_on_their_lines_and_accepted_or_kept(tmp_path):

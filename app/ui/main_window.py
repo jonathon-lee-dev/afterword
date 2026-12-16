@@ -52,9 +52,9 @@ from app.store.forget import forget_meeting
 from app.store.ids import meeting_uid_in
 from app.store.paths import DB_FILE, MEETING_JSON, MEETINGS_DIR, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir, meeting_folder_time
 from app.store.transcript import MeetingTranscript
-from app.windows_name import windows_name
+from app.windows_name import windows_email, windows_name
 
-from . import meeting_header, meeting_list, plain_tip, rail, teams_naming, theme
+from . import meeting_header, meeting_list, plain_tip, rail, slide, teams_naming, theme
 from .meeting_header import MeetingHeader
 from .meeting_preview import MeetingPreview
 from .badges import badge_width, draw_badge
@@ -63,7 +63,7 @@ from .processing import ProcessingView, keep_error, last_error
 from .rail import Rail
 from .record_view import COUNT_PROMPTS, MODE_LABELS, RecordView, parse_speaker_count
 from .pending_view import PendingView
-from .people_view import PeopleView
+from .people_view import PeopleView, owner_renamed_text
 from .settings_dialog import SettingsDialog
 from .ai_service import AIService
 from .transcript_view import TranscriptView
@@ -126,6 +126,9 @@ STATUS_HINTS = {
 
 # Where an unexpected problem is written down (as app/main.py does), when it is not worth a message box.
 LOG_FILE = "afterword.log"
+
+# Set once the owner has been given their Windows work address (ensure_owner), so one cleared by hand stays cleared.
+_OWNER_EMAIL_SETTING = "owner_email_from_windows"
 
 # While a meeting waits for the processing server, how often to see whether the server answers again.
 SERVER_CHECK_MS = 60_000
@@ -769,6 +772,9 @@ class MainWindow(QMainWindow):
         central_layout.addWidget(self._rail)
         central_layout.addWidget(splitter, 1)
         self.setCentralWidget(central)
+        self._splitter = splitter
+        self._slide: slide.ColumnSlide | None = None  # the columns sliding away or back (_sliding)
+        self._sliding_depth = 0
 
         # Fit the screen it opens on: a small laptop or a tablet gets a smaller window, never one that hangs off the edge.
         self.setMinimumSize(360, 480)
@@ -833,7 +839,46 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        self._end_slide()  # the picture is of the old size
         self._apply_layout()
+
+    def _sliding(self, change) -> None:
+        """Run `change`, and if it hid or showed the calendar or the meetings column, slide them away or back
+        (slide.py) rather than have everything right of them jump in one frame. A change made inside another
+        one slides with it."""
+        if self._sliding_depth:
+            change()
+            return
+        self._end_slide()
+        splitter = self._splitter
+        before = self._content.x()
+        picture = splitter.grab() if self.isVisible() and self._content.isVisible() and slide.motion_on() else None
+        self._sliding_depth += 1
+        try:
+            change()
+        finally:
+            self._sliding_depth -= 1
+        if picture is None:
+            return
+        QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)  # the columns' new places, now
+        after = self._content.x()
+        if after == before or not self._content.isVisible():
+            return
+        showing = after > before
+        now = splitter.grab()
+        wide, narrow = (now, picture) if showing else (picture, now)
+        at = QRect(splitter.mapTo(self.centralWidget(), QPoint(0, 0)), QSize(max(before, after), splitter.height()))
+        self._slide = slide.ColumnSlide(self.centralWidget(), at, wide, narrow, abs(after - before), showing)
+        self._slide.ended.connect(self._slide_ended)
+
+    def _slide_ended(self) -> None:
+        if self._slide is self.sender():
+            self._slide = None
+
+    def _end_slide(self) -> None:
+        if self._slide is not None:
+            self._slide.end()  # its ended clears _slide
+            self._slide = None
 
     def _apply_layout(self) -> None:
         narrow = self.width() < NARROW_BELOW
@@ -905,20 +950,24 @@ class MainWindow(QMainWindow):
         self._apply_layout()
 
     def _set_focus(self, on: bool) -> None:
-        """Focus: hide the calendar and the meetings list beside a meeting, or bring them back."""
-        self._focus = on
-        self._meeting_header.set_focus(on)
-        self._apply_layout()
+        """Focus: hide the calendar and the meetings list beside a meeting, or bring them back. They slide."""
+        def change():
+            self._focus = on
+            self._meeting_header.set_focus(on)
+            self._apply_layout()
+
+        self._sliding(change)
 
     def _tab_picked(self, tab: str) -> None:
-        """A click on the meeting's Summary or Transcript tab."""
+        """A click on the meeting's Summary or Transcript tab. The calendar, which the transcript gives up
+        for its width, slides away or back."""
         folder = self._meeting_header.folder
         if not folder:
             return
         if tab == meeting_header.TRANSCRIPT:
-            self._open_transcript_tab(folder)
+            self._sliding(lambda: self._open_transcript_tab(folder))
         else:
-            self.open_preview(folder)
+            self._sliding(lambda: self.open_preview(folder))
 
     def _flags_changed(self, flagged: int) -> None:
         """The transcript was drawn again: its tab says how many lines are left to check."""
@@ -1533,12 +1582,26 @@ class MainWindow(QMainWindow):
         elif self._stack.currentWidget() is self.meeting_preview and self._selected_id not in {m.id for m in self.db.meetings()}:
             self.show_record()
         self.refresh_meetings()
+        self._note_owner_renamed()
         if self._stack.currentWidget() is not self.people_view:
             return  # the People page reads them again when it is next opened
         focus = QApplication.focusWidget()
         if isinstance(focus, QLineEdit) and self.people_view.isAncestorOf(focus):
             return  # something is being typed there: not swept away
         self.people_view.refresh()
+
+    def _note_owner_renamed(self) -> None:
+        """Once, a note by the clock when the shared library made the owner "Alex (2)" for someone else's Alex.
+        A note and not a message box: it can come in the middle of a call. The People page says it too."""
+        renamed = self.db.get_setting(library_sync.OWNER_RENAMED_SETTING)
+        owner = self.db.owner()
+        if not renamed or owner is None or owner.name != renamed or self._tray is None:
+            return
+        if self.db.get_setting(library_sync.OWNER_RENAMED_NOTED_SETTING) == renamed:
+            return
+        self.db.set_setting(library_sync.OWNER_RENAMED_NOTED_SETTING, renamed)
+        self._ready_folder = None  # clicking this note just opens the window
+        self._tray.notify("Choose a name of your own", owner_renamed_text(renamed))
 
     def _sound_on_server(self, meeting: Meeting) -> bool:
         """Whether the shared library keeps a meeting's recording, to fetch when it is wanted here."""
@@ -1650,8 +1713,16 @@ class MainWindow(QMainWindow):
 
         The box starts with the name of the person signed in to Windows. Cancelled or left empty, that name is
         used anyway, so the microphone is never labelled "Owner" and its voiceprints are kept; it can be
-        changed under Settings > General > Your name."""
-        if self.db.owner() is not None:
+        changed under Settings > General > Your name.
+
+        The owner is also given the work address they signed in to Windows with, where there is one, so the
+        shared library tells them apart from someone else of the same name. An owner from before this gets it
+        once, at the next start; one who clears it on the People page is not given it again."""
+        owner = self.db.owner()
+        if owner is not None:
+            if owner.email is None and self.db.get_setting(_OWNER_EMAIL_SETTING) is None:
+                self.db.set_email(owner.id, windows_email() or None)  # False, and left be, when someone else has it
+            self.db.set_setting(_OWNER_EMAIL_SETTING, "1")
             return
         suggested = windows_name()
         name, ok = QInputDialog.getText(
@@ -1659,7 +1730,8 @@ class MainWindow(QMainWindow):
         )
         name = (name.strip() if ok else "") or suggested
         if name:
-            self.db.set_owner(name)
+            self.db.set_owner(name, windows_email() or None)
+            self.db.set_setting(_OWNER_EMAIL_SETTING, "1")
 
     # Teams meetings: offer to record when one starts, stop when it ends (plan.md section 17)
 

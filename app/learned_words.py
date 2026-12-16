@@ -198,6 +198,8 @@ def from_check(turn: dict) -> list[Found]:
         was = item.get("was") or []
         if not was or not isinstance(item.get("right"), str):
             continue
+        if corrections.is_removal(" ".join(word["w"] for word in was), item["right"]):
+            continue  # a stutter taken out ("the the" to "the"): nothing about spelling to learn
         index = next(
             (i for i, word in enumerate(words) if word.get("conf") is None and word.get("start") == was[0].get("start")), None
         )

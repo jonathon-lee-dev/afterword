@@ -7,6 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
 from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QInputDialog  # noqa: E402
 
 from app.capture import Device  # noqa: E402
@@ -368,6 +369,38 @@ def test_the_calendar_pane_shows_in_a_wide_window_and_the_button_in_a_narrower_o
     window._meeting_header.summary_tab.click()
     qapp.processEvents()
     assert window._calendar_pane.isVisible()
+    window.hide()
+
+
+def test_the_calendar_slides_away_and_back_between_the_tabs(window, qapp, tmp_path, monkeypatch):
+    from app.ui import slide
+
+    monkeypatch.setattr(slide, "motion_on", lambda: True)
+    meeting_id, _ = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", summary_text=SUMMARY)
+    window.show()
+    window.resize(1400, 800)
+    window._meeting_clicked(_item(window, meeting_id))
+    qapp.processEvents()
+    side = window._side.x()
+    header = window._meeting_header
+
+    header.transcript_tab.click()
+    qapp.processEvents()
+    # The page has its new layout at once; a picture of the columns slides over it.
+    assert not window._calendar_pane.isVisible() and window._side.x() < side
+    moving = window._slide
+    assert moving is not None and moving.isVisible() and moving.width() == side + window._side.width() + 1
+
+    header.summary_tab.click()  # back before the slide ends: it ends, and the next one starts
+    qapp.processEvents()
+    assert window._calendar_pane.isVisible() and window._side.x() == side and window._slide is not moving
+    QTest.qWait(slide.DURATION_MS + 150)
+    assert window._slide is None  # it ended and went
+
+    monkeypatch.setattr(slide, "motion_on", lambda: False)  # Windows' animation effects off: no slide
+    header.transcript_tab.click()
+    qapp.processEvents()
+    assert window._slide is None and not window._calendar_pane.isVisible()
     window.hide()
 
 

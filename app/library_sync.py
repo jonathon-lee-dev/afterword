@@ -17,7 +17,9 @@ How a pass goes (Sync.run_once):
 2. Take what came: deletions first, then people, then voiceprints. A person the library has that is not
    here yet is matched with one of this computer's own, which then takes the library's id: by email first,
    then by name when their voices match or one of the two has none. Two people of the same name and
-   different voices stay two: the one here is renamed "Name (2)". A change made here and not yet sent is
+   different voices stay two: the one here is renamed "Name (2)". This computer's owner is matched by name
+   only when both have voices and they match: with no voice yet, they too are renamed "Name (2)", and the
+   app says so until they choose another name. A change made here and not yet sent is
    kept, and sent next: the later change wins.
 3. Send what changed here: deletions, then people, then voiceprints. The library refuses a name or email
    someone else has; the one here is then renamed, or loses the email, and is sent again.
@@ -51,6 +53,10 @@ ON_SETTING = "library_on"  # "1" when this computer shares its people and voices
 CURSOR_SETTING = "library_cursor"  # the last change seen in the library
 ID_SETTING = "library_id"  # the library's own id, as it gave it
 ADDRESS_SETTING = "library_address"  # the server the two above belong to
+# The name this computer's owner was given to make way for someone else's of the same name, "Alex (2)", so
+# the app can say so while they still have it (app/ui/people_view.py, app/ui/main_window.py).
+OWNER_RENAMED_SETTING = "library_owner_renamed"
+OWNER_RENAMED_NOTED_SETTING = "library_owner_renamed_noted"  # that name, once a note by the clock has said so
 
 WAIT = 5.0  # seconds the server holds a request for changes when nothing here waits to be sent
 CLIPS_PER_PASS = 20
@@ -239,7 +245,7 @@ class Sync:
         self.db.delete_person(person.id)  # their voice goes from this computer's meetings' files too
         if person.is_owner:
             # Forgotten on another computer, but still who uses this one: "Your name" stays, with no voice.
-            self.db.set_owner(person.name)
+            self.db.set_owner(person.name, person.email)
         self.changed = True
 
     def _delete_voiceprint(self, uid: str, forgotten: bool) -> None:
@@ -301,18 +307,28 @@ class Sync:
             return None
         ours = self.db.person_embeddings(person.id)
         threshold = float(self.db.get_setting("match_threshold", str(DEFAULT_THRESHOLD)) or DEFAULT_THRESHOLD)
-        if not ours or not voices or _similar(ours, voices, threshold):
+        if person.is_owner:
+            # Whoever uses this computer is the library's person of the same name only with the same email
+            # (found above) or the same voice. Two Alexes on two laptops, or a new laptop whose owner has no
+            # voice yet, must never become one person: their voices would be mixed, and renaming one would
+            # rename the other.
+            if ours and voices and _similar(ours, voices, threshold):
+                return person
+        elif not ours or not voices or _similar(ours, voices, threshold):
             return person
         self._rename_aside(person)
         return None
 
     def _rename_aside(self, person) -> None:
         """Give one of this computer's people a name nobody has, "Priya (2)", so a different person of the
-        library's can have theirs. Merged or renamed by hand on the People page, if they were the same."""
+        library's can have theirs. Merged or renamed by hand on the People page, if they were the same.
+        When it is the owner, the app says so while they keep that name (OWNER_RENAMED_SETTING)."""
         number = 2
         while self.db.person_named(f"{person.name} ({number})") is not None:
             number += 1
-        self.db.rename_person(person.id, f"{person.name} ({number})")
+        name = f"{person.name} ({number})"
+        if self.db.rename_person(person.id, name) and person.is_owner:
+            self.db.set_setting(OWNER_RENAMED_SETTING, name)
         self.changed = True
 
     def _take_voiceprint(self, item: dict, meetings: dict[str, int]) -> None:

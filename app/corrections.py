@@ -1,4 +1,5 @@
-"""Corrections to words the speech engine misheard, from the AI service (app/ai.py).
+"""Corrections to words the speech engine misheard or misspelled, and stutters taken out, from the AI service
+(app/ai.py).
 
 The model reads the transcript with the attendees, the speakers' names, the meeting's subject, the
 vocabulary list and the corrections made in earlier meetings (app/learned_words.py), with the words
@@ -17,9 +18,13 @@ transcripts checked then may still hold such suggestions.) The rules:
 - a "not", "no", "never" or "-n't" is added or taken away only where the speech engine was unsure of
   the words, so a correction cannot turn a statement around;
 - words the speech engine was sure of change only to a close spelling of themselves ("Kaleido" to
-  "Caledo") or to a name or term the app knows (an attendee, a speaker, a person saved in the app, the
+  "Caledo"; starting with another letter, closer still: "If Bank" to "Fbank", but never "illegal" to
+  "legal") or to a name or term the app knows (an attendee, a speaker, a person saved in the app, the
   vocabulary list, a name or term corrected to in an earlier meeting), so "approved" cannot become
-  "rejected", nor "increase" become "decrease".
+  "rejected", nor "increase" become "decrease";
+- words are taken out only as a stutter: a word said again ("the the"), a word broken off before it is
+  said in full ("con contract"), a stray letter or two that is not a short word ("v which"), and a filler
+  ("uh") only beside a repeat, never on its own.
 
 What was said in the meeting reaches the model, so a participant could try to steer it; these rules,
 applied here rather than asked of the model, are what keep a correction to a misheard word. They matter
@@ -29,21 +34,29 @@ A correction keeps the time span and punctuation of the words it replaces, as th
 vocabulary list's corrections do (app/pipeline/vocabulary.py), and carries no confidence: the
 spelling is now one a person chose. transcript.raw.json, the pipeline's own output, is never changed.
 
+Each check is written down in the meeting's folder, in word-check.json: every correction the model
+proposed, the ones made, and why each of the others was thrown out, to see where misheard words slip
+through. It stays on this computer (the shared library does not send it) and nothing in the app shows it.
+
 Nothing here touches the database or Qt; the request can run on a background thread.
 """
 
+import json
 import re
+from datetime import datetime
 from difflib import SequenceMatcher
+from pathlib import Path
 
 from app import ai
 from app.pipeline.flags import LOW_CONFIDENCE, SUGGESTED_WORDS
 
 ENABLED_SETTING = "corrections_enabled"  # "1" (the default): correct misheard words (with the AI service switched on)
 PENDING_FILE = "words.pending"  # in a meeting's folder: waiting to be checked when the computer is online
+CHECK_LOG = "word-check.json"  # in a meeting's folder: what the last check proposed, made and threw out
 
 MAX_WRONG_WORDS = 4  # the most words one suggestion may replace
 MAX_RIGHT_WORDS = 6  # and put in their place
-MAX_SUGGESTIONS = 100  # in one meeting; past this the transcript needs processing again, not patching
+MAX_SUGGESTIONS = 300  # in one meeting (stutters included); past this the transcript needs processing again
 # How hard OpenAI's model thinks before checking the words. On a 30-minute meeting "low" took 15.5 s against 48.8 s
 # without it, and fixed as many words (benchmarks/results.json, 15 Dec 2026). Other services keep their own setting.
 OPENAI_EFFORT = "low"
@@ -72,19 +85,42 @@ _NEGATIONS = frozenset("not no never none nobody nothing nowhere neither nor can
 # "Caledo" is 0.77; "increase" to "decrease" is 0.75 but starts differently; "approved" to "rejected" is 0.38.
 CLOSE_SPELLING = 0.6
 _SAME_FIRST_SOUND = ("ckq", "cs", "sz", "gj", "iy")
+# Starting with another letter, a spelling must be closer still: "If Bank" to "Fbank" is 0.91. Not when one is
+# the other with a prefix that turns it around ("illegal" to "legal", "approve" to "disapprove").
+CLOSE_SPELLING_OTHER_START = 0.8
+_TURNING_PREFIXES = ("un", "in", "im", "il", "ir", "dis", "non", "de", "a", "anti", "mis")
+
+# A stutter may be taken out: a word said again, a word broken off before it is said in full, or a stray letter
+# or two. A filler ("uh") goes only with a repeat ("decided uh decided"), never on its own. Short real words are
+# never taken for a stray fragment, so "in investments" or "for forward planning" stay as they are.
+_FILLERS = frozenset("uh um uhm er erm ah eh hmm mm".split())
+_SHORT_WORDS = frozenset(
+    """a i o am an as at be by do go he hi if in is it me my no of oh ok on or so to up us we
+    the and for but not are was can all any our you his her its she who how why out off too two one new now
+    see may has had did get got let per via yes add own use""".split()
+)
 
 INSTRUCTIONS = """\
-You are checking a transcript made by automatic speech recognition for words it misheard. Each line \
-starts with its number and the speaker. Words the speech engine was unsure of are marked like ⟨this⟩.
+You are checking a transcript made by automatic speech recognition, so that its words read clearly. Each \
+line starts with its number and the speaker. Words the speech engine was unsure of are marked like ⟨this⟩.
 
-Suggest a correction only when you are confident a word is wrong: a misheard name of an attendee or \
-speaker, an organisation or project name, a term from the vocabulary list, words that were corrected in \
-an earlier meeting and are plainly the same mishearing here, or a marked word that plainly \
-does not fit what is being said. Do not correct grammar, filler words, repetitions or the way people \
-speak, and do not change anything that is merely unusual. Do not change numbers, amounts or dates unless \
-they are marked as unsure and the right value is certain from the transcript itself. Never add or remove \
-sentences. Keep each correction to the fewest words that need to change. If nothing needs correcting, \
-return an empty list.
+Correct these two kinds of mistake, and only these:
+
+1. Misspelled and misheard words. A word that is not a real word, is spelled wrongly, or sounds like the \
+word meant but makes no sense where it stands: "recieve" for "receive", "a cross the board" for "across \
+the board", "filtered bank" for "filter bank" where a filter bank is meant. Look hardest at names of \
+attendees and speakers, organisation and project names, terms from the vocabulary list, and words \
+corrected in an earlier meeting that are plainly the same mishearing here. Use Australian spelling.
+
+2. Stutters and repeats. A word said twice in a row ("the the meeting"), a word broken off and said again \
+("con contract", "decided uh decided"), or a stray letter or two that is not a word ("v which"). Give the \
+words with the stutter and the same words without it: "the the meeting" becomes "the meeting".
+
+Be confident a word is wrong before you correct it. Leave everything else as it was said: do not correct \
+grammar, do not take out filler words such as "uh" or "um" on their own, and do not reword anything that \
+is merely informal or unusual. Do not change numbers, amounts or dates unless they are marked as unsure \
+and the right value is certain from the transcript itself. Never add or remove sentences. Keep each \
+correction to the fewest words that need to change. If nothing needs correcting, return an empty list.
 
 For each correction give the line number, the words exactly as they appear in that line (without the \
 ⟨ ⟩ marks), the words that should replace them, and a short reason."""
@@ -174,7 +210,52 @@ def _close_spelling(wrong: str, right: str) -> bool:
     if not old or not new:
         return False  # words only added or taken away
     same_start = old[0] == new[0] or any(old[0] in group and new[0] in group for group in _SAME_FIRST_SOUND)
-    return same_start and SequenceMatcher(None, old, new).ratio() >= CLOSE_SPELLING
+    ratio = SequenceMatcher(None, old, new).ratio()
+    if same_start:
+        return ratio >= CLOSE_SPELLING
+    longer, shorter = (old, new) if len(old) > len(new) else (new, old)
+    if longer.endswith(shorter) and longer[: len(longer) - len(shorter)] in _TURNING_PREFIXES:
+        return False  # "illegal" to "legal": the sense turned around
+    return ratio >= CLOSE_SPELLING_OTHER_START
+
+
+def _removed(wrong: str, right: str) -> list[str] | None:
+    """The words taken out, when `right` is `wrong` with words taken out and none changed; otherwise None."""
+    old, new = [key(part) for part in wrong.split()], [key(part) for part in right.split()]
+    if not new or len(new) >= len(old):
+        return None
+    out, matched = [], 0
+    for word in old:
+        if matched < len(new) and word == new[matched]:
+            matched += 1
+        else:
+            out.append(word)
+    return out if matched == len(new) else None
+
+
+def _stutter(wrong: str, right: str) -> bool:
+    """`right` is `wrong` with only a stutter taken out: a word said again, a word broken off before it is said in
+    full ("con contract"), a stray letter or two ("v which"), and a filler only beside a repeat ("decided uh
+    decided")."""
+    removed = _removed(wrong, right)
+    if not removed:
+        return False
+    kept = {key(part) for part in right.split()}
+    repeat = any(word in kept for word in removed)
+    for word in removed:
+        if word in kept or (word in _FILLERS and repeat):
+            continue
+        broken_off = word.isalpha() and word not in _SHORT_WORDS and word not in _FILLERS and (
+            len(word) <= 2 or any(other.startswith(word) and other != word for other in kept)
+        )
+        if not broken_off:
+            return False
+    return True
+
+
+def is_removal(wrong: str, right: str) -> bool:
+    """A correction that only takes words out (a stutter), rather than spelling a word anew."""
+    return _removed(wrong, right) is not None
 
 
 class Known:
@@ -307,55 +388,101 @@ def request_text(transcript, vocabulary: list[tuple[str, str]], owner: str | Non
 
 
 def check(transcript, vocabulary: list[tuple[str, str]], owner: str | None, chosen: ai.Choice, client=None,
-          spent=None, people=(), learned=()) -> dict[int, list[dict]]:
+          spent=None, people=(), learned=(), log: Path | None = None) -> dict[int, list[dict]]:
     """Ask the chosen service for corrections, and keep the ones that pass the rules: {line index: suggestions}.
     `spent` is told the tokens used (ai.complete). `people`: the names of the people saved in the app.
-    `learned`: the corrections made in earlier meetings (learned_words.told).
+    `learned`: the corrections made in earlier meetings (learned_words.told). `log`: where to write down what
+    was proposed and what was thrown out (write_log).
     Raises ai.AIError. Goes online: run it off the window's thread."""
     if not transcript.turns:
         raise ai.AIError("The transcript has no lines to check.", final=True)
     text = request_text(transcript, vocabulary, owner, learned)
     data = ai.complete_json(chosen, text, SCHEMA, client, spent, OPENAI_EFFORT)
-    return valid(transcript, data.get("corrections"), known(transcript, vocabulary, owner, people, learned))
+    dropped: list[dict] = []
+    kept = valid(transcript, data.get("corrections"), known(transcript, vocabulary, owner, people, learned), dropped)
+    if log is not None:
+        write_log(log, chosen, kept, dropped)
+    return kept
 
 
-def valid(transcript, proposals, names: Known | None = None) -> dict[int, list[dict]]:
+def write_log(path: Path, chosen: ai.Choice, kept: dict[int, list[dict]], dropped: list[dict]) -> None:
+    """Write down a check: the corrections kept and those thrown out, with why. The last check replaces the one
+    before. A log that cannot be written is skipped: the corrections still count."""
+    record = {
+        "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "service": chosen.service,
+        "model": chosen.model,
+        "kept": [{"line": index + 1, **item} for index, items in sorted(kept.items()) for item in items],
+        "dropped": dropped,
+    }
+    try:
+        Path(path).write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def valid(transcript, proposals, names: Known | None = None, dropped: list | None = None) -> dict[int, list[dict]]:
     """The proposals that keep to the rules in this module's description, by line index. `names`: the names
-    and terms known for the meeting; without them, those the transcript itself holds."""
+    and terms known for the meeting; without them, those the transcript itself holds. `dropped`, when given,
+    is told each proposal thrown out: its line, words and reason, and `why`, the rule it broke."""
     names = names or known(transcript, [], None)
     threshold = transcript.low_confidence_below()
     kept: dict[int, list[dict]] = {}
     seen = set()
     count = 0
+
+    def drop(item, why: str) -> None:
+        if dropped is None:
+            return
+        if isinstance(item, dict):
+            dropped.append({**{name: item.get(name) for name in ("line", "wrong", "right", "reason")}, "why": why})
+        else:
+            dropped.append({"item": str(item)[:200], "why": why})
+
     for item in proposals if isinstance(proposals, list) else []:
         if count >= MAX_SUGGESTIONS:
-            break
+            drop(item, "past the most corrections one meeting may have")
+            continue
         if not isinstance(item, dict):
+            drop(item, "not a correction")
             continue
         line, wrong, right = item.get("line"), str(item.get("wrong") or "").strip(), str(item.get("right") or "").strip()
         reason = " ".join(str(item.get("reason") or "").split())[:200]
         if not isinstance(line, int) or isinstance(line, bool) or not 1 <= line <= len(transcript.turns):
+            drop(item, "no such line")
             continue
         if not wrong or not right or wrong == right:
+            drop(item, "empty or unchanged")
             continue
         if len(wrong.split()) > MAX_WRONG_WORDS or len(right.split()) > MAX_RIGHT_WORDS:
+            drop(item, "too many words")
             continue
         index = line - 1
         words = transcript.turns[index].get("words") or []
         span = find(words, wrong)
         if span is None:
+            drop(item, "words not in the line")
             continue
         old = words[span[0]:span[1]]
         if any(word.get("conf") is None for word in old):
-            continue  # spelled by the user or by the vocabulary list
+            drop(item, "spelled by the user or the vocabulary list")
+            continue
         engine_unsure = all(unsure(word, threshold) for word in old)
         if (_numeric(wrong) or _numeric(right)) and not engine_unsure:
-            continue  # a number, amount or date the speech engine was sure of
+            drop(item, "a number, amount or date the engine was sure of")
+            continue
         if _negations(wrong) != _negations(right) and not engine_unsure:
-            continue  # "will not" to "will": the sense turned around, not a word misheard
-        if not engine_unsure and not _close_spelling(wrong, right) and not names.has(wrong, right):
-            continue  # "approved" to "rejected": another word, not the same one misheard
+            drop(item, "adds or takes away a 'not' the engine was sure of")
+            continue
+        removal = is_removal(wrong, right)
+        if removal and not _stutter(wrong, right):
+            drop(item, "takes out words that are not a stutter")
+            continue
+        if not removal and not engine_unsure and not _close_spelling(wrong, right) and not names.has(wrong, right):
+            drop(item, "the engine was sure, and it is not a close spelling or a known name")
+            continue
         if (index, key(wrong)) in seen:
+            drop(item, "already corrected in this line")
             continue
         seen.add((index, key(wrong)))
         kept.setdefault(index, []).append({"wrong": wrong, "right": right, "reason": reason})

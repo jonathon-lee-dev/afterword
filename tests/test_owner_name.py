@@ -46,6 +46,7 @@ def window(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(record_module, "rescan_microphones", lambda: True)
     monkeypatch.setattr(record_module, "live_standby", lambda db: None)
     monkeypatch.setattr(main_module, "windows_name", lambda: "Jo Windows")
+    monkeypatch.setattr(main_module, "windows_email", lambda: "Jo@Example.org")
     main = MainWindow()
     yield main
     main.db.close()
@@ -109,3 +110,90 @@ def test_windows_name_never_raises(monkeypatch):
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_the_real_windows_name_is_text():
     assert isinstance(windows_module.windows_name(), str)
+    assert isinstance(windows_module.windows_email(), str)
+
+
+# The owner's work address, from Windows
+
+
+def test_a_new_owner_is_given_the_windows_address(window, monkeypatch):
+    _answer(monkeypatch, "Jonathon", True)
+    window.ensure_owner()
+    assert window.db.owner().email == "jo@example.org"
+
+
+def test_an_owner_from_before_is_given_it_once(window, monkeypatch):
+    owner = window.db.set_owner("Alex")
+    window.ensure_owner()
+    assert window.db.owner().email == "jo@example.org"
+    window.db.set_email(owner.id, None)  # cleared by hand on the People page
+    window.ensure_owner()
+    assert window.db.owner().email is None
+
+
+def test_an_owner_who_has_an_email_keeps_it(window):
+    owner = window.db.set_owner("Alex")
+    window.db.set_email(owner.id, "alex@example.org")
+    window.ensure_owner()
+    assert window.db.owner().email == "alex@example.org"
+
+
+def test_no_windows_address_leaves_no_email(window, monkeypatch):
+    monkeypatch.setattr(main_module, "windows_email", lambda: "")
+    _answer(monkeypatch, "Jonathon", True)
+    window.ensure_owner()
+    assert window.db.owner().email is None
+
+
+def test_the_address_someone_else_has_is_left_with_them(window, monkeypatch):
+    other = window.db.get_or_add_person("Jo Other", "jo@example.org")
+    _answer(monkeypatch, "Jonathon", True)
+    window.ensure_owner()
+    assert window.db.owner().email is None
+    assert window.db.person(other.id).email == "jo@example.org"
+
+
+@pytest.mark.parametrize(
+    "address, expected",
+    [("alex@organisation.org", "alex@organisation.org"), ("", ""), ("alex", ""), ("alex@local", ""), ("@x.org", "")],
+)
+def test_windows_email_takes_only_an_address(monkeypatch, address, expected):
+    monkeypatch.setattr(windows_module, "_user_name_ex", lambda form: address)
+    assert windows_module.windows_email() == expected
+
+
+# Made "Alex (2)" by the shared library: said on the People page and once by the clock
+
+
+def test_the_people_page_says_the_owner_was_renamed(window):
+    from app import library_sync
+    from app.ui.people_view import owner_renamed
+
+    owner = window.db.set_owner("Alex (2)")
+    assert owner_renamed(window.db, owner) == ""
+    window.db.set_setting(library_sync.OWNER_RENAMED_SETTING, "Alex (2)")
+    assert owner_renamed(window.db, window.db.owner()) == "Alex (2)"
+    card = window.people_view._profile
+    card.show_person(window.db.owner(), [], "Alex (2)")
+    assert not card.renamed.isHidden() and "also called Alex," in card.renamed.text()
+    card.show_person(window.db.owner(), [])
+    assert card.renamed.isHidden()
+    window.db.set_owner("Alex Brown")  # a name of their own: nothing more said
+    assert owner_renamed(window.db, window.db.owner()) == ""
+
+
+def test_the_note_by_the_clock_comes_once(window):
+    from app import library_sync
+
+    notes = []
+
+    class _Tray:
+        def notify(self, title, text):
+            notes.append(text)
+
+    window._tray = _Tray()
+    window.db.set_owner("Alex (2)")
+    window.db.set_setting(library_sync.OWNER_RENAMED_SETTING, "Alex (2)")
+    window._note_owner_renamed()
+    window._note_owner_renamed()
+    assert len(notes) == 1 and "“Alex (2)”" in notes[0]

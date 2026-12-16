@@ -1,9 +1,11 @@
-"""The name of the person signed in to Windows, offered as "Your name" on first start."""
+"""The name and work address of the person signed in to Windows: "Your name" on first start, and the owner's
+email, which tells them apart from someone of the same name in the shared library (app/library_sync.py)."""
 
 import getpass
 import sys
 
 _NAME_DISPLAY = 3  # EXTENDED_NAME_FORMAT NameDisplay: the full name, "Alex Chen", where Windows has one
+_NAME_USER_PRINCIPAL = 8  # NameUserPrincipal: "alex@organisation.org", for a work or school account
 
 
 def windows_name() -> str:
@@ -11,7 +13,20 @@ def windows_name() -> str:
     return _display_name() or _user_name()
 
 
+def windows_email() -> str:
+    """The work sign-in address of an account in a Microsoft 365 / Entra ID or Active Directory organisation,
+    "alex@organisation.org", else "" (a local or personal Microsoft account; never raises). Read from Windows:
+    nobody signs in to anything for it."""
+    address = _user_name_ex(_NAME_USER_PRINCIPAL)
+    local, at, domain = address.partition("@")
+    return address if local and at and "." in domain and " " not in address else ""
+
+
 def _display_name() -> str:
+    return _user_name_ex(_NAME_DISPLAY)  # "" for a local account with no full name, say
+
+
+def _user_name_ex(form: int) -> str:
     if sys.platform != "win32":
         return ""
     try:
@@ -23,8 +38,8 @@ def _display_name() -> str:
         get.restype = wintypes.BOOLEAN
         size = wintypes.ULONG(256)
         buffer = ctypes.create_unicode_buffer(size.value)
-        if not get(_NAME_DISPLAY, buffer, ctypes.byref(size)):
-            return ""  # a local account with no full name, say
+        if not get(form, buffer, ctypes.byref(size)):
+            return ""
         return buffer.value.strip()
     except Exception:
         return ""
