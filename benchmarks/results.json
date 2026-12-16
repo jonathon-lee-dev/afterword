@@ -27347,6 +27347,50 @@
     "cpu_load_percent_at_start": 91
    },
    "notes": []
+  },
+  {
+   "id": "2026-12-16-window-freezes-second-round-scripts-ui-speed.py-branch-ui-speed-2-settings-builds-pages-when-first-shown-summary-cards-kept-transcript-sizes-its-own-fixed-columns-look-switch-defers-a-hidden-transcript-device-scan-off-the-window-s-thread-plus-record-live-notes-and-pop-ups",
+   "when": "2026-12-16T06:32:51+00:00",
+   "kind": "other",
+   "name": "Window freezes, second round (scripts/ui_speed.py, branch ui-speed-2): Settings builds pages when first shown, Summary cards kept, transcript sizes its own fixed columns, look switch defers a hidden transcript, device scan off the window's thread; plus Record, live notes and pop-ups",
+   "solution": null,
+   "recording": null,
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "b2f02b2 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": null,
+   "results": {
+    "settings_open_ms_before": 361,
+    "settings_open_ms_after": 111,
+    "summary_tab_median_ms_before": 71,
+    "summary_tab_median_ms_after": 37,
+    "new_recording_page_ms_before": 100,
+    "new_recording_page_ms_after": 24,
+    "resize_big_open_ms_after": 45,
+    "focus_on_ms_after": 32,
+    "look_switch_ms": 416,
+    "look_switch_big_open_ms": 578,
+    "press_record_ms": 38,
+    "press_stop_ms": 19,
+    "live_notes_update_ms": 15,
+    "live_notes_update_worst_ms": 23,
+    "meeting_menu_ms": 38,
+    "dates_popup_ms": 26,
+    "process_question_ms": 36,
+    "clock_note_ms": 14,
+    "back_to_recording_ms": 120,
+    "cpu_load_percent_at_start": 59
+   },
+   "notes": []
   }
  ]
 }

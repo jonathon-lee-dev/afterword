@@ -17,11 +17,12 @@ so the first words do not wait about five seconds for the live notes' model to l
 """
 
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QFont, QTextCursor
 from PySide6.QtWidgets import (
     QBoxLayout,
@@ -260,6 +261,12 @@ class _CalendarWorker(QThread):
             self.done.emit(CalendarError(f"The calendar could not be read ({type(error).__name__})."))
 
 
+class _ScanRelay(QObject):
+    """Brings the devices found by a scan in the background (RecordView._scan_devices) to the window's thread."""
+
+    found = Signal(object)  # (microphones, outputs)
+
+
 class RecordView(QWidget):
     recording_started = Signal(str)  # meeting folder
     recorded = Signal(str)  # meeting folder, once Stop is pressed and meeting.json is written
@@ -279,6 +286,9 @@ class RecordView(QWidget):
         self._me: str | None = None  # the signed-in Microsoft 365 account
         self._started_at: str | None = None
         self._check_worker: _MicCheckWorker | None = None
+        self._scan: threading.Thread | None = None  # reading the devices in the background (_scan_devices)
+        self._scan_relay = _ScanRelay(self)
+        self._scan_relay.found.connect(self._scanned)
         self._warning: str | None = None
         self._calendar_note = ""  # what the calendar look-up found, kept in the status while recording
         self._silence_reported = False
@@ -509,7 +519,13 @@ class RecordView(QWidget):
     def refresh_devices(self, rescan: bool = False) -> None:
         """List the devices again. `rescan`: read the microphones afresh too, so one plugged in since the app
         started is there (and is chosen, when it is now the Windows default)."""
-        if rescan and not self.is_recording:
+        self.wait_for_scan()
+        self._show_devices(*self._read_devices(rescan and not self.is_recording))
+
+    @staticmethod
+    def _read_devices(rescan: bool) -> tuple[list[Device], list[Device]]:
+        """The microphones and the outputs whose sound can be recorded, read from the sound system."""
+        if rescan:
             rescan_microphones()
         try:
             microphones = input_devices()
@@ -519,6 +535,37 @@ class RecordView(QWidget):
             outputs = system_capture.output_devices() if system_capture else []
         except Exception:
             outputs = []
+        return microphones, outputs
+
+    def _scan_devices(self) -> None:
+        """Read the devices again in the background, as the page is shown: asking Windows takes a tenth of a
+        second, which every visit to the page waited for. The lists are filled in once it answers."""
+        if self._scan is not None and self._scan.is_alive():
+            return
+        relay = self._scan_relay
+
+        def scan():
+            found = RecordView._read_devices(True)
+            try:
+                relay.found.emit(found)
+            except RuntimeError:  # the page went while Windows answered
+                pass
+
+        self._scan = threading.Thread(target=scan, name="device scan", daemon=True)
+        self._scan.start()
+
+    def _scanned(self, found) -> None:
+        if not self.is_recording:
+            self._show_devices(*found)
+
+    def wait_for_scan(self) -> None:
+        """Let a scan in the background finish first: it restarts the sound system, which must not happen
+        as a microphone is opened or listed."""
+        if self._scan is not None:
+            self._scan.join()
+            self._scan = None
+
+    def _show_devices(self, microphones: list[Device], outputs: list[Device]) -> None:
         self._fill(self._mic, microphones, self._mic_choice())
         self._fill(self._output, outputs, self._db.get_setting(OUTPUT_CHOICE))
         self._output.setEnabled(bool(outputs) and not self.is_recording)
@@ -547,7 +594,7 @@ class RecordView(QWidget):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         if not self.is_recording:
-            self.refresh_devices(rescan=True)  # a headset may have been plugged in since
+            self._scan_devices()  # a headset may have been plugged in since
             self.prepare_live()  # Record may be next
 
     # A live worker standing by
@@ -587,6 +634,7 @@ class RecordView(QWidget):
     # Microphone check
 
     def _check_microphone(self) -> None:
+        self.wait_for_scan()
         self._check_button.setEnabled(False)
         self._check_result.setText(f"Listening for {CHECK_SECONDS:.0f} seconds. Talk as you would in the meeting…")
         self._check_worker = _MicCheckWorker(self._mic.currentData(), self)

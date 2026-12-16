@@ -2713,6 +2713,31 @@ scripts/summary_check.py --make --plant on the hour test meeting and on copies o
 - look switch no transcript ms: 388
 - cpu load percent at start: 91
 
+### Window freezes, second round (scripts/ui_speed.py, branch ui-speed-2): Settings builds pages when first shown, Summary cards kept, transcript sizes its own fixed columns, look switch defers a hidden transcript, device scan off the window's thread; plus Record, live notes and pop-ups
+
+`2026-12-16-window-freezes-second-round-scripts-ui-speed.py-branch-ui-speed-2-settings-builds-pages-when-first-shown-summary-cards-kept-transcript-sizes-its-own-fixed-columns-look-switch-defers-a-hidden-transcript-device-scan-off-the-window-s-thread-plus-record-live-notes-and-pop-ups` · 2026-12-16
+
+- settings open ms before: 361
+- settings open ms after: 111
+- summary tab median ms before: 71
+- summary tab median ms after: 37
+- new recording page ms before: 100
+- new recording page ms after: 24
+- resize big open ms after: 45
+- focus on ms after: 32
+- look switch ms: 416
+- look switch big open ms: 578
+- press record ms: 38
+- press stop ms: 19
+- live notes update ms: 15
+- live notes update worst ms: 23
+- meeting menu ms: 38
+- dates popup ms: 26
+- process question ms: 36
+- clock note ms: 14
+- back to recording ms: 120
+- cpu load percent at start: 59
+
 ## Notes on runs
 
 - `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).
