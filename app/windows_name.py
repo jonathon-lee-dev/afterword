@@ -23,7 +23,19 @@ def windows_email() -> str:
 
 
 def _display_name() -> str:
+    if sys.platform != "win32":
+        return _account_full_name()
     return _user_name_ex(_NAME_DISPLAY)  # "" for a local account with no full name, say
+
+
+def _account_full_name() -> str:
+    """Mac and Linux: the account's full name, the first part of its GECOS field ("Alex Chen,,,")."""
+    try:
+        import pwd
+
+        return pwd.getpwnam(getpass.getuser()).pw_gecos.split(",", 1)[0].strip()
+    except Exception:
+        return ""
 
 
 def _user_name_ex(form: int) -> str:

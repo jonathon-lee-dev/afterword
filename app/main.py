@@ -60,8 +60,11 @@ def update_in_the_way(root: Path = REPO_ROOT, log: Path | None = None) -> str | 
 
 def start_again() -> None:
     """Start Afterword again as it was started, in a process of its own, with the files as they are now."""
-    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
-    subprocess.Popen([sys.executable, *sys.orig_argv[1:]], cwd=str(REPO_ROOT), creationflags=flags, close_fds=True)
+    if sys.platform == "win32":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        subprocess.Popen([sys.executable, *sys.orig_argv[1:]], cwd=str(REPO_ROOT), creationflags=flags, close_fds=True)
+    else:  # a session of its own, so it outlives this one and the terminal that started it
+        subprocess.Popen([sys.executable, *sys.orig_argv[1:]], cwd=str(REPO_ROOT), start_new_session=True, close_fds=True)
 
 
 def use_own_icon(application: QApplication) -> None:

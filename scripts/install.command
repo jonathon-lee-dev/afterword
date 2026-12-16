@@ -38,7 +38,11 @@ uv sync --frozen --no-dev || fail
 
 echo
 echo " Step 3 of 3: downloading the speech model..."
-.venv/bin/python scripts/setup_models.py || fail
+PYTHONUTF8=1 .venv/bin/python scripts/setup_models.py || fail
+
+# Start Afterword in the menu bar at every login, from the next one on. Only the first setup
+# switches it on; once it is off in Settings, it stays off. Not worth failing over.
+PYTHONUTF8=1 .venv/bin/python -X utf8 -m app.autostart >/dev/null 2>&1
 
 echo
 echo " Setup is finished. Double-click \"Start Afterword\" in the Afterword folder."
