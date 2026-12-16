@@ -494,6 +494,11 @@ class SettingsDialog(QDialog):
             ),
             self._note("The summary prompt: what the AI is asked to do, after it reads the transcript."),
             self._prompt,
+            self._note(
+                "Until you write your own prompt, the app picks the layout to suit the meeting: draft minutes for a "
+                "board or committee meeting (motions, who moved them, the outcome), a two-person layout when two "
+                "people talked, and the prompt above for everything else. Your own prompt is used for every meeting."
+            ),
         )
         self._service.currentIndexChanged.connect(self._service_changed)
         self._show_service()
