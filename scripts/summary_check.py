@@ -10,7 +10,9 @@ The app's own database is only read (from a copy).
 For each meeting folder (a processed one: transcript.json and meeting.json):
 
 1. The summary is the one saved in the folder (summary.json), or with --make a fresh one, written now
-   with the app's prompt (or --prompt-file's, to try another prompt). Nothing is saved in the folder.
+   with the prompt the app would use for that meeting: the user's own, or the app's layout for its kind
+   of meeting, asking for every decision and task when it is long (--long-from changes how long). Or
+   --prompt-file's, to try another prompt. Nothing is saved in the folder.
 2. The summary is cut into numbered statements: each bullet point, and each sentence of a paragraph.
 3. A second request, the check, gives the service the transcript and the numbered statements and asks,
    for each: is it supported by the transcript, does it get a detail wrong (who, what, when, how much,
@@ -43,6 +45,9 @@ from app.store.transcript import MeetingTranscript  # noqa: E402
 
 SUPPORTED, WRONG_DETAIL, NOT_THERE = "supported", "wrong detail", "not in transcript"
 DECISIONS, ACTIONS = "decisions", "action items"
+# The headings that hold decisions and tasks in each of the app's layouts (app/summary.py).
+DECISION_HEADINGS = {"decisions", "motions and decisions", "agreed"}
+ACTION_HEADINGS = {"action items", "actions"}
 
 INSTRUCTIONS = """\
 You are checking a summary of a meeting against the transcript it was written from. The transcript was \
@@ -116,16 +121,17 @@ PLANTS = {
     ],
 }
 
-_HEADING = re.compile(r"^#{1,6}\s+(.*\S)\s*$")
+_HEADING = re.compile(r"^(#{1,6})\s+(.*\S)\s*$")
 _BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+(.*\S)\s*$")
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'(\[])")
 
 
 def statements(text: str) -> list[dict]:
     """The summary cut into statements: {"section", "text"}. A bullet point is one statement, with the
-    lines that continue it; a paragraph is one for each sentence. Headings and notes in *( )* are left out."""
+    lines that continue it; a paragraph is one for each sentence. Headings and notes in *( )* are left out.
+    A smaller heading inside a section (### Finance under ## Action items) keeps the section's name."""
     found: list[dict] = []
-    section, bullet = "", None
+    section, level, bullet = "", 0, None
     for line in text.splitlines():
         stripped = line.strip()
         if not stripped:
@@ -133,7 +139,9 @@ def statements(text: str) -> list[dict]:
             continue
         heading = _HEADING.match(stripped)
         if heading:
-            section, bullet = heading.group(1).strip().lower(), None
+            bullet = None
+            if not section or len(heading.group(1)) <= level:
+                section, level = heading.group(2).strip().lower(), len(heading.group(1))
             continue
         if stripped.startswith("*(") and stripped.endswith(")*"):
             continue  # the app's own note that the summary was cut off
@@ -149,12 +157,19 @@ def statements(text: str) -> list[dict]:
     return found
 
 
+def kind_of(section: str) -> str | None:
+    """DECISIONS or ACTIONS for a heading that holds them, in any of the app's layouts; else None."""
+    return DECISIONS if section in DECISION_HEADINGS else ACTIONS if section in ACTION_HEADINGS else None
+
+
 def with_plants(found: list[dict], name: str) -> list[dict]:
-    """The statements with the made-up ones added, each after the last statement of its section (or at
-    the end when the summary has no such section). A plant carries "planted": True."""
+    """The statements with the made-up ones added, each after the last statement of the section holding
+    its kind (or at the end, under the kind's own name, when the summary has no such section). A plant
+    carries "planted": True."""
     out = list(found)
-    for section, texts in PLANTS.items():
-        last = max((index for index, item in enumerate(out) if item["section"] == section), default=len(out) - 1)
+    for kind, texts in PLANTS.items():
+        places = [index for index, item in enumerate(out) if kind_of(item["section"]) == kind]
+        last, section = (places[-1], out[places[-1]]["section"]) if places else (len(out) - 1, kind)
         for offset, text in enumerate(texts, start=1):
             out.insert(last + offset, {"section": section, "text": text.format(name=name), "planted": True})
     return out
@@ -184,7 +199,7 @@ def counts(found: list[dict], answer: dict) -> dict:
                      "evidence": verdict.get("evidence", "")})
     own = [row for row in rows if not row.get("planted")]
     planted = [row for row in rows if row.get("planted")]
-    key = [row for row in own if row["section"] in (DECISIONS, ACTIONS)]
+    key = [row for row in own if kind_of(row["section"])]
     left_out = [item for item in answer.get("left_out", []) if isinstance(item, dict)]
     return {
         "statements": len(own),
@@ -220,16 +235,24 @@ def check(transcript_text: str, summary_text: str, chosen: ai.Choice, plant_name
     return counts(found, answer)
 
 
-def settings(data_dir: Path) -> tuple[ai.Choice, str]:
-    """The service chosen in the app and the app's summary prompt, read from a copy of its database."""
+def settings(data_dir: Path) -> tuple[ai.Choice, str | None]:
+    """The service chosen in the app, and the user's own summary prompt if they have one (else None, for the
+    app's prompt for each meeting), read from a copy of its database."""
     with tempfile.TemporaryDirectory(prefix="afterword-check-") as scratch:
         copy = Path(scratch) / DB_FILE
         shutil.copy2(data_dir / DB_FILE, copy)
         db = Database(copy)
         try:
-            return ai.choice(db, data_dir), summary.prompt(db)
+            return ai.choice(db, data_dir), (summary.prompt(db) if summary.has_own_prompt(db) else None)
         finally:
             db.close()
+
+
+def prompt_for(transcript: MeetingTranscript, own: str | None, long_from: float) -> tuple[str, str]:
+    """The prompt a summary of this meeting is written with, and the kind of meeting ("" for the user's or
+    --prompt-file's own prompt): as the app chooses it (summary.prompt_for), with `long_from` minutes in place
+    of summary.LONG_MEETING_MINUTES."""
+    return (own, "") if own is not None else summary.app_prompt(transcript, long_from)
 
 
 TOTALLED = (
@@ -243,6 +266,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("meetings", type=Path, nargs="+", help="processed meeting folders")
     parser.add_argument("--make", action="store_true", help="write a fresh summary now instead of using the saved one")
     parser.add_argument("--prompt-file", type=Path, help="with --make: a summary prompt to try in place of the app's")
+    parser.add_argument(
+        "--long-from", type=float, default=summary.LONG_MEETING_MINUTES, metavar="MINUTES",
+        help="with --make and the app's prompts: ask for every decision and task from this many minutes "
+        f"(the app: {summary.LONG_MEETING_MINUTES}; 0 for every meeting, 9999 for none)",
+    )
     parser.add_argument("--runs", type=int, default=1, help="with --make: how many summaries to write and check for each meeting")
     parser.add_argument("--plant", action="store_true", help="add made-up statements, to see whether the check catches them")
     parser.add_argument("--data", type=Path, default=None, help="the app's data folder (its settings and key); this computer's by default")
@@ -252,9 +280,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     data_dir = args.data or app_data_dir()
-    chosen, prompt_text = settings(data_dir)
+    chosen, own = settings(data_dir)
     if args.prompt_file:
-        prompt_text = args.prompt_file.read_text(encoding="utf-8")
+        own = args.prompt_file.read_text(encoding="utf-8")
     used = {"requests": 0, "input_tokens": 0, "output_tokens": 0}
 
     def spent(usage) -> None:
@@ -266,6 +294,8 @@ def main(argv: list[str] | None = None) -> int:
     for folder in args.meetings:
         transcript = MeetingTranscript(folder)
         text = summary.transcript_text(transcript)
+        prompt_text, kind = prompt_for(transcript, own, args.long_from)
+        every_item = own is None and summary.minutes_long(transcript) >= args.long_from
         saved = None if args.make else summary.saved(folder)
         if saved is None and not args.make:
             print(f"{folder.name}: no saved summary (give --make to write one now)")
@@ -277,9 +307,11 @@ def main(argv: list[str] | None = None) -> int:
             except (ai.AIError, summary.SummaryError) as error:
                 print(f"{folder.name}: {error}")
                 continue
-            runs.append({"meeting": folder.name, "run": run + 1, "summary": summary_text, **result})
+            layout = (kind or "own prompt") + (", every item asked for" if every_item else "") if args.make else "saved"
+            runs.append({"meeting": folder.name, "run": run + 1, "prompt": layout, "words": len(summary_text.split()),
+                         "summary": summary_text, **result})
             print(
-                f"{folder.name} (run {run + 1}): {result['statements']} statements, {result['not_in_transcript']} not in the "
+                f"{folder.name} (run {run + 1}, {layout}, {len(summary_text.split())} words): {result['statements']} statements, {result['not_in_transcript']} not in the "
                 f"transcript, {result['wrong_detail']} with a wrong detail; of {result['decisions_and_actions']} decisions and "
                 f"action items, {result['decisions_and_actions_not_in_transcript']} not in the transcript and "
                 f"{result['decisions_and_actions_wrong_detail']} wrong; {result['left_out']} left out"
@@ -289,11 +321,12 @@ def main(argv: list[str] | None = None) -> int:
     results = {
         "service": chosen.service,
         "model": chosen.model,
-        "own_prompt": prompt_text.strip() != summary.DEFAULT_PROMPT.strip(),
+        "own_prompt": own is not None,
+        "every_item_from_minutes": None if own is not None else args.long_from,
         "summaries": len(runs),
         **total,
         "tokens": used,
-        "meetings": [{key: run[key] for key in ("meeting", "run", *TOTALLED)} for run in runs],
+        "meetings": [{key: run[key] for key in ("meeting", "run", "prompt", "words", *TOTALLED)} for run in runs],
     }
     if runs:
         print(

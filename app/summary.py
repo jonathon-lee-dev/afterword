@@ -13,7 +13,8 @@ Only the transcript's text is sent: the heading (date, length, who spoke), the m
 subject and attendees if known, and the lines. Recordings and voiceprints never leave the
 computer. The prompt is the user's to change; until they do, the app picks one of its own to suit
 the meeting (meeting_kind): draft minutes for a formal meeting of a board or committee, a
-two-person layout for a one-to-one, and DEFAULT_PROMPT for everything else. Reset puts that back.
+two-person layout for a one-to-one, and DEFAULT_PROMPT for everything else. For a meeting of 45
+minutes or more it adds a request to leave no decision or task out (EVERY_ITEM). Reset puts that back.
 
 Nothing here touches the database or Qt, so the request can run on a background thread:
 callers read the settings first and pass in what is needed.
@@ -143,6 +144,23 @@ Items deferred, questions left unresolved, and the date of the next meeting if o
 Keep it concise and factual: record what was reported and decided, not every remark. \
 {_ONLY_THE_TRANSCRIPT} This is a draft for the minute-taker to check, not the official record."""
 
+# A long meeting's summary is asked for every decision and task. With the prompts above alone, summaries of
+# the hour-long test meeting left out 8-11 of them each time, and of its first 15-45 minutes 1-4 (benchmarks,
+# 16 Dec 2026). Asking for all of them brought the hour down to 1-3 and 45 minutes from 3 to 1-2, but did
+# nothing at 30 minutes, and made the summaries 20-45% longer: so it is asked of meetings of 45 minutes or more.
+LONG_MEETING_MINUTES = 45
+# Each layout's headings for decisions and for tasks, which the request for all of them names.
+_DECISIONS_AND_TASKS = {
+    GENERAL: ("Decisions", "Action items"),
+    FORMAL: ("Motions and decisions", "Action items"),
+    ONE_TO_ONE: ("Agreed", "Actions"),
+}
+EVERY_ITEM = """\
+This was a long meeting, and in a long meeting small decisions and tasks are easily missed. Under \
+"{decisions}" and "{tasks}", go through the transcript from start to finish and leave none out, however \
+small: a proposal the others agreed to ("agreed", "that works", "that stays the same") is a decision, and \
+"I'll tell them", "I'll pass that on" and "please thank her for me" are tasks."""
+
 # How a summary made with one of the app's own prompts is described where it is shown.
 LAID_OUT = {ONE_TO_ONE: "laid out for a conversation between two people", FORMAL: "laid out as draft minutes"}
 
@@ -235,9 +253,24 @@ def prompt_for(db, transcript) -> tuple[str, str]:
     """The prompt to send for this meeting, and the kind of meeting it is for: the user's own prompt for
     every meeting (kind ""), or else the app's prompt for the kind of meeting this is."""
     if has_own_prompt(db):
-        return prompt(db), ""
+        return prompt(db), ""  # the user's own, word for word, however long the meeting
+    return app_prompt(transcript)
+
+
+def minutes_long(transcript) -> float:
+    """How long the meeting ran, in minutes, as far as its lines show."""
+    return max((float(turn.get("end") or 0.0) for turn in transcript.turns), default=0.0) / 60
+
+
+def app_prompt(transcript, long_from: float = LONG_MEETING_MINUTES) -> tuple[str, str]:
+    """The app's own prompt for this meeting, and the kind of meeting it is for: the layout for its kind
+    (meeting_kind), asking for every decision and task when it ran `long_from` minutes or more."""
     kind = meeting_kind(transcript)
-    return {ONE_TO_ONE: ONE_TO_ONE_PROMPT, FORMAL: FORMAL_PROMPT}.get(kind, DEFAULT_PROMPT), kind
+    text = {ONE_TO_ONE: ONE_TO_ONE_PROMPT, FORMAL: FORMAL_PROMPT}.get(kind, DEFAULT_PROMPT)
+    if minutes_long(transcript) >= long_from:
+        decisions, tasks = _DECISIONS_AND_TASKS[kind]
+        text += "\n\n" + EVERY_ITEM.format(decisions=decisions, tasks=tasks)
+    return text, kind
 
 
 def how_made(summary: "Summary") -> str:
