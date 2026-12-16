@@ -2540,6 +2540,23 @@ Everything limited to 4 logical processors. A stand-in call at normal priority: 
 - Note: NOT CONCLUSIVE: other sessions' test suites were using about 10 of the 12 logical processors, including the 4 used here, so the rounds are mixed with their load. Read only the direction: more late ticks with the worker (24 -> 197), the busy programs got as much done with it (4796 vs 4834), and a starved worker wrote no notes rather than slowing the call. Run again on a quiet PC.
 - Note: Run again on a quiet PC: see the quiet-PC entry of the same day.
 
+### Live notes first words, worker started at Record against one standing by
+
+`2026-12-16-live-notes-first-words-worker-started-at-record-against-one-standing-by` · 2026-12-16 · 02-board-room (mic track, first 45 s, played in real time)
+
+time_first_words.py (scratch): LiveFeed on the real models, board-room mode; cold starts the worker at Record, warm takes over a live_feed.Standby that had reported standing by and waited 2 s more; first-word time is when live/draft.json first held words, minus the first word's start in the recording
+
+- warm shown after record s: [2.91, 2.91, 2.91]
+- warm after said s: [1.23, 1.23, 1.23]
+- cold after said s: [5.34, 6.73, 8.23]
+- standby working set gb: 0.73
+- standby ready after s: [3.81, 7.01, 5.83, 6.14]
+- first word said at s: 1.68
+- standby private gb: 1.05
+- cold shown after record s: [7.02, 8.41, 9.91]
+- Note: Three runs each, build PC, under load from other sessions. The streaming model needs sherpa-onnx, which the shared dev venv lacked: it was put on PYTHONPATH from a scratch folder; without it both fall back to the quick draft (13-20 s).
+- Note: Standby memory measured once, 5 s after it reported standing by: process tree working set and private bytes.
+
 ### Summary check, draft-minutes layout on the board-room test meetings
 
 `2026-12-16-summary-check-draft-minutes-layout-on-the-board-room-test-meetings` · 2026-12-16 · 02-board-room, 03-board-room-hour

@@ -156,6 +156,12 @@ def probe() -> bool:
     return mic_in_use() and teams_running() and in_meeting(True, window_titles())
 
 
+def about_to_join() -> bool:
+    """One reading: is Teams showing its pre-join screen, holding the microphone? A meeting is likely to
+    start within seconds, and the live worker is started ahead of it (record_view.prepare_live)."""
+    return mic_in_use() and teams_running() and any(is_prejoin(title) for title in window_titles())
+
+
 class MeetingDetector:
     """Turns a run of readings into "started" and "ended", ignoring blips.
 
