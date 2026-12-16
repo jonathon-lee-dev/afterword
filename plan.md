@@ -54,7 +54,7 @@ No engine produces a verbatim, correctly attributed record of a five-person room
    - Low-confidence words, from the speech engine's token probabilities.
    - Crosstalk: turns that overlap another speaker in the diarizer's full (non-exclusive) output.
    - Speaker-doubt turns from lever 3.
-5. **Vocabulary.** Attendee names plus a user-maintained list of project names and acronyms. Whisper accepts this as a prompt. Parakeet does not, so there it becomes a corrections list applied after transcription ("always write X as Y").
+5. **Vocabulary.** Attendee names plus a user-maintained list of project names and acronyms. Whisper accepts this as a prompt. Parakeet does not, so there it becomes a corrections list applied after transcription ("always write X as Y"). Since 16 Dec 2026 the app also learns from corrections (`app/learned_words.py`): a word a person changes in a line, or one the AI word check corrects and nobody puts back, is remembered and told to the word check of later meetings, and a spelling corrected the same way in several meetings is added to the list by itself, with a message saying so. The bar for that, and what is never learned (numbers, dates, "not", a word such as "will" that is also just a word), is in that module's description; Settings has the switch. `scripts/score_word_check.py` scores the word check by planting known misspellings in a test meeting.
 6. **Engine choice.** Smaller effect than the items above; see 3.4.
 7. **Second opinion (after MVP unless time allows).** Since processing time is spendable, run both speech engines and highlight the passages where they disagree.
 

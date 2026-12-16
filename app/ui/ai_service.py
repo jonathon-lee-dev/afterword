@@ -34,7 +34,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from app import ai, ai_usage, corrections, summary
+from app import ai, ai_usage, corrections, learned_words, summary
 from app.store.paths import TRANSCRIPT_JSON
 from app.store.transcript import MeetingTranscript
 
@@ -62,6 +62,7 @@ class AIService(QObject):
         self._running: dict[str, tuple[str, str]] = {}  # the job running of each kind, by kind
         self._chosen: dict[str, ai.Choice] = {}  # the service each running job asked, by kind
         self._own_prompt = False  # whether the running summary uses the user's own prompt
+        self._kind = ""  # and, when it does not, which kind of meeting the app's prompt is for (summary.meeting_kind)
         self._shut = False
         self.errors: dict[tuple[str, str], str] = {}  # the last failure, by (kind, folder), shown when it is next looked at
         self.client = None  # tests put a stand-in for the SDK client here
@@ -242,12 +243,15 @@ class AIService(QObject):
             owner = self._db.owner()
             vocabulary, owner_name = self._db.vocabulary(), owner.name if owner else None
             people = [person.name for person in self._db.people()]
+            learned = learned_words.told(self._db)  # what earlier meetings' corrections taught
             sent = [turn["text"] for turn in transcript.turns]  # to check the lines still match when the answer comes
             work = lambda: corrections.check(
-                transcript, vocabulary, owner_name, chosen, self.client, spent=spent, people=people
+                transcript, vocabulary, owner_name, chosen, self.client, spent=spent, people=people, learned=learned
             )
         else:
-            text, prompt = summary.transcript_text(transcript), summary.prompt(self._db)
+            text = summary.transcript_text(transcript)
+            # The user's own prompt, or the app's prompt for this kind of meeting (minutes, a one-to-one, or general).
+            prompt, self._kind = summary.prompt_for(self._db, transcript)
             self._own_prompt = summary.has_own_prompt(self._db)
             sent = text
             shown = [0.0]  # time.monotonic() when the draft was last passed on
@@ -311,9 +315,13 @@ class AIService(QObject):
             else:
                 _pending_file(WORDS, folder).unlink(missing_ok=True)
                 self.errors.pop((kind, folder), None)
-                self.finished.emit(kind, folder, True, f"{count} correction{'' if count == 1 else 's'} made.")
+                # What was corrected is remembered for later meetings; a spelling corrected often enough
+                # becomes a vocabulary rule, and the user is told.
+                rules = learned_words.rules_text(learned_words.note_check(self._db, Path(folder).name, transcript.turns))
+                made = f"{count} correction{'' if count == 1 else 's'} made."
+                self.finished.emit(kind, folder, True, f"{made} {rules}".strip())
         else:
-            summary.save(Path(folder), summary.new_summary(sent, answer, self._own_prompt, chosen.model))
+            summary.save(Path(folder), summary.new_summary(sent, answer, self._own_prompt, chosen.model, self._kind))
             self.errors.pop((kind, folder), None)
             self.finished.emit(kind, folder, True, "")
         if kind == WORDS and self._automatic_work_can_run():

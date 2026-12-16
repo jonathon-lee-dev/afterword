@@ -292,8 +292,7 @@ class MeetingPreview(QWidget):
         elif error:
             words, role = error, "warn"
         elif saved:
-            words = f"Summary written by {ai.model_name(saved.model)} on {made_when(saved.made_at)}"
-            words += ", with your own prompt." if saved.own_prompt else "."
+            words = f"Summary written by {ai.model_name(saved.model)} on {made_when(saved.made_at)}{summary.how_made(saved)}"
             role = "small"
             if self._transcript is not None and summary.is_stale(saved, summary.transcript_text(self._transcript)):
                 words += " The transcript has changed since. Summarise again to include the changes."

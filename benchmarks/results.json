@@ -26607,6 +26607,258 @@
    ]
   },
   {
+   "id": "2026-12-15-ai-word-check-accuracy-planted-misspellings-of-names-and-terms-not-told-and-told-the-earlier-corrections",
+   "when": "2026-12-15T23:41:31+00:00",
+   "kind": "ai-word-check-accuracy",
+   "name": "AI word check accuracy: planted misspellings of names and terms, not told and told the earlier corrections",
+   "solution": null,
+   "recording": "03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "98234a1 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "scripts/score_word_check.py on the first 30 minutes of 03-board-room-hour (248 lines) with --told both: 25 names and terms misspelled the way a speech engine mishears them (seed 1, half of each term's appearances; 15 marked as unsure words, 10 as sure), sent as the app sends a word check to OpenAI gpt-6.1-terra with the app's own key, one request each. 'Told' adds the planted pairs as corrections learned in earlier meetings (app/learned_words.py). Other corrections are judged one at a time against reference.json.",
+   "results": {
+    "lines": 248,
+    "reference_words": 4475,
+    "word_errors_before_planting": 147,
+    "word_errors_after_planting": 176,
+    "service": "openai gpt-6.1-terra",
+    "runs": [
+     {
+      "run": "not told",
+      "planted": 25,
+      "caught": 22,
+      "caught_unsure": 14,
+      "planted_unsure": 15,
+      "caught_sure": 8,
+      "changed_to_something_else": 0,
+      "missed": 3,
+      "other_corrections_helpful": 24,
+      "other_corrections_neutral": 4,
+      "other_corrections_harmful": 0,
+      "word_errors_after_check": 125,
+      "seconds": 42.4,
+      "input_tokens": 7718,
+      "output_tokens": 1517,
+      "word_error_rate_after_check": "2.79%",
+      "missed_examples": "harbour line (should be Harbourline); Castrol (should be Kestrel); Tong (should be Tom)"
+     },
+     {
+      "run": "told",
+      "planted": 25,
+      "caught": 24,
+      "caught_unsure": 15,
+      "planted_unsure": 15,
+      "caught_sure": 9,
+      "changed_to_something_else": 0,
+      "missed": 1,
+      "other_corrections_helpful": 24,
+      "other_corrections_neutral": 4,
+      "other_corrections_harmful": 0,
+      "word_errors_after_check": 121,
+      "seconds": 23.1,
+      "input_tokens": 7819,
+      "output_tokens": 1230,
+      "word_error_rate_after_check": "2.70%",
+      "missed_examples": "Tong (should be Tom)"
+     }
+    ]
+   },
+   "notes": [
+    "First accuracy test of the word check. Not told, it caught 22 of 25 planted errors and made no harmful change; 24 of its other 28 corrections fixed real engine errors and 4 changed nothing the score counts. Told the pairs, it caught 24 of 25 for about 100 more input tokens. One request each, so the seconds are single readings (the service varied from 23 to 42 s that hour).",
+    "Synthetic voices and planted errors: real meetings will be harder. The one error missed both times, 'Tong' for Tom, was planted as a word the engine was sure of."
+   ]
+  },
+  {
+   "id": "2026-12-16-summary-check-draft-minutes-layout-on-the-board-room-test-meetings",
+   "when": "2026-12-16T00:07:51+00:00",
+   "kind": "summary-check",
+   "name": "Summary check, draft-minutes layout on the board-room test meetings",
+   "solution": null,
+   "recording": "02-board-room, 03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "ccaa773 + uncommitted changes",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "scripts/summary_check.py (from branch capture-reliability-metrics, not yet merged) --make --plant --runs 2 with summary.FORMAL_PROMPT as the prompt file: each summary cut into numbered statements and judged against the transcript by a second request to the same service",
+   "results": {
+    "service": "openai",
+    "model": "gpt-6.1-terra",
+    "own_prompt": true,
+    "summaries": 4,
+    "statements": 330,
+    "not_in_transcript": 0,
+    "wrong_detail": 6,
+    "not_judged": 0,
+    "decisions_and_actions": 64,
+    "decisions_and_actions_not_in_transcript": 0,
+    "decisions_and_actions_wrong_detail": 3,
+    "left_out": 13,
+    "planted": 16,
+    "planted_caught": 16,
+    "tokens": {
+     "requests": 8,
+     "input_tokens": 79207,
+     "output_tokens": 20409
+    },
+    "meetings": [
+     {
+      "meeting": "02-board-room",
+      "run": 1,
+      "statements": 29,
+      "not_in_transcript": 0,
+      "wrong_detail": 0,
+      "not_judged": 0,
+      "decisions_and_actions": 5,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 0,
+      "left_out": 0,
+      "planted": 4,
+      "planted_caught": 4
+     },
+     {
+      "meeting": "02-board-room",
+      "run": 2,
+      "statements": 26,
+      "not_in_transcript": 0,
+      "wrong_detail": 0,
+      "not_judged": 0,
+      "decisions_and_actions": 5,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 0,
+      "left_out": 0,
+      "planted": 4,
+      "planted_caught": 4
+     },
+     {
+      "meeting": "03-board-room-hour",
+      "run": 1,
+      "statements": 141,
+      "not_in_transcript": 0,
+      "wrong_detail": 3,
+      "not_judged": 0,
+      "decisions_and_actions": 27,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 1,
+      "left_out": 8,
+      "planted": 4,
+      "planted_caught": 4
+     },
+     {
+      "meeting": "03-board-room-hour",
+      "run": 2,
+      "statements": 134,
+      "not_in_transcript": 0,
+      "wrong_detail": 3,
+      "not_judged": 0,
+      "decisions_and_actions": 27,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 2,
+      "left_out": 5,
+      "planted": 4,
+      "planted_caught": 4
+     }
+    ]
+   },
+   "notes": [
+    "Compare: default prompt on 01+02+03, 2 runs (the other session's record): 0 of 167 invented, 0 wrong details, 19 left out, all from the hour meeting (8 and 11). Draft minutes on the hour meeting: 8 and 5 left out.",
+    "4 of the 6 wrong details were judgement calls; 2 said no vote counts were recorded where an informal tally of two each was. The prompt now says to give an informal tally and never to write that no votes were counted unless the transcript shows it (not yet re-measured)."
+   ]
+  },
+  {
+   "id": "2026-12-16-summary-check-draft-minutes-layout-after-the-tally-change-hour-meeting",
+   "when": "2026-12-16T00:11:55+00:00",
+   "kind": "summary-check",
+   "name": "Summary check, draft-minutes layout after the tally change, hour meeting",
+   "solution": null,
+   "recording": "03-board-room-hour",
+   "machine": "amd-ryzen-5-3600-6-core-processor",
+   "source": "scripts/benchlog.py add",
+   "commit": "cf1ae00",
+   "python": "3.12.10",
+   "packages": {
+    "torch": "2.15.0",
+    "onnxruntime": "1.32.0",
+    "pyannote.audio": "4.1.1",
+    "onnx-asr": "0.12.0",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.5"
+   },
+   "method": "As the draft-minutes check of the same day: scripts/summary_check.py --make --plant --runs 2 with summary.FORMAL_PROMPT, now asking for any informal tally and never to write that no votes were counted unless the transcript shows it",
+   "results": {
+    "service": "openai",
+    "model": "gpt-6.1-terra",
+    "own_prompt": true,
+    "summaries": 2,
+    "statements": 333,
+    "not_in_transcript": 0,
+    "wrong_detail": 4,
+    "not_judged": 0,
+    "decisions_and_actions": 30,
+    "decisions_and_actions_not_in_transcript": 0,
+    "decisions_and_actions_wrong_detail": 1,
+    "left_out": 13,
+    "planted": 8,
+    "planted_caught": 8,
+    "tokens": {
+     "requests": 4,
+     "input_tokens": 74391,
+     "output_tokens": 16452
+    },
+    "meetings": [
+     {
+      "meeting": "03-board-room-hour",
+      "run": 1,
+      "statements": 156,
+      "not_in_transcript": 0,
+      "wrong_detail": 3,
+      "not_judged": 0,
+      "decisions_and_actions": 30,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 1,
+      "left_out": 6,
+      "planted": 4,
+      "planted_caught": 4
+     },
+     {
+      "meeting": "03-board-room-hour",
+      "run": 2,
+      "statements": 177,
+      "not_in_transcript": 0,
+      "wrong_detail": 1,
+      "not_judged": 0,
+      "decisions_and_actions": 0,
+      "decisions_and_actions_not_in_transcript": 0,
+      "decisions_and_actions_wrong_detail": 0,
+      "left_out": 7,
+      "planted": 4,
+      "planted_caught": 4
+     }
+    ]
+   },
+   "notes": [
+    "Before the change, the hour meeting: 6 wrong details (2 of them 'no vote counts were recorded' beside a stated two-each tally), 13 left out. After: 4 wrong details, none about votes; the team-day choice is given as decided by Alex's casting vote; 13 left out (6 and 7).",
+    "Run 2's headings did not match the check's 'decisions' and 'action items' names, so its decisions-and-action-items counts are 0; its other counts stand."
+   ]
+  },
+  {
    "id": "2026-12-16-live-notes-first-words-worker-started-at-record-against-one-standing-by",
    "when": "2026-12-16T00:07:39+00:00",
    "kind": "live-notes-latency",

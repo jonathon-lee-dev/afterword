@@ -255,8 +255,7 @@ class SummaryDialog(QDialog):
         elif error:
             self._say(error, "warn")
         elif saved:
-            text = f"Written by {ai.model_name(saved.model)} on {made_when(saved.made_at)}"
-            text += ", with your own prompt." if saved.own_prompt else "."
+            text = f"Written by {ai.model_name(saved.model)} on {made_when(saved.made_at)}{summary.how_made(saved)}"
             if summary.is_stale(saved, summary.transcript_text(self._transcript)):
                 self._say(f"{text} The transcript has changed since. Summarise again to include the changes.", "warn")
             elif self._transcript.has_word_suggestions():
