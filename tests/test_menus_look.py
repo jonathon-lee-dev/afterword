@@ -108,6 +108,26 @@ def test_a_click_in_a_popups_shadow_closes_it(look):
     box.close()
 
 
+def test_a_click_on_an_open_drop_downs_box_closes_it_without_opening_it_again(look):
+    # Qt closes the list and, as the click is on the box it opened from, marks the click not to be passed
+    # on; were the click passed on, the box would open its list again at once, a glitchy flicker.
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+
+    box = theme.DropDown()
+    box.addItems(["Standard", "Fast"])
+    box.resize(300, 34)
+    box.show()
+    for x in (box.width() - 12, box.width() // 2):  # the arrow, and the middle of the box
+        box.showPopup()
+        window = box.view().window()
+        point = window.mapFromGlobal(box.mapToGlobal(QPoint(x, box.height() // 2)))
+        QTest.mousePress(window.windowHandle(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
+        assert not window.isVisible()
+        assert window.testAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)
+    box.close()
+
+
 def test_a_text_browser_has_the_same_rounded_box_as_a_text_box(look):
     # The live notes, the draft and the summary: a text box's edge with a round corner, as Windows 11
     # draws it (faint, a darker line along the bottom), not Fusion's square sunken frame.

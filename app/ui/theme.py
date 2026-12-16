@@ -560,10 +560,17 @@ class _PopupShadow(QObject):
             _paint_shadow(watched)
         elif kind == QEvent.Type.Show:
             self._place(watched)
-        elif kind == QEvent.Type.MouseButtonPress and not _panel(watched).contains(event.position().toPoint()):
+        elif kind == QEvent.Type.MouseButtonPress and self._in_shadow(watched, event.position().toPoint()):
             watched.close()
             return True
         return False
+
+    @staticmethod
+    def _in_shadow(window: QWidget, point: QPoint) -> bool:
+        """A click in the window but outside its panel. A click outside the window is left to Qt, which
+        closes the popup without passing the click on when it lands on the drop-down's own box (or the
+        button a menu opened from): a click on an open drop-down closes it, not closes and reopens it."""
+        return window.rect().contains(point) and not _panel(window).contains(point)
 
     @staticmethod
     def _place(window: QWidget) -> None:
