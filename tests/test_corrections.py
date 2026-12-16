@@ -67,7 +67,7 @@ def test_the_request_marks_unsure_words_and_gives_the_names_and_vocabulary(tmp_p
     assert "Speakers named so far: Alex" in text
     assert "Vocabulary (names and terms spelled this way): Harbourline" in text
     assert "2. Speaker 1: Yes, ⟨Pria⟩ will send the figures by Friday." in text
-    assert text.index("<transcript>") < text.index("Suggest a correction only")  # the transcript first, then the instructions
+    assert text.index("<transcript>") < text.index("Correct these two kinds")  # the transcript first, then the instructions
 
 
 # ---------------------------------------------------------------- the rules
@@ -150,6 +150,54 @@ def test_words_the_engine_was_sure_of_change_only_to_a_close_spelling_or_a_known
     assert len(corrections.valid(transcript, known_names, names)[0]) == 3
     kept = corrections.valid(transcript, known_names)
     assert [item["right"] for item in kept[0]] == ["Priya"]  # without them, only the attendee is known
+
+
+def _sure_line(tmp_path, text):
+    turns = [{"start": 0, "end": 9, "speaker": "S1", "track": "mic", "flags": [], "text": text,
+              "words": [{"w": w, "start": i, "end": i + 1, "conf": 0.95} for i, w in enumerate(text.split())]}]
+    return MeetingTranscript(make_meeting(tmp_path, turns=turns))
+
+
+def test_stutters_and_repeats_may_be_taken_out_even_where_the_engine_was_sure(tmp_path):
+    transcript = _sure_line(tmp_path, "So the the audio is tr converted, v which learning uh learning con contract.")
+    stutters = [
+        {"line": 1, "wrong": "the the", "right": "the", "reason": "repeat"},
+        {"line": 1, "wrong": "tr converted,", "right": "converted,", "reason": "broken off"},
+        {"line": 1, "wrong": "v which", "right": "which", "reason": "stray letter"},
+        {"line": 1, "wrong": "learning uh learning", "right": "learning", "reason": "repeat with a filler"},
+        {"line": 1, "wrong": "con contract.", "right": "contract.", "reason": "broken off"},
+    ]
+    kept = corrections.valid(transcript, stutters)
+    assert [item["right"] for item in kept[0]] == ["the", "converted,", "which", "learning", "contract."]
+    corrections.apply(transcript.turns[0], kept[0][0], transcript.low_confidence_below())
+    assert transcript.turns[0]["text"].startswith("So the audio is")
+
+
+def test_only_stutters_may_be_taken_out(tmp_path):
+    """A filler on its own, a short real word, or any other word stays: taking words out may not change what
+    was said."""
+    transcript = _sure_line(tmp_path, "We uh approved it in investments for forward planning, add additional staff.")
+    dropped = []
+    kept = corrections.valid(transcript, [
+        {"line": 1, "wrong": "We uh", "right": "We", "reason": "a filler on its own"},
+        {"line": 1, "wrong": "approved it", "right": "it", "reason": "a word taken out"},
+        {"line": 1, "wrong": "in investments", "right": "investments", "reason": "a short real word"},
+        {"line": 1, "wrong": "for forward", "right": "forward", "reason": "a short real word"},
+        {"line": 1, "wrong": "add additional", "right": "additional", "reason": "a short real word"},
+    ], dropped=dropped)
+    assert kept == {}
+    assert {item["why"] for item in dropped} == {"takes out words that are not a stutter"}
+
+
+def test_a_sure_word_may_change_its_first_letter_only_when_very_close_and_not_turned_around(tmp_path):
+    transcript = _sure_line(tmp_path, "If Bank features are illegal and we approve them.")
+    proposals_ = [
+        {"line": 1, "wrong": "If Bank", "right": "Fbank", "reason": "a misheard term"},
+        {"line": 1, "wrong": "illegal", "right": "legal", "reason": "turned around"},
+        {"line": 1, "wrong": "approve", "right": "disapprove", "reason": "turned around"},
+    ]
+    kept = corrections.valid(transcript, proposals_)
+    assert [item["right"] for item in kept[0]] == ["Fbank"]
 
 
 def test_each_proposal_thrown_out_is_told_with_the_rule_it_broke(tmp_path):
