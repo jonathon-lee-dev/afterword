@@ -52,6 +52,62 @@ def test_a_plain_drop_downs_list_is_see_through_like_the_apps_own(look):
     assert window.windowFlags() & Qt.WindowType.NoDropShadowWindowHint
 
 
+def test_popups_are_frameless_so_windows_leaves_their_corners_clear_not_black(look):
+    # Without FramelessWindowHint, Windows filled the corners outside the rounded panel with black.
+    box = QComboBox()
+    for window in (QMenu(), box.view().window()):
+        window.ensurePolished()
+        assert window.windowFlags() & Qt.WindowType.FramelessWindowHint
+
+
+def test_a_menu_has_a_soft_shadow_below_its_panel_and_clear_corners(look):
+    menu = QMenu()
+    menu.addAction("Open transcript")
+    menu.addAction("Delete meeting…")
+    menu.ensurePolished()
+    menu.adjustSize()
+    shot = menu.grab().toImage()
+    below = shot.pixelColor(shot.width() // 2, shot.height() - theme.SHADOW + 2)  # just under the panel
+    assert 0 < below.alpha() < 255
+    assert below.red() == below.green() == below.blue() == 0  # a shade of black, not a colour
+    assert shot.pixelColor(0, 0).alpha() == 0
+
+
+def test_a_drop_downs_list_window_has_room_for_the_shadow_round_a_list_as_wide_as_the_box(look):
+    box = theme.DropDown()
+    box.addItems(["Match Windows", "Light", "Dark"])
+    box.resize(300, 34)
+    box.show()
+    box.showPopup()
+    window = box.view().window()
+    try:
+        assert box.view().geometry().topLeft().toTuple() == (theme.SHADOW, theme.SHADOW)
+        assert box.view().width() == box.width()
+        assert window.width() == box.width() + 2 * theme.SHADOW
+    finally:
+        box.hidePopup()
+        box.close()
+
+
+def test_a_click_in_a_popups_shadow_closes_it(look):
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    box = theme.DropDown()
+    box.addItems(["Match Windows", "Light", "Dark"])
+    box.show()
+    box.showPopup()
+    window = box.view().window()
+    assert window.isVisible()
+    point = QPointF(2, window.height() / 2)
+    QApplication.sendEvent(window, QMouseEvent(
+        QEvent.Type.MouseButtonPress, point, window.mapToGlobal(point),
+        Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+    ))
+    assert not window.isVisible()
+    box.close()
+
+
 def test_a_text_browser_has_the_same_rounded_box_as_a_text_box(look):
     # The live notes, the draft and the summary: a text box's edge with a round corner, as Windows 11
     # draws it (faint, a darker line along the bottom), not Fusion's square sunken frame.
