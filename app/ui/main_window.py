@@ -53,7 +53,7 @@ from app.store.forget import forget_meeting
 from app.store.ids import meeting_uid_in
 from app.store.paths import DB_FILE, MEETING_JSON, MEETINGS_DIR, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir, meeting_folder_time
 from app.store.transcript import MeetingTranscript
-from app.windows_name import windows_name
+from app.windows_name import windows_email, windows_name
 
 from . import meeting_header, meeting_list, plain_tip, rail, teams_naming, theme
 from .meeting_header import MeetingHeader
@@ -64,7 +64,7 @@ from .processing import ProcessingView, keep_error, last_error
 from .rail import Rail
 from .record_view import COUNT_PROMPTS, MODE_LABELS, RecordView, parse_speaker_count
 from .pending_view import PendingView
-from .people_view import PeopleView
+from .people_view import PeopleView, owner_renamed_text
 from .settings_dialog import SettingsDialog
 from .ai_service import AIService
 from .transcript_view import TranscriptView
@@ -127,6 +127,9 @@ STATUS_HINTS = {
 
 # Where an unexpected problem is written down (as app/main.py does), when it is not worth a message box.
 LOG_FILE = "afterword.log"
+
+# Set once the owner has been given their Windows work address (ensure_owner), so one cleared by hand stays cleared.
+_OWNER_EMAIL_SETTING = "owner_email_from_windows"
 
 # While a meeting waits for the processing server, how often to see whether the server answers again.
 SERVER_CHECK_MS = 60_000
@@ -1549,12 +1552,26 @@ class MainWindow(QMainWindow):
         elif self._stack.currentWidget() is self.meeting_preview and self._selected_id not in {m.id for m in self.db.meetings()}:
             self.show_record()
         self.refresh_meetings()
+        self._note_owner_renamed()
         if self._stack.currentWidget() is not self.people_view:
             return  # the People page reads them again when it is next opened
         focus = QApplication.focusWidget()
         if isinstance(focus, QLineEdit) and self.people_view.isAncestorOf(focus):
             return  # something is being typed there: not swept away
         self.people_view.refresh()
+
+    def _note_owner_renamed(self) -> None:
+        """Once, a note by the clock when the shared library made the owner "Alex (2)" for someone else's Alex.
+        A note and not a message box: it can come in the middle of a call. The People page says it too."""
+        renamed = self.db.get_setting(library_sync.OWNER_RENAMED_SETTING)
+        owner = self.db.owner()
+        if not renamed or owner is None or owner.name != renamed or self._tray is None:
+            return
+        if self.db.get_setting(library_sync.OWNER_RENAMED_NOTED_SETTING) == renamed:
+            return
+        self.db.set_setting(library_sync.OWNER_RENAMED_NOTED_SETTING, renamed)
+        self._ready_folder = None  # clicking this note just opens the window
+        self._tray.notify("Choose a name of your own", owner_renamed_text(renamed))
 
     def _sound_on_server(self, meeting: Meeting) -> bool:
         """Whether the shared library keeps a meeting's recording, to fetch when it is wanted here."""
@@ -1665,8 +1682,16 @@ class MainWindow(QMainWindow):
 
         The box starts with the name of the person signed in to Windows. Cancelled or left empty, that name is
         used anyway, so the microphone is never labelled "Owner" and its voiceprints are kept; it can be
-        changed under Settings > General > Your name."""
-        if self.db.owner() is not None:
+        changed under Settings > General > Your name.
+
+        The owner is also given the work address they signed in to Windows with, where there is one, so the
+        shared library tells them apart from someone else of the same name. An owner from before this gets it
+        once, at the next start; one who clears it on the People page is not given it again."""
+        owner = self.db.owner()
+        if owner is not None:
+            if owner.email is None and self.db.get_setting(_OWNER_EMAIL_SETTING) is None:
+                self.db.set_email(owner.id, windows_email() or None)  # False, and left be, when someone else has it
+            self.db.set_setting(_OWNER_EMAIL_SETTING, "1")
             return
         suggested = windows_name()
         name, ok = QInputDialog.getText(
@@ -1674,7 +1699,8 @@ class MainWindow(QMainWindow):
         )
         name = (name.strip() if ok else "") or suggested
         if name:
-            self.db.set_owner(name)
+            self.db.set_owner(name, windows_email() or None)
+            self.db.set_setting(_OWNER_EMAIL_SETTING, "1")
 
     # Teams meetings: offer to record when one starts, stop when it ends (plan.md section 17)
 

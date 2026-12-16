@@ -348,22 +348,38 @@ class Database:
             self._db.execute("UPDATE people SET email = ? WHERE id = ?", (email, person_id))
         return True
 
-    def set_owner(self, name: str) -> Person | None:
+    def set_owner(self, name: str, email: str | None = None) -> Person | None:
         """Name the laptop's owner. Once there is one, their own person is renamed, so their voiceprints stay
-        theirs; None, and nothing changes, when someone else already has the name (owner_name_taken).
-        Before there is one, an existing person of that name becomes the owner."""
+        theirs (`email` is then not used); None, and nothing changes, when someone else already has the name
+        (owner_name_taken).
+
+        Before there is one, an existing person of that name becomes the owner, unless the shared library
+        brought them: then they are someone else's, perhaps another laptop's owner of the same name, and become
+        this owner only with the same email. Otherwise a new person is added, with `email` (the Windows sign-in
+        address, say) unless someone has it, in the same write, so the library never sees the owner without it."""
         name = name.strip()
+        email = normal_email(email)
         current = self.owner()
         existing = self.person_named(name)
         if current is not None and existing is not None and existing.id != current.id:
             return None
+        if existing is not None and current is None and self.shared_row(existing.uid) is not None:
+            if not (email and existing.email == email):
+                existing = None  # the library's person of that name stays theirs
+        if email and self.person_with_email(email) is not None:
+            email = None  # someone here has it already
         with self._db:
             if current:
                 self._db.execute("UPDATE people SET name = ? WHERE id = ?", (name, current.id))
             elif existing:
-                self._db.execute("UPDATE people SET is_owner = 1 WHERE id = ?", (existing.id,))
+                self._db.execute(
+                    "UPDATE people SET is_owner = 1, email = COALESCE(email, ?) WHERE id = ?", (email, existing.id)
+                )
             else:
-                self._db.execute("INSERT INTO people (id, name, is_owner) VALUES (?, ?, 1)", (self._next_person_id(), name))
+                self._db.execute(
+                    "INSERT INTO people (id, name, is_owner, email) VALUES (?, ?, 1, ?)",
+                    (self._next_person_id(), name, email),
+                )
         return self.owner()
 
     def owner_name_taken(self, name: str) -> Person | None:

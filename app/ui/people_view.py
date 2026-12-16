@@ -222,6 +222,21 @@ def last_heard(voices: list[SavedVoice]) -> str:
     return max(stamps).strftime("%d %b %Y") if stamps else ""
 
 
+def owner_renamed_text(renamed: str) -> str:
+    """What the app says when the shared library made the owner "Alex (2)" for someone else's Alex."""
+    first = renamed.rsplit(" (", 1)[0]
+    return (
+        f"Someone else in the shared library is also called {first}, so you are “{renamed}” here. "
+        "Choose a name that tells you apart: Edit, above, or Settings, General, Your name."
+    )
+
+
+def owner_renamed(db: Database, person: Person) -> str:
+    """The "(2)" name the shared library gave this person, if they are the owner and still have it, else ""."""
+    renamed = db.get_setting(library_sync.OWNER_RENAMED_SETTING) or ""
+    return renamed if person.is_owner and renamed and person.name == renamed else ""
+
+
 def kept_caption(voices: list[SavedVoice]) -> str:
     """The line under the profile's strip of voiceprints: how many of the ten, and when last named in a meeting."""
     if not voices:
@@ -855,6 +870,9 @@ class ProfileCard(Card):
         self.kept_heading.setProperty("role", "strong")
         self.strip = SlotStrip()
         self.kept = note("")
+        # Shown while the shared library has made the owner "Alex (2)" for someone else's Alex.
+        self.renamed = note("")
+        self.renamed.setObjectName("owner_renamed")
         self._view = QWidget()
         view = QVBoxLayout(self._view)
         view.setContentsMargins(0, 0, 0, 0)
@@ -863,6 +881,7 @@ class ProfileCard(Card):
         view.addWidget(self.email)
         view.addSpacing(4)
         view.addLayout(_centred(self.you, self.status))
+        view.addWidget(self.renamed)
         view.addSpacing(10)
         view.addWidget(self.kept_heading)
         view.addWidget(self.strip)
@@ -916,10 +935,13 @@ class ProfileCard(Card):
         self._form.setVisible(editing)
         self.edit.setVisible(not editing)
 
-    def show_person(self, person: Person, voices: list[SavedVoice]) -> None:
+    def show_person(self, person: Person, voices: list[SavedVoice], renamed: str = "") -> None:
+        """`renamed` is the "(2)" name the shared library gave the owner, while they still have it."""
         self.avatar.show_person(person.name, person.id)
         self.name.setText(person.name)
         self.email.setText(person.email or "No work email yet")
+        self.renamed.setText(owner_renamed_text(renamed) if renamed else "")
+        self.renamed.setVisible(bool(renamed))
         self.you.setVisible(person.is_owner)
         self.you.show_text("You", "accent_ink", "user")
         if voices:
@@ -1456,7 +1478,7 @@ class PeopleView(QWidget):
             self._update_controls()
             return
         voices = self._db.person_voices(person.id)
-        self._profile.show_person(person, voices)
+        self._profile.show_person(person, voices, owner_renamed(self._db, person))
         own = person.is_owner
         self._voices_card.title.setText("Your voiceprints" if own else f"{person.name}'s voiceprints")
         self._sample_card.title.setText("Teach Afterword your voice" if own else "Teach Afterword their voice")
