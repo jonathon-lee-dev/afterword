@@ -647,6 +647,9 @@ class TranscriptView(QWidget):
             ai_service.finished.connect(self._ai_finished)
         self._transcript: MeetingTranscript | None = None
         self._meeting_id: int | None = None
+        # Set by the main window as a meeting opens: whether a recording missing here is on its way from the
+        # processing server (True) or was deleted after the time chosen in Settings (app/keep_recordings.py).
+        self.sound_on_server = True
         self._player = ClipPlayer(self, on_stop=self._clip_stopped)
         self._clip_traces: dict[str, LevelTrace] = {}  # each naming card's trace, by speaker
         self._clip_buttons: dict[str, QPushButton] = {}  # each naming card's Play clip button, by speaker
@@ -1323,8 +1326,12 @@ class TranscriptView(QWidget):
 
     def _say_if_no_sound(self, track: str) -> None:
         """A meeting from the shared library has its sound fetched from the processing server once it is opened
-        (app/library_meetings.py). Until it is here, nothing plays: say why."""
+        (app/library_meetings.py). Until it is here, nothing plays: say why. Nor does one whose recording was
+        deleted after the time chosen in Settings."""
         if not self._transcript.track_file(track).is_file():
+            if not self.sound_on_server:
+                self._say("This meeting's recording is no longer kept, so it cannot be played. Its transcript is kept.")
+                return
             self._say(
                 "This meeting's recording is not on this computer yet. It is fetched from the processing server "
                 "when the server can be reached; try again in a moment."
