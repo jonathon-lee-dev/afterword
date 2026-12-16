@@ -2,6 +2,7 @@
 
 import json
 import math
+import time
 import weakref
 from collections.abc import Callable
 from datetime import datetime
@@ -115,6 +116,12 @@ _TEXT_MIN_WIDTH = 240
 _TEXT_MIN_INLINE = 160  # with the check column gone, a narrower column of words still reads, as on a phone
 _NAMING_WIDTH = 280
 _CHECK_RETURN = 24  # how much more than enough room the check column needs before it comes back
+# A transcript longer than this many lines fits the lines in sight first and the rest a slice at a time (_fit_rows),
+# each slice short enough that the window never stops answering; the lines just below the view are fitted with those in it.
+_FIT_AT_ONCE = 150
+_FIT_SLICE_S = 0.010
+_FIT_AHEAD = 400
+_SIZES_KEPT = 50_000  # line heights remembered (_HtmlDelegate.sizeHint), at most
 # A narrow window stacks the naming panel under the transcript. The table keeps room for its heading and a few lines,
 # and the naming panel for its caption and the top of a card, before the page scrolls instead.
 _TABLE_MIN_HEIGHT, _NAMING_MIN_HEIGHT, _NAMING_MAX_HEIGHT = 200, 140, 360
@@ -309,12 +316,12 @@ class _CellDelegate(QStyledItemDelegate):
         painter.drawLine(rect.bottomLeft(), rect.bottomRight())
         painter.restore()
 
+    last_column = CHECK  # the last column showing: the view sets it while the check column is hidden
+
     def _sides(self, index) -> tuple[int, int]:
         """The space left and right of a cell's words: the table's outer cells keep to the view's edge."""
-        last = index.model().columnCount() - 1
-        while last > 0 and self.parent().isColumnHidden(last):  # the check column, hidden in a narrow table
-            last -= 1
-        return (_EDGE if index.column() == 0 else _PAD_X), (_EDGE if index.column() == last else _PAD_X)
+        column = index.column()
+        return (_EDGE if column == 0 else _PAD_X), (_EDGE if column == self.last_column else _PAD_X)
 
     def _first_line(self, options) -> tuple[float, float]:
         """Where a cell's first line of words sits, for every column alike: (the top of the line, its height).
@@ -339,17 +346,23 @@ class _CellDelegate(QStyledItemDelegate):
         painter.drawText(inside, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap, options.text)
 
     def sizeHint(self, option, index) -> QSize:
-        options = self._option(option, index)
-        left, right = self._sides(index)
         # Asked about ten times a line as a transcript opens (each row fit, each column that fits its contents),
-        # always with the same answer for the same words, font and padding: so it is worked out once.
-        key = (options.text, options.font.key(), self.parent().font().key(), left, right)
+        # always with the same answer for the same words in the same column: so it is worked out once, and
+        # looked up cheaply, as a long transcript asks thousands of times. A column's font follows the table's,
+        # and the sizes are forgotten when that changes (forget_sizes).
+        key = (index.column(), self.last_column, index.data(Qt.ItemDataRole.DisplayRole))
         known = self._sizes.get(key)
         if known is None:
+            options = self._option(option, index)
+            left, right = self._sides(index)
             words = QFontMetrics(options.font).boundingRect(QRect(0, 0, 4000, 4000), Qt.AlignmentFlag.AlignLeft, options.text)
             line = round(QFontMetricsF(self.parent().font()).height())
             known = self._sizes[key] = (words.width() + left + right + 2, max(words.height(), line) + 2 * _PAD_Y)
         return QSize(*known)
+
+    def forget_sizes(self) -> None:
+        """The table's font changed, and with it every size worked out so far."""
+        self._sizes.clear()
 
     @property
     def _sizes(self) -> dict:
@@ -468,12 +481,12 @@ class _BadgeDelegate(_CellDelegate):
             y += height + _BADGE_GAP
 
     def sizeHint(self, option, index) -> QSize:
-        options = self._option(option, index)
         badges = index.data(BADGES_ROLE) or []
-        left, right = self._sides(index)
-        key = (tuple(map(tuple, badges)), options.font.key(), self.parent().font().key(), left, right)
+        key = (tuple(map(tuple, badges)), self.last_column)  # see _CellDelegate.sizeHint
         known = self._sizes.get(key)
         if known is None:
+            options = self._option(option, index)
+            left, right = self._sides(index)
             font = self._font(options)
             widest = max((badge_width(text, font, _FLAG_LOOKS.get(colour, (None, None))[1]) for text, colour in badges), default=0)
             height = self._height(options)
@@ -541,21 +554,20 @@ class _HtmlDelegate(_CellDelegate):
 
     def sizeHint(self, option, index) -> QSize:
         width = self.parent().columnWidth(index.column())
-        options = self._option(option, index)
         # Laying out a line's words is the slowest part of fitting a long transcript, and the answer depends
-        # only on the words, the width, the fonts and the badges that follow the words: worked out once each.
+        # only on the words, the width and the badges that follow the words (and the font: forget_sizes).
         inline = (index.siblingAtColumn(CHECK).data(BADGES_ROLE) or []) if self.badges_inline else []
-        key = (
-            index.data(Qt.ItemDataRole.UserRole) or "", width, options.font.key(), self.parent().font().key(),
-            tuple(map(tuple, inline)),
-        )
+        key = (index.data(Qt.ItemDataRole.UserRole) or "", width, tuple(map(tuple, inline)))
         height = self._sizes.get(key)
         if height is None:
+            options = self._option(option, index)
             document = self._document(options, index, width)
             height = int(document.size().height()) + 2 * _PAD_Y
             _, badges = self._badges(options, index, width)
             if badges:
                 height += badges + self.BADGE_GAP
+            if len(self._sizes) > _SIZES_KEPT:  # each width a window is dragged through adds a size for every line
+                self._sizes.clear()
             self._sizes[key] = height
         answers = self.parent().indexWidget(index)
         if isinstance(answers, _LineAnswers):
@@ -800,12 +812,20 @@ class TranscriptView(QWidget):
         self._table.setMouseTracking(True)  # so the line under the mouse shows its play mark
         self._text_delegate = _HtmlDelegate(self._table)
         self._table.setItemDelegateForColumn(TEXT, self._text_delegate)
-        self._table.setItemDelegateForColumn(SPEAKER, _NameDelegate(self._table))
-        self._table.setItemDelegateForColumn(CHECK, _BadgeDelegate(self._table))
+        self._delegates = [self._table.itemDelegate(), self._time_delegate, self._text_delegate,
+                           _NameDelegate(self._table), _BadgeDelegate(self._table)]
+        self._table.setItemDelegateForColumn(SPEAKER, self._delegates[3])
+        self._table.setItemDelegateForColumn(CHECK, self._delegates[4])
+        self._table.installEventFilter(self)  # its font changing changes every size the delegates have worked out
         self._table.cellDoubleClicked.connect(self._double_clicked)
         self._table.itemSelectionChanged.connect(self._selection_changed)
         self._fitting = False
         self._rows_fitted_for = None  # what the row heights were last fitted for (_fit_rows)
+        self._rows_to_fit: list[int] = []  # a long transcript's lines not fitted yet, the next last (_fit_more)
+        self._fit_more_timer = QTimer(self)
+        self._fit_more_timer.setSingleShot(True)
+        self._fit_more_timer.setInterval(0)
+        self._fit_more_timer.timeout.connect(self._fit_more)
         model = self._table.model()
         for changed in (model.dataChanged, model.rowsInserted, model.rowsRemoved, model.modelReset, model.layoutChanged):
             changed.connect(self._forget_row_fit)
@@ -1093,6 +1113,12 @@ class TranscriptView(QWidget):
             if event.type() == QEvent.Type.Resize:
                 self._fit_stack()  # its width, and so how its bars wrap, is only known once the page has laid it out
             return super().eventFilter(watched, event)
+        if watched is self._table:
+            if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+                for delegate in self._delegates:
+                    delegate.forget_sizes()
+                self._rows_fitted_for = None
+            return super().eventFilter(watched, event)
         # The table's own width is what matters, and it changes after this view's: with the splitter, or a scroll bar.
         if watched is self._table.viewport():
             if event.type() == QEvent.Type.Resize:
@@ -1124,6 +1150,8 @@ class TranscriptView(QWidget):
             inline = width - self._check_width() < _TEXT_MIN_WIDTH + spare
             if inline != self._table.isColumnHidden(CHECK):
                 self._text_delegate.badges_inline = inline
+                for delegate in self._delegates:
+                    delegate.last_column = TEXT if inline else CHECK
                 self._table.setColumnHidden(CHECK, inline)
                 self._table.viewport().update()
             room = width - (0 if inline else header.sectionSize(CHECK) or self._check_width())
@@ -1153,8 +1181,44 @@ class TranscriptView(QWidget):
         )
         if state == self._rows_fitted_for:
             return
-        self._table.resizeRowsToContents()
         self._rows_fitted_for = state
+        table = self._table
+        if table.rowCount() <= _FIT_AT_ONCE:
+            self._rows_to_fit = []
+            table.resizeRowsToContents()
+            return
+        # A long transcript: the lines in sight now, so nothing waits on the rest, which follow a slice at a
+        # time between whatever else the window has to do (_fit_more). Downwards first, then the lines above.
+        first = max(table.rowAt(0), 0)
+        row, filled, room = first, 0, table.viewport().height() + _FIT_AHEAD
+        while row < table.rowCount() and filled < room:
+            table.resizeRowToContents(row)
+            filled += table.rowHeight(row)
+            row += 1
+        self._rows_to_fit = list(range(first)) + list(range(table.rowCount() - 1, row - 1, -1))  # popped from the end
+        self._fit_more_timer.start()
+
+    def _fit_more(self) -> None:
+        """Fit the next slice of a long transcript's lines (_fit_rows), keeping the line at the top of the view where it is."""
+        table, rows = self._table, self._rows_to_fit
+        if not rows:
+            return
+        anchor = table.rowAt(0)
+        before = table.rowViewportPosition(anchor) if anchor >= 0 else 0
+        deadline = time.perf_counter() + _FIT_SLICE_S
+        count = table.rowCount()
+        while rows and time.perf_counter() < deadline:
+            row = rows.pop()
+            if row < count:
+                table.resizeRowToContents(row)
+        if anchor >= 0:
+            moved = table.rowViewportPosition(anchor) - before  # lines above it grew or shrank
+            if moved:
+                bar = table.verticalScrollBar()
+                bar.setMaximum(max(bar.maximum(), bar.value() + moved))  # its range catches up a moment later
+                bar.setValue(bar.value() + moved)
+        if rows:
+            self._fit_more_timer.start()
 
     def _forget_row_fit(self, *_) -> None:
         self._rows_fitted_for = None
