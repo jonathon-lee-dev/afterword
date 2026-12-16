@@ -1,11 +1,17 @@
-"""Small widgets the views share: a wrapping row, the level trace, the round Record button, the busy bar
-and a headed card."""
+"""Small widgets the views share: a wrapping row, the level trace, the busy bar and a headed card."""
 
 from collections import deque
 
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QFont, QFontMetrics, QGuiApplication, QPainter, QPen
-from PySide6.QtWidgets import QFrame, QLabel, QLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtGui import QGuiApplication, QPainter, QPen
+from PySide6.QtWidgets import (
+    QFrame,
+    QLabel,
+    QLayout,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 from . import theme
 
@@ -145,41 +151,6 @@ class FlowLayout(QLayout):
         return y - (self.spacing() if lines else 0) - rect.y() + margins.bottom()
 
 
-class StatusPill(QWidget):
-    """A dot and a word at the top of the record view: Ready in green, or Recording in the warning colour."""
-
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
-        self._text, self._recording = "Ready", False
-        font = QFont(self.font())
-        font.setWeight(QFont.Weight.DemiBold)
-        self.setFont(font)
-        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-
-    def text(self) -> str:
-        return self._text
-
-    def show_state(self, recording: bool) -> None:
-        self._text, self._recording = ("Recording" if recording else "Ready"), recording
-        self.setAccessibleName(self._text)
-        self.updateGeometry()
-        self.update()
-
-    def sizeHint(self) -> QSize:
-        metrics = QFontMetrics(self.font())
-        return QSize(8 + 8 + metrics.horizontalAdvance(self._text) + 2, max(metrics.height(), 12))
-
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        ink = theme.colour("doubt_ink" if self._recording else "ok_ink")
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(ink)
-        painter.drawEllipse(QRectF(0, self.height() / 2 - 4, 8, 8))
-        painter.setPen(ink)
-        painter.drawText(self.rect().adjusted(16, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._text)
-
-
 class LevelTrace(QWidget):
     """One track's sound level over the last few seconds, newest on the right.
 
@@ -230,45 +201,6 @@ class LevelTrace(QWidget):
             painter.setBrush(theme.colour(self._colour_name if heard else "wave_idle"))
             x = inner.left() + slot * step + (step - bar_width) / 2
             painter.drawRoundedRect(QRectF(x, inner.center().y() - height / 2, bar_width, height), 1.5, 1.5)
-
-
-class RecordButton(QPushButton):
-    """The round Record and Stop button: a dot while waiting, a square while recording."""
-
-    SIZE = 76
-
-    def __init__(self, text: str, parent: QWidget | None = None):
-        super().__init__(text, parent)
-        self.setFixedSize(self.SIZE, self.SIZE)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setAccessibleName(text)
-
-    def setText(self, text: str) -> None:
-        super().setText(text)
-        self.setAccessibleName(text)
-        self.update()
-
-    def sizeHint(self) -> QSize:
-        return QSize(self.SIZE, self.SIZE)
-
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if not self.isEnabled():
-            painter.setOpacity(0.5)
-        circle = QRectF(self.rect()).adjusted(3, 3, -3, -3)
-        ring = theme.colour("accent" if self.hasFocus() else "rec_ring")
-        painter.setPen(QPen(ring, 5))
-        fill = theme.colour("rec")
-        painter.setBrush(fill.darker(115) if self.isDown() else fill)
-        painter.drawEllipse(circle)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(Qt.GlobalColor.white)
-        centre = circle.center()
-        if self.text() == "Stop":
-            painter.drawRoundedRect(QRectF(centre.x() - 11, centre.y() - 11, 22, 22), 4, 4)
-        else:
-            painter.drawEllipse(centre, 11, 11)
 
 
 class BusyBar(QWidget):

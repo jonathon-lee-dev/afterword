@@ -817,6 +817,7 @@ class MainWindow(QMainWindow):
         self._refresh_icons()
         self.transcript_view.restyle()  # its icon, and its row and name colours, belong to the look
         self.people_view.restyle()
+        self.record_view.restyle()
         self.meeting_preview.restyle()
         self._meeting_header.restyle()
         self._calendar_pane.picker.calendar.restyle()
