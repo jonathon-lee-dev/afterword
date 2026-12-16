@@ -2,7 +2,7 @@
 
 Afterword records a meeting on your laptop and turns it into a transcript of who said what. Everything stays on the laptop: nothing joins the call and nothing is uploaded, unless you switch on one of two optional features. [Summaries and word corrections by AI](#summaries-and-word-corrections-by-ai-optional) send the transcript's text to the AI service you choose. Your organisation's [processing server](#settings), if it runs one, gets each recording with the attendees' names, the vocabulary list and the saved voiceprints, encrypted on the way, and makes the transcript there.
 
-This guide is for Windows 10 or 11. A Mac version exists but has not been tested yet; see [Mac](#mac-not-tested-yet) at the end. IT staff installing it on many computers at once: see [IT-INSTALL.md](IT-INSTALL.md).
+This guide is for Windows 10 or 11. Mac and Linux versions exist but have not been tested yet; see [Mac](#mac-not-tested-yet) and [Linux](#linux-not-tested-yet) at the end. IT staff installing it on many computers at once: see [IT-INSTALL.md](IT-INSTALL.md).
 
 ## What you need
 
@@ -290,7 +290,7 @@ Afterword updates itself only on Windows, and only in a folder set up with `inst
 
 Unzipping into a new folder instead also works, but `install` then downloads the speech models again and remakes the shortcuts for the new folder. Delete the old folder afterwards.
 
-Updating on a Mac is the same, with `install.command` in step 4.
+Updating on a Mac or Linux is the same, with `install.command` (Mac) or `install.sh` (Linux) in step 4. On those, Afterword does not update itself: **Install update from file…** is Windows only for now.
 
 ## Light or dark, and small windows
 
@@ -339,6 +339,29 @@ It needs macOS 14.2 or later on an Apple Silicon Mac.
 
 If the computer sound bar never moves, the system-audio permission was probably refused; macOS then records silence without saying so. Open **System Settings**, then **Privacy & Security**, find the setting for recording system audio, allow Terminal, and start the app again.
 
-On a Mac, closing the window leaves Afterword's icon in the menu bar at the top of the screen; click it to open the window again. Starting Afterword when you log in is not available on a Mac yet.
+On a Mac, closing the window leaves Afterword's icon in the menu bar at the top of the screen; click it to open the window again. Setup switches on starting Afterword when you log in, as on Windows; the switch is in **Settings**.
 
 On a Mac, recordings and saved voices are in `~/Library/Application Support/Afterword`.
+
+Teams meetings are not noticed by themselves on a Mac: press **Record** yourself. Saved sign-ins and API keys are kept in a file only your account can read, not encrypted as on Windows.
+
+## Linux (not tested yet)
+
+The Linux scripts and the Linux sound capture were written on Windows and have not been run on Linux. Treat this section as a first try, and expect to report problems.
+
+It needs a 64-bit desktop no older than Ubuntu 22.04, Debian 12 or Fedora 35 (the window library needs glibc 2.34 or later), with PulseAudio or PipeWire, which is the usual sound system on all of them. These come from the system, so whoever looks after the computer may have to install them first (Debian and Ubuntu package names):
+
+- `libportaudio2`, to record the microphone
+- `pulseaudio-utils`, to record the computer sound (the `parec` and `pactl` programs; it works with PipeWire too)
+- `libxcb-cursor0`, to show the window on X11
+
+1. Unzip `Afterword` to a folder you will keep.
+2. In a terminal, run `bash scripts/install.sh` from the `Afterword` folder. It lists anything from the list above that is missing.
+3. Wait for **Setup is finished**. The download is larger than on Windows, because the speech library brings graphics-card code with it on Linux.
+4. Start Afterword from the applications menu, or run `Start Afterword.sh` in the `Afterword` folder.
+
+The computer sound is what the chosen output device plays (its "monitor"). If the computer sound bar never moves, check in the sound settings that Teams plays through that device, or choose it under the computer sound in Afterword.
+
+Closing the window leaves Afterword's icon in the notification area, where the desktop has one. GNOME has none unless the AppIndicator extension is on; without it, closing the window ends the app. Setup switches on starting Afterword when you log in; the switch is in **Settings**.
+
+On Linux, recordings and saved voices are in `~/.local/share/Afterword`. Teams meetings are not noticed by themselves: press **Record** yourself. Saved sign-ins and API keys are kept in a file only your account can read, not encrypted as on Windows.

@@ -73,6 +73,8 @@ if sys.platform == "win32":
     from app.capture import system_win as system_capture
 elif sys.platform == "darwin":
     from app.capture import system_mac as system_capture
+elif sys.platform.startswith("linux"):
+    from app.capture import system_linux as system_capture
 else:
     system_capture = None
 
