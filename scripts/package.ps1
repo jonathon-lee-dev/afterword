@@ -22,6 +22,7 @@
 # there to send on. (Versions 0.2.25 to 0.2.37 looked there with "Check for updates"; since
 # the repository became private they cannot, and are updated once by hand.) It needs the
 # GitHub CLI (gh), signed in, and the commit being packaged must already be on origin/main.
+# Afterwards it removes older versions' zips from dist\ when they match their release (scripts\tidy_dist.ps1).
 
 param(
     [switch]$Publish,
@@ -172,4 +173,22 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
 } finally {
     Remove-Item $notesFile -ErrorAction SilentlyContinue
+}
+
+# Once the release is up, the older zips are on GitHub and dist\ needs only this one. A release is usually
+# published from a scratch worktree, so the main folder's dist\ (where the zips are kept) gets a copy of the
+# new files and is tidied too.
+# The release is published by now, so a problem here is only a warning.
+try {
+    $folders = @(Join-Path $root "dist")
+    $common = (git rev-parse --path-format=absolute --git-common-dir).Trim()
+    $mainDist = Join-Path (Split-Path $common -Parent) "dist"
+    if ((Resolve-Path $folders[0]).Path -ne [IO.Path]::GetFullPath($mainDist)) {
+        New-Item -ItemType Directory -Force $mainDist | Out-Null
+        Copy-Item $zip, $checksum, $updateZip, $updateChecksum $mainDist -Force
+        $folders += $mainDist
+    }
+    & (Join-Path $PSScriptRoot "tidy_dist.ps1") -Keep $version -Folder $folders
+} catch {
+    Write-Warning "Release $tag is published, but dist\ was not tidied: $_"
 }
