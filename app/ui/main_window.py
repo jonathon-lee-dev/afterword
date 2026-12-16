@@ -53,6 +53,7 @@ from app.store.forget import forget_meeting
 from app.store.ids import meeting_uid_in
 from app.store.paths import DB_FILE, MEETING_JSON, MEETINGS_DIR, TRACK_FILES, TRANSCRIPT_JSON, app_data_dir, meeting_folder_time
 from app.store.transcript import MeetingTranscript
+from app.windows_name import windows_name
 
 from . import meeting_header, meeting_list, plain_tip, rail, teams_naming, theme
 from .meeting_header import MeetingHeader
@@ -1660,13 +1661,19 @@ class MainWindow(QMainWindow):
         )
 
     def ensure_owner(self) -> None:
-        """First run: ask whose laptop this is. Their name labels their own microphone."""
+        """First run: ask whose laptop this is. Their name labels their own microphone.
+
+        The box starts with the name of the person signed in to Windows. Cancelled or left empty, that name is
+        used anyway, so the microphone is never labelled "Owner" and its voiceprints are kept; it can be
+        changed under Settings > General > Your name."""
         if self.db.owner() is not None:
             return
+        suggested = windows_name()
         name, ok = QInputDialog.getText(
-            self, "Welcome to Afterword", "Your name, as it should appear in transcripts:"
+            self, "Welcome to Afterword", "Your name, as it should appear in transcripts:", text=suggested
         )
-        if ok and name.strip():
+        name = (name.strip() if ok else "") or suggested
+        if name:
             self.db.set_owner(name)
 
     # Teams meetings: offer to record when one starts, stop when it ends (plan.md section 17)
