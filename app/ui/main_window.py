@@ -607,6 +607,7 @@ class MainWindow(QMainWindow):
 
         # The rail down the left edge, as in Outlook: Meetings and People, then Settings (the look is chosen there).
         self._look_on_trial: str | None = None  # a look picked in Settings and shown, not yet saved
+        self._stale_look: set[QWidget] = set()  # pages still in the look before the last switch (_restyle_when_shown)
         self._rail = Rail()
         self._rail.meetings.clicked.connect(self.show_meetings)
         self._rail.people.clicked.connect(self.show_people)
@@ -864,11 +865,19 @@ class MainWindow(QMainWindow):
         self._rail.restyle()
         self._refresh_icons()
         self.transcript_view.restyle()  # its icon, and its row and name colours, belong to the look
-        self.people_view.restyle()
-        self.record_view.restyle()
-        self.meeting_preview.restyle()
-        self._meeting_header.restyle()
+        # Each page draws itself again in the new look's colours: now if it is in view, else when next shown,
+        # so the switch waits only for what can be seen.
+        for page in (self.people_view, self.record_view, self.meeting_preview, self._meeting_header):
+            self._restyle_when_shown(page)
         self._calendar_pane.picker.calendar.restyle()
+
+    def _restyle_when_shown(self, page: QWidget) -> None:
+        if page.isVisible():
+            self._stale_look.discard(page)
+            page.restyle()
+        elif page not in self._stale_look:
+            self._stale_look.add(page)
+            page.installEventFilter(self)  # its Show event restyles it (eventFilter)
 
     def _windows_look_changed(self, *_) -> None:
         """Windows was switched between light and dark: follow it, unless Light or Dark was picked here."""
@@ -1216,6 +1225,12 @@ class MainWindow(QMainWindow):
             self._list.viewport().update()
 
     def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Type.Show and watched in self._stale_look:
+            # A page left in the old look by a look switch (_restyle_when_shown), now coming into view.
+            self._stale_look.discard(watched)
+            watched.removeEventFilter(self)
+            watched.restyle()
+            return False
         if watched is self._list.viewport():
             kind = event.type()
             if kind in (QEvent.Type.MouseMove, QEvent.Type.HoverMove):

@@ -27,24 +27,26 @@ MONO_FAMILY = "JetBrains Mono"  # likewise; for the clock and the times
 FONT_POINTS = 9.75  # 13 pixels on a screen at normal scaling
 
 THEMES: dict[str, dict[str, str]] = {
+    # Graphite: neutral greys with no blue cast, as in Windows 11's dark mode, and its light blue accent.
+    # Each surface a clear step lighter than the one under it: the page, the panels, then the controls.
     DARK: {
-        "bg": "#0F1318", "panel": "#161B22", "raised": "#1D232C", "field": "#0F1318",
-        "line": "#2A323D", "line_soft": "#1D232C",
-        "ink": "#E6EAF0", "ink_2": "#C7CEDA", "muted": "#9AA5B4", "faint": "#6B7685",
-        "accent": "#5AA2FF", "on_accent": "#071A33", "accent_ink": "#8CBEFF",
-        "accent_soft": "#16243A", "accent_line": "#2E5C96",
-        "ok_ink": "#7BE7B3", "ok_bg": "#163126",  # green, for something finished and fine; the accent is blue
-        "danger": "#D93B42", "on_danger": "#FFFFFF",  # the fill of a button that deletes something
-        "select_wash": "#245AA2FF", "select_bar": "#5AA2FF",  # the selected transcript line: a see-through wash and an edge
+        "bg": "#1C1C1C", "panel": "#242424", "raised": "#2E2E2E", "field": "#1F1F1F",
+        "line": "#3B3B3B", "line_soft": "#2B2B2B",
+        "ink": "#F5F5F5", "ink_2": "#D9D9D9", "muted": "#ADADAD", "faint": "#7C7C7C",
+        "accent": "#60CDFF", "on_accent": "#00131F", "accent_ink": "#99DCFF",
+        "accent_soft": "#11303E", "accent_line": "#2E6B86",
+        "ok_ink": "#6CCB5F", "ok_bg": "#1B3320",  # green, for something finished and fine; the accent is blue
+        "danger": "#E5484D", "on_danger": "#FFFFFF",  # the fill of a button that deletes something
+        "select_wash": "#2860CDFF", "select_bar": "#60CDFF",  # the selected transcript line: a see-through wash and an edge
         # The three flags: red, amber and yellow are theirs alone, never a voice's. The unsure words in a
         # line are highlighted in the same yellow as their badge, so the two read as a pair.
-        "doubt_bg": "#3A1F22", "doubt_ink": "#FF9A91",
-        "cross_bg": "#33261A", "cross_ink": "#FFC078",
-        "unsure_bg": "#44381A", "unsure_ink": "#F2C14E",
-        "info_bg": "#1B2A40", "info_ink": "#8CBEFF", "chip_bg": "#262D38",
-        "notice_bg": "#2A2416",  # the transcript's strip saying how many lines are flagged: a quieter yellow than a badge
+        "doubt_bg": "#3E1F21", "doubt_ink": "#FF9BA2",
+        "cross_bg": "#3B2A16", "cross_ink": "#FCC57E",
+        "unsure_bg": "#413616", "unsure_ink": "#F5D061",
+        "info_bg": "#11303E", "info_ink": "#99DCFF", "chip_bg": "#333333",
+        "notice_bg": "#2F2914",  # the transcript's strip saying how many lines are flagged: a quieter yellow than a badge
         "rec": "#E5484D", "rec_ring": "#4A2326",
-        "wave_mic": "#5AA2FF", "wave_sys": "#7CC7D8", "wave_idle": "#2A323D",
+        "wave_mic": "#60CDFF", "wave_sys": "#9FE3C6", "wave_idle": "#3B3B3B",
     },
     LIGHT: {
         "bg": "#EDF3FB", "panel": "#FFFFFF", "raised": "#E4ECF7", "field": "#FFFFFF",  # light blue page, white panels
@@ -68,7 +70,7 @@ THEMES: dict[str, dict[str, str]] = {
 # One colour per voice, so a name is easy to follow down the transcript: blue, violet, teal, green,
 # plum and slate. Cool and neutral hues only, so a person never wears a flag's red, amber or yellow.
 SPEAKER_COLOURS = {
-    DARK: ["#7FAEFF", "#B89CFF", "#5FD0D6", "#7DD3A0", "#E39AD8", "#A3B1C4"],
+    DARK: ["#7CC8FF", "#C3A6FF", "#5FD6CF", "#86D89B", "#EE9FD9", "#B4BCC8"],
     LIGHT: ["#2563C9", "#7149C6", "#0E7C86", "#2F7D4F", "#9B3F8F", "#56657A"],
 }
 # The same voices as the fill of a round badge with white initials: deep enough in both looks for white to read.
@@ -281,6 +283,29 @@ QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 """)
 
+# The dark look only, after the rules above: flatter, so it reads sharp rather than boxed in. Buttons are a fill
+# with no edge until they have the keyboard's focus; cards stand apart from the page by their shade, with a faint
+# edge; the transcript's things to check are tiles; and its flagged strip is amber words, not a coloured band.
+_DARK_QSS = Template("""
+QPushButton { border-color: transparent; }
+QPushButton:hover { background: $line; border-color: transparent; }
+QPushButton:pressed { background: $line_soft; }
+QPushButton:focus { border-color: $accent; }
+QFrame#card QPushButton { background: $line; }  /* a step lighter than the card it sits on */
+QFrame#card QPushButton:hover { border-color: $faint; }
+QPushButton[kind="outline"] { border-color: $accent_line; }
+QPushButton[kind="accent"] { border-color: transparent; }
+QPushButton[kind="tool"]:hover { background: $raised; }
+QPushButton[kind="primary"]:hover { background: $accent_ink; border-color: $accent_ink; }
+QSplitter::handle { background: $line_soft; }
+QFrame#bar { border-bottom: 1px solid $line_soft; }
+QFrame#transcript_card, QFrame#check_card { border-color: $line_soft; }
+QFrame#check_item { background: $raised; border-color: transparent; }
+QFrame#check_item:hover { border-color: $line; }
+QFrame#check_item[selected="true"] { background: $accent_soft; border-color: $accent; }
+QFrame#flagbar[flagged="true"] { background: transparent; }
+""")
+
 _current = DARK
 _prepared = False
 _families: set[str] = set()  # the typefaces loaded from app/assets/fonts
@@ -399,7 +424,10 @@ def apply(application: QApplication, name: str) -> None:
         # Clear the old sheet first: Qt then restyles each widget once. Swapping one sheet straight for
         # another restyles a widget once for every widget it sits inside, about twice the wait here.
         application.setStyleSheet("")
-    application.setStyleSheet(_QSS.substitute(tokens(), **pictures))
+    sheet = _QSS.substitute(tokens(), **pictures)
+    if _current == DARK:
+        sheet += _DARK_QSS.substitute(tokens())
+    application.setStyleSheet(sheet)
     title_bar.use(application, _current == DARK)  # the bar Windows draws over each window
 
 
