@@ -367,8 +367,8 @@ def test_a_quiet_sample_is_made_louder_but_never_quieter():
 def test_a_sample_is_not_recorded_over_a_meeting_or_a_broken_microphone(qapp, db, tmp_path, monkeypatch):
     shown = []
     monkeypatch.setattr(people_module, "input_devices", lambda: [Device("Laptop mic", True)])
-    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text: shown.append(title)))
-    monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda parent, title, text: shown.append(text)))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text, *_: shown.append(title)))
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda parent, title, text, *_: shown.append(text)))
     busy = {"recording": True}
     view = PeopleView(db, tmp_path / "data", lambda: busy["recording"])
     view.show()
@@ -427,7 +427,7 @@ def test_the_edit_button_turns_the_profile_into_the_form(page, db, monkeypatch):
     page._save_name.click()
     assert db.person(priya.id).name == "Priya Nair" and not card.editing and card.name.text() == "Priya Nair"
 
-    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text: None))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text, *_: None))
     page._edit.click()
     page._name.setText("Alex")  # already taken: the form stays open to fix it
     page._save_name.click()
@@ -438,7 +438,7 @@ def test_the_edit_button_turns_the_profile_into_the_form(page, db, monkeypatch):
 
 def test_names_change_voices_are_deleted_and_people_removed(page, db, monkeypatch):
     shown = []
-    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text: shown.append(title)))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text, *_: shown.append(title)))
     priya = _add(page, monkeypatch, "Priya")
     db.save_voiceprint(priya.id, _print(1, 0), "system", meeting_id=1)
     db.save_voiceprint(priya.id, _print(0, 1), FROM_SAMPLE)
@@ -712,7 +712,7 @@ def test_a_meeting_cannot_be_opened_while_a_voice_sample_is_recorded(page, db, t
 
 def test_a_persons_email_is_shown_saved_checked_and_cleared(page, db, monkeypatch):
     shown = []
-    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text: shown.append((title, text))))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text, *_: shown.append((title, text))))
     priya = _add(page, monkeypatch, "Priya")
     assert page._email.text() == "" and page._profile.email.text() == "No work email yet"
     page._email.setText(" Priya.Shah@Example.org ")

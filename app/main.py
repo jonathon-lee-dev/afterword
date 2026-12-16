@@ -7,8 +7,8 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 # Only these of the app's own files are read before an update left half done is undone (update_in_the_way):
@@ -95,11 +95,14 @@ def _report_crash(kind, error, trace) -> None:
     except OSError:
         pass
     if QApplication.instance() is not None:
-        QMessageBox.critical(
+        answer = QMessageBox.critical(
             None,
             "Afterword",
             f"Something went wrong: {error}\n\nYour recordings are safe. The details were saved to:\n{log}",
+            QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Open,
         )
+        if answer == QMessageBox.StandardButton.Open:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(log)))  # the log, in the program that opens text files
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -193,7 +193,7 @@ def test_the_window_deletes_old_recordings_but_not_the_open_meetings_and_says_so
     assert "sound no longer kept" in row.data(_DETAILS)[1]
 
     told = []
-    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text: told.append(text)))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda parent, title, text, *_: told.append(text)))
     processed = []
     monkeypatch.setattr(window, "process", lambda folder, *args, **kwargs: processed.append(folder))
     window.reprocess(str(old))

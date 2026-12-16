@@ -88,7 +88,7 @@ def test_a_saved_value_that_is_no_choice_is_shown_and_kept(qapp, db):
 
 def test_your_name_cannot_become_someone_elses(qapp, db, monkeypatch):
     warnings = []
-    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda parent, title, text: warnings.append(text)))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda parent, title, text, *_: warnings.append(text)))
     priya = db.get_or_add_person("Priya")
     dialog = SettingsDialog(db)
     dialog._owner.setText("priya")
@@ -220,7 +220,7 @@ def test_sharing_people_is_off_until_ticked_and_confirmed_once(qapp, db, data, m
     from app import library_sync
 
     warnings = []
-    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda parent, title, text: warnings.append(text)))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda parent, title, text, *_: warnings.append(text)))
     dialog = SettingsDialog(db)
     assert not dialog._library.isChecked() and dialog._library_status.isHidden()
     dialog._library.setChecked(True)
