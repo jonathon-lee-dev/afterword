@@ -350,6 +350,36 @@ def test_settings_choose_the_service_from_a_drop_down_with_its_model_and_key(qap
     assert not summary.has_own_prompt(db)
 
 
+def test_settings_offer_openais_fast_tier_with_what_it_costs(qapp, db, data):
+    dialog = SettingsDialog(db)
+    assert dialog._service_form.isRowVisible(3) is False  # Speed is for OpenAI alone
+    dialog._service.setCurrentIndex(dialog._service.findData("openai"))
+    assert dialog._service_form.isRowVisible(3)
+    assert [dialog._speed.itemText(row) for row in range(dialog._speed.count())] == [
+        "Standard: about 55 seconds and 3 US cents",
+        "Fast: about 20 seconds and 6 US cents (3 times quicker, twice the price)",
+    ]
+    notes = " ".join(label.text() for label in dialog._speed.parentWidget().findChildren(QLabel))
+    assert "30-minute meeting" in notes and "fast tier" in notes
+    assert dialog._speed.currentData() == "" and dialog._current_choice().tier == ""  # Standard until the user chooses
+
+    dialog._speed.setCurrentIndex(dialog._speed.findData(ai.OPENAI_FAST))
+    assert dialog._current_choice().tier == "fast"
+    dialog._key.setText("sk-1")
+    dialog._ai_on.setChecked(True)
+    dialog.accept()
+    assert ai.choice(db, data) == ai.Choice("openai", "https://api.openai.com/v1", "gpt-6.1-terra", "sk-1", "fast")
+
+    again = SettingsDialog(db)
+    assert again._service_form.isRowVisible(3) and again._speed.currentData() == "fast"
+    again._service.setCurrentIndex(again._service.findData("xai"))  # another service is never asked for it
+    assert again._service_form.isRowVisible(3) is False and again._current_choice().tier == ""
+    again._service.setCurrentIndex(again._service.findData("openai"))
+    again._speed.setCurrentIndex(again._speed.findData(""))
+    again.accept()
+    assert ai.choice(db, data).tier == ""
+
+
 def test_switching_the_service_on_ticks_the_word_check_and_automatic_work(qapp, db, data):
     assert SettingsDialog(db)._auto_summary.isChecked()  # ticked from the start
     db.set_setting(summary.AUTO_SETTING, "0")  # a Save while the service was off stored them unticked
