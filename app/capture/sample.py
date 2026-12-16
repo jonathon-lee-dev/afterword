@@ -63,6 +63,18 @@ class VoiceSample:
         return np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
 
 
+def louder(samples: np.ndarray, peak_dbfs: float = -3.0) -> np.ndarray:
+    """The sample raised so its loudest point is at `peak_dbfs`; never made quieter.
+
+    A headset whose Windows input level is low records clean speech far below full scale,
+    and speech detection then finds too little of it."""
+    peak = float(np.abs(samples).max()) if len(samples) else 0.0
+    target = 10 ** (peak_dbfs / 20)
+    if peak <= 0 or peak >= target:
+        return samples
+    return (samples * (target / peak)).astype(np.float32)
+
+
 def write_sample(path: Path, samples: np.ndarray, sample_rate: int) -> None:
     """Write a sample losslessly, as the recorder writes a meeting's tracks."""
     sf.write(str(path), samples, sample_rate, format="FLAC", subtype="PCM_24")

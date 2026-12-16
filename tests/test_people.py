@@ -11,7 +11,7 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QBoxLayout, QInputDialog, QLabel, QMessageBox
 
 from app.capture import CaptureError, Device
-from app.capture.sample import VoiceSample, write_sample
+from app.capture.sample import VoiceSample, louder, write_sample
 from app.pipeline import enroll
 from app.pipeline.enroll import MIN_SAMPLE_SECONDS, SampleError, sample_print, voiceprint_of
 from app.store import voice_clips
@@ -337,6 +337,31 @@ def test_a_silent_or_short_sample_saves_nothing(page, db, monkeypatch):
     page.toggle_sample()
     assert page._sample_status.text().startswith("That was too short.")
     assert _FakeJob.files == [] and db.voiceprints() == []
+
+
+def test_a_quiet_but_clean_sample_is_used_and_only_a_faint_one_refused(page, db, monkeypatch):
+    """A Jabra headset at Windows' default level records speech near -45 dBFS: quieter than a meeting's
+    check wants, but clean, so it is made louder and used."""
+    _add(page, monkeypatch, "Priya")
+    monkeypatch.setattr(_FakeSource, "level", 0.0005)  # about -66 dBFS
+    page.toggle_sample()
+    page.toggle_sample()
+    assert page._sample_status.text().startswith("Too quiet.") and _FakeJob.files == []
+    monkeypatch.setattr(_FakeSource, "level", 0.005)  # about -46 dBFS
+    page.toggle_sample()
+    page.toggle_sample()
+    assert len(_FakeJob.files) == 1 and len(db.voiceprints()) == 1
+
+
+def test_a_quiet_sample_is_made_louder_but_never_quieter():
+    quiet = np.array([0.0, 0.01, -0.005], dtype=np.float32)
+    raised = louder(quiet)
+    assert raised.dtype == np.float32 and abs(float(np.abs(raised).max()) - 10 ** (-3 / 20)) < 1e-6
+    assert np.allclose(raised / raised[1], quiet / quiet[1])  # the same shape, only louder
+    loud = np.array([0.9, -0.95], dtype=np.float32)
+    assert louder(loud) is loud
+    silent = np.zeros(4, dtype=np.float32)
+    assert louder(silent) is silent and len(louder(np.zeros(0, dtype=np.float32))) == 0
 
 
 def test_a_sample_is_not_recorded_over_a_meeting_or_a_broken_microphone(qapp, db, tmp_path, monkeypatch):

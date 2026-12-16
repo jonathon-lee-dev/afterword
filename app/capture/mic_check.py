@@ -31,8 +31,11 @@ def _dbfs(value: float) -> float:
     return 20 * math.log10(value) if value > 0 else _FLOOR_DBFS
 
 
-def assess(samples: np.ndarray, sample_rate: int) -> MicCheck:
-    """Judge a few seconds of someone talking at the distance they will sit at."""
+def assess(samples: np.ndarray, sample_rate: int, quiet_dbfs: float = QUIET_DBFS) -> MicCheck:
+    """Judge a few seconds of someone talking at the distance they will sit at.
+
+    `quiet_dbfs` is the speech level below which it is too quiet: a voice sample, which is made
+    louder before use, passes a lower one."""
     mono = samples if samples.ndim == 1 else samples.mean(axis=1)
     frame = max(int(_FRAME_SECONDS * sample_rate), 1)
     usable = len(mono) // frame * frame
@@ -46,7 +49,7 @@ def assess(samples: np.ndarray, sample_rate: int) -> MicCheck:
 
     if peak >= CLIPPING_DBFS:
         verdict, message = "clipping", "Too loud: the sound is distorting. Lower the microphone level or move it further away."
-    elif speech < QUIET_DBFS:
+    elif speech < quiet_dbfs:
         verdict, message = "too-quiet", "Too quiet. Raise the microphone level or move the microphone closer to the speakers."
     elif speech - noise < MIN_SPEECH_OVER_NOISE_DB:
         verdict, message = (
