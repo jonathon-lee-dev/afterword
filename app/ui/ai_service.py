@@ -248,7 +248,8 @@ class AIService(QObject):
             learned = learned_words.told(self._db)  # what earlier meetings' corrections taught
             sent = [turn["text"] for turn in transcript.turns]  # to check the lines still match when the answer comes
             work = lambda: corrections.check(
-                transcript, vocabulary, owner_name, chosen, self.client, spent=spent, people=people, learned=learned
+                transcript, vocabulary, owner_name, chosen, self.client, spent=spent, people=people, learned=learned,
+                log=Path(folder) / corrections.CHECK_LOG,  # what was proposed and thrown out, kept in the background
             )
         else:
             text = summary.transcript_text(transcript)
