@@ -48,7 +48,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import corrections, summary
+from app import corrections, learned_words, summary
 from app.export.txt import hhmmss
 from app.pipeline.flags import CORRECTED_WORDS, CROSSTALK, LOW_CONFIDENCE, SPEAKER_DOUBT, SUGGESTED_WORDS
 from app.store.db import Database
@@ -1419,8 +1419,17 @@ class TranscriptView(QWidget):
             if answer == _YES:
                 self.delete_line()
             return
+        before = [dict(word) for word in turn.get("words") or []]
         self._change(self._transcript.set_text, row, text)
+        made = []
+        turns = self._transcript.turns
+        if row < len(turns) and turns[row]["text"] == " ".join(text.split()):  # saved, not put back as the file has it
+            # A word changed for another is remembered (app/learned_words.py); changed the same way often
+            # enough, it becomes a vocabulary rule, and the person is told.
+            made = learned_words.note_edit(self._db, self._transcript.folder.name, before, text, turns)
         self.refresh()
+        if made:
+            self._say(learned_words.rules_text(made))
 
     def change_speaker(self) -> None:
         row = self.current_row()
@@ -1597,7 +1606,13 @@ class TranscriptView(QWidget):
 
     def put_back_words(self, number: int) -> None:
         """Undo a correction the word check made on the selected line."""
-        if self._change(self._transcript.put_back_words, self.current_row(), number) is False:
+        made = self._transcript.word_corrections(self.current_row())
+        correction = dict(made[number]) if 0 <= number < len(made) else None
+        done = self._change(self._transcript.put_back_words, self.current_row(), number)
+        if done is True and correction is not None:
+            # Wrong here, so it no longer counts towards a vocabulary rule (app/learned_words.py).
+            learned_words.note_put_back(self._db, self._transcript.folder.name, correction)
+        if done is False:
             QMessageBox.information(self, "Correction", "These words have been changed since, so there was nothing to put back. The mark is gone.")
         self.refresh()
 

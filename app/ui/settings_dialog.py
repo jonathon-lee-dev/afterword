@@ -31,7 +31,19 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import __version__, ai, autostart, corrections, keep_recordings, library_meetings, library_sync, remote, summary, updates
+from app import (
+    __version__,
+    ai,
+    autostart,
+    corrections,
+    keep_recordings,
+    learned_words,
+    library_meetings,
+    library_sync,
+    remote,
+    summary,
+    updates,
+)
 from app.capture import teams
 from app import graph_calendar
 from app.capture.live_feed import LIVE_SETTING
@@ -595,8 +607,13 @@ class SettingsDialog(QDialog):
         self._vocabulary.setShowGrid(False)
         self._vocabulary.setMinimumHeight(150)
         self._vocabulary.setMaximumHeight(240)
-        for wrong, right in db.vocabulary():
+        # The list as it was when Settings opened: a rule learned while it is open (a word check finishing)
+        # is kept on Save, not wiped with the rows shown.
+        self._vocabulary_opened = db.vocabulary()
+        for wrong, right in self._vocabulary_opened:
             self._add_vocabulary_row(wrong, right)
+        self._learn = QCheckBox()
+        self._learn.setChecked(learned_words.is_on(db))
         add = QPushButton("Add")
         add.clicked.connect(self._add_blank_vocabulary_row)  # methods, not lambdas holding the dialog (see _check_row)
         remove = QPushButton("Remove selected")
@@ -609,6 +626,12 @@ class SettingsDialog(QDialog):
             self._note("Names, project names and acronyms the app gets wrong. Applied to the next meeting you process."),
             self._vocabulary,
             vocabulary_buttons,
+            self._check_row(self._learn, "Learn spellings from corrections"),
+            self._note(
+                "When you change a word in a transcript, or the AI word check corrects one and you leave it, the app "
+                "remembers it for the next meetings' word checks. A word corrected the same way in several meetings "
+                "is added to this list by itself, and you are told. Numbers, dates and \"not\" are never learned."
+            ),
         )
 
         # How sure the app must be to name a voice by itself: a plain choice over the two thresholds.
@@ -1303,7 +1326,9 @@ class SettingsDialog(QDialog):
         name = self._owner.text().strip()
         if name:
             self._db.set_owner(name)
-        self._db.replace_vocabulary(self.vocabulary_pairs())
+        learned_meanwhile = [pair for pair in self._db.vocabulary() if pair not in self._vocabulary_opened]
+        self._db.replace_vocabulary(self.vocabulary_pairs() + learned_meanwhile)
+        self._db.set_setting(learned_words.ENABLED_SETTING, "1" if self._learn.isChecked() else "0")
         self._db.set_setting(teams.DETECT_SETTING, "1" if self._detect.isChecked() else "0")
         self._db.set_setting(LIVE_SETTING, "1" if self._live.isChecked() else "0")
         self._db.set_setting(keep_recordings.DAYS_SETTING, str(self._keep.currentData()))
