@@ -152,6 +152,36 @@ def test_words_the_engine_was_sure_of_change_only_to_a_close_spelling_or_a_known
     assert [item["right"] for item in kept[0]] == ["Priya"]  # without them, only the attendee is known
 
 
+def test_each_proposal_thrown_out_is_told_with_the_rule_it_broke(tmp_path):
+    transcript = MeetingTranscript(make_meeting(tmp_path))
+    dropped = []
+    kept = corrections.valid(transcript, [
+        {"line": 2, "wrong": "Pria", "right": "Priya", "reason": "kept"},
+        {"line": 9, "wrong": "Pria", "right": "Priya", "reason": "r1"},
+        {"line": 2, "wrong": "Maria", "right": "Priya", "reason": "r2"},
+        {"line": 2, "wrong": "figures", "right": "accounts", "reason": "r3"},
+        "not even a dictionary",
+    ], dropped=dropped)
+    assert len(kept[1]) == 1
+    assert [(item.get("reason"), item["why"]) for item in dropped] == [
+        ("r1", "no such line"),
+        ("r2", "words not in the line"),
+        ("r3", "the engine was sure, and it is not a close spelling or a known name"),
+        (None, "not a correction"),
+    ]
+
+
+def test_check_writes_down_what_it_kept_and_threw_out(tmp_path):
+    transcript = MeetingTranscript(make_meeting(tmp_path))
+    client = FakeOpenAI(answer=proposals((2, "Pria", "Priya", "An attendee."), (1, "budget", "Siobhan", "A person.")))
+    log = tmp_path / corrections.CHECK_LOG
+    corrections.check(transcript, [], "Alex", GROK, client, log=log)
+    record = json.loads(log.read_text(encoding="utf-8"))
+    assert record["model"] == GROK.model
+    assert record["kept"] == [{"line": 2, "wrong": "Pria", "right": "Priya", "reason": "An attendee."}]
+    assert [(item["wrong"], item["right"]) for item in record["dropped"]] == [("budget", "Siobhan")]
+
+
 def test_check_knows_the_people_saved_in_the_app(tmp_path):
     transcript = MeetingTranscript(make_meeting(tmp_path))
     client = FakeOpenAI(answer=proposals((1, "budget", "Siobhan", "A person.")))

@@ -29,17 +29,25 @@ A correction keeps the time span and punctuation of the words it replaces, as th
 vocabulary list's corrections do (app/pipeline/vocabulary.py), and carries no confidence: the
 spelling is now one a person chose. transcript.raw.json, the pipeline's own output, is never changed.
 
+Each check is written down in the meeting's folder, in word-check.json: every correction the model
+proposed, the ones made, and why each of the others was thrown out, to see where misheard words slip
+through. It stays on this computer (the shared library does not send it) and nothing in the app shows it.
+
 Nothing here touches the database or Qt; the request can run on a background thread.
 """
 
+import json
 import re
+from datetime import datetime
 from difflib import SequenceMatcher
+from pathlib import Path
 
 from app import ai
 from app.pipeline.flags import LOW_CONFIDENCE, SUGGESTED_WORDS
 
 ENABLED_SETTING = "corrections_enabled"  # "1" (the default): correct misheard words (with the AI service switched on)
 PENDING_FILE = "words.pending"  # in a meeting's folder: waiting to be checked when the computer is online
+CHECK_LOG = "word-check.json"  # in a meeting's folder: what the last check proposed, made and threw out
 
 MAX_WRONG_WORDS = 4  # the most words one suggestion may replace
 MAX_RIGHT_WORDS = 6  # and put in their place
@@ -307,55 +315,97 @@ def request_text(transcript, vocabulary: list[tuple[str, str]], owner: str | Non
 
 
 def check(transcript, vocabulary: list[tuple[str, str]], owner: str | None, chosen: ai.Choice, client=None,
-          spent=None, people=(), learned=()) -> dict[int, list[dict]]:
+          spent=None, people=(), learned=(), log: Path | None = None) -> dict[int, list[dict]]:
     """Ask the chosen service for corrections, and keep the ones that pass the rules: {line index: suggestions}.
     `spent` is told the tokens used (ai.complete). `people`: the names of the people saved in the app.
-    `learned`: the corrections made in earlier meetings (learned_words.told).
+    `learned`: the corrections made in earlier meetings (learned_words.told). `log`: where to write down what
+    was proposed and what was thrown out (write_log).
     Raises ai.AIError. Goes online: run it off the window's thread."""
     if not transcript.turns:
         raise ai.AIError("The transcript has no lines to check.", final=True)
     text = request_text(transcript, vocabulary, owner, learned)
     data = ai.complete_json(chosen, text, SCHEMA, client, spent, OPENAI_EFFORT)
-    return valid(transcript, data.get("corrections"), known(transcript, vocabulary, owner, people, learned))
+    dropped: list[dict] = []
+    kept = valid(transcript, data.get("corrections"), known(transcript, vocabulary, owner, people, learned), dropped)
+    if log is not None:
+        write_log(log, chosen, kept, dropped)
+    return kept
 
 
-def valid(transcript, proposals, names: Known | None = None) -> dict[int, list[dict]]:
+def write_log(path: Path, chosen: ai.Choice, kept: dict[int, list[dict]], dropped: list[dict]) -> None:
+    """Write down a check: the corrections kept and those thrown out, with why. The last check replaces the one
+    before. A log that cannot be written is skipped: the corrections still count."""
+    record = {
+        "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "service": chosen.service,
+        "model": chosen.model,
+        "kept": [{"line": index + 1, **item} for index, items in sorted(kept.items()) for item in items],
+        "dropped": dropped,
+    }
+    try:
+        Path(path).write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def valid(transcript, proposals, names: Known | None = None, dropped: list | None = None) -> dict[int, list[dict]]:
     """The proposals that keep to the rules in this module's description, by line index. `names`: the names
-    and terms known for the meeting; without them, those the transcript itself holds."""
+    and terms known for the meeting; without them, those the transcript itself holds. `dropped`, when given,
+    is told each proposal thrown out: its line, words and reason, and `why`, the rule it broke."""
     names = names or known(transcript, [], None)
     threshold = transcript.low_confidence_below()
     kept: dict[int, list[dict]] = {}
     seen = set()
     count = 0
+
+    def drop(item, why: str) -> None:
+        if dropped is None:
+            return
+        if isinstance(item, dict):
+            dropped.append({**{name: item.get(name) for name in ("line", "wrong", "right", "reason")}, "why": why})
+        else:
+            dropped.append({"item": str(item)[:200], "why": why})
+
     for item in proposals if isinstance(proposals, list) else []:
         if count >= MAX_SUGGESTIONS:
-            break
+            drop(item, "past the most corrections one meeting may have")
+            continue
         if not isinstance(item, dict):
+            drop(item, "not a correction")
             continue
         line, wrong, right = item.get("line"), str(item.get("wrong") or "").strip(), str(item.get("right") or "").strip()
         reason = " ".join(str(item.get("reason") or "").split())[:200]
         if not isinstance(line, int) or isinstance(line, bool) or not 1 <= line <= len(transcript.turns):
+            drop(item, "no such line")
             continue
         if not wrong or not right or wrong == right:
+            drop(item, "empty or unchanged")
             continue
         if len(wrong.split()) > MAX_WRONG_WORDS or len(right.split()) > MAX_RIGHT_WORDS:
+            drop(item, "too many words")
             continue
         index = line - 1
         words = transcript.turns[index].get("words") or []
         span = find(words, wrong)
         if span is None:
+            drop(item, "words not in the line")
             continue
         old = words[span[0]:span[1]]
         if any(word.get("conf") is None for word in old):
-            continue  # spelled by the user or by the vocabulary list
+            drop(item, "spelled by the user or the vocabulary list")
+            continue
         engine_unsure = all(unsure(word, threshold) for word in old)
         if (_numeric(wrong) or _numeric(right)) and not engine_unsure:
-            continue  # a number, amount or date the speech engine was sure of
+            drop(item, "a number, amount or date the engine was sure of")
+            continue
         if _negations(wrong) != _negations(right) and not engine_unsure:
-            continue  # "will not" to "will": the sense turned around, not a word misheard
+            drop(item, "adds or takes away a 'not' the engine was sure of")
+            continue
         if not engine_unsure and not _close_spelling(wrong, right) and not names.has(wrong, right):
-            continue  # "approved" to "rejected": another word, not the same one misheard
+            drop(item, "the engine was sure, and it is not a close spelling or a known name")
+            continue
         if (index, key(wrong)) in seen:
+            drop(item, "already corrected in this line")
             continue
         seen.add((index, key(wrong)))
         kept.setdefault(index, []).append({"wrong": wrong, "right": right, "reason": reason})

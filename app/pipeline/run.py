@@ -47,6 +47,7 @@ from .nemotron import MAX_SPEAKERS as NEMOTRON_MAX_SPEAKERS
 from .nemotron import available as nemotron_available
 from .offline import blocked as network_attempts
 from .pieces import STRETCH_PADDING_SECONDS
+from .spelling import australian
 from .transcribe import ENGINES, PARAKEET_ENGINES, SpeechDetector, Transcriber, create_transcriber, usable_engine
 from .types import SpeakerSegment, Turn, Word
 from .vocabulary import Correction, apply_corrections, prompt_terms
@@ -546,10 +547,12 @@ def _run(
     del embedder
     loaded.embedder = None
 
-    # 6-9. Merge the tracks, apply the vocabulary, flag what is doubtful, name the known voices.
-    #     The vocabulary comes first: a word it corrects is the user's own spelling, not a doubt.
+    # 6-9. Merge the tracks, spell the Australian way, apply the vocabulary, flag what is doubtful, name the
+    #     known voices. The vocabulary comes after the spelling, so its rules have the last word, and before
+    #     the flags: a word it corrects is the user's own spelling, not a doubt.
     progress(stage="merge")
     turns = merge_tracks(*turns_by_track.values())
+    respelled = australian(turns)
     corrected = apply_corrections(turns, corrections)
     flag_turns(turns, spoken)
     ids = number_speakers(turns)
@@ -574,6 +577,7 @@ def _run(
             "diarizer_settings": diarizer_settings,
             "low_confidence_below": LOW_CONFIDENCE_BELOW,
             "vocabulary_corrections": corrected,
+            "australian_spellings": respelled,
             "voiceprints": {
                 "known_people": len({v.person_id for v in known}),
                 "invited_people": len(invited),  # of the known people; a voice is compared with these first
