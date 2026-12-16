@@ -714,7 +714,7 @@ class MainWindow(QMainWindow):
         self.meeting_preview.try_again.connect(self._try_again_from_preview)
         # Over the summary and the transcript, which are a processed meeting's two tabs: its name, the
         # tabs, and Focus, which hides the calendar and the meetings list to give the meeting the window.
-        self._meeting_header = MeetingHeader()
+        self._meeting_header = MeetingHeader(self.db)  # the database says who is You and whose voices are known
         # The transcript's name is the heading's; its tools for the whole meeting sit beside the tabs.
         self._meeting_header.set_tools(self.transcript_view.use_window_heading())
         self._meeting_header.set_tools(self.meeting_preview.tools, meeting_header.SUMMARY)  # Copy, Edit prompt, Summarise

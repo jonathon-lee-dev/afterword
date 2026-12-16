@@ -357,6 +357,36 @@ def test_the_summary_tools_sit_in_the_heading_and_only_with_the_summary_tab(wind
     window.hide()
 
 
+def test_a_person_is_you_voice_known_or_not_recognised_as_on_the_people_page():
+    from app.ui.meeting_header import KNOWN, UNKNOWN, YOU, person_label
+
+    assert person_label(1, 1, {1: 2}) == YOU  # the owner is You, whatever voices are kept
+    assert person_label(2, 1, {2: 1}) == KNOWN
+    assert person_label(3, 1, {2: 1}) == UNKNOWN
+    assert person_label(None, 1, {}) is None  # a name with no person behind it
+
+
+def test_the_heading_says_who_is_you_and_whose_voice_is_known(window, tmp_path, qapp):
+    import numpy as np
+
+    meeting_id, folder = _add(window, tmp_path, "2026-12-11T14:33:00+11:00")
+    owner = window.db.owner()
+    priya, tom = window.db.get_or_add_person("Priya Shah"), window.db.get_or_add_person("Tom Marsh")
+    window.db.save_voiceprint(priya.id, np.ones(4, dtype="float32"), "mic")
+    data = json.loads(Path(folder, "transcript.json").read_text(encoding="utf-8"))
+    for speaker, person in zip(data["speakers"], (priya, None, tom)):
+        speaker["person_id"] = person.id if person else None
+    data["speakers"].append(dict(_speaker("S4", owner.name), person_id=owner.id))
+    data["turns"].append(_turn("S4", 3))
+    Path(folder, "transcript.json").write_text(json.dumps(data), encoding="utf-8")
+    window._meeting_clicked(_item(window, meeting_id))
+    people = window._meeting_header._people
+    shown = [people.itemAt(i).widget() for i in range(people.count())]
+    labels = {w.findChildren(type(window._meeting_header.title))[1].text(): w.label.text() if w.label else None
+              for w in shown if hasattr(w, "label")}
+    assert labels == {"Tom Marsh": "Not recognised yet", "Priya Shah": "Voice known", "Alex": "You"}
+
+
 def test_with_no_summary_the_preview_says_how_to_get_one(window, tmp_path):
     meeting_id, _ = _add(window, tmp_path, "2026-12-11T11:25:00+11:00")
     window._meeting_clicked(_item(window, meeting_id))
