@@ -898,6 +898,32 @@ def test_the_icon_and_a_second_copy_of_the_app_bring_the_hidden_window_back(wind
     window.hide()
 
 
+def test_asked_to_make_way_for_newer_code_the_app_quits_only_when_idle(window, monkeypatch):
+    quits = []
+    monkeypatch.setattr(window, "quit_app", lambda: quits.append(True))
+    monkeypatch.setattr(QApplication, "activeWindow", staticmethod(lambda: None))
+    window.hide()
+
+    window._queue.append("a meeting waiting to be processed")
+    window.handle_request(b"quit-if-idle")  # scripts/follow_main.ps1
+    assert not quits
+    window._queue.clear()
+
+    monkeypatch.setattr(QApplication, "activeWindow", staticmethod(lambda: window))
+    window.handle_request(b"quit-if-idle")
+    assert not quits  # in use
+
+    monkeypatch.setattr(QApplication, "activeWindow", staticmethod(lambda: None))
+    window.handle_request(b"quit-if-idle")
+    assert quits == [True]
+
+    quits.clear()
+    window.record_view.start()
+    window.handle_request(b"quit-if-idle")
+    assert not quits and window.record_view.is_recording  # a recording is never cut short
+    window.record_view.stop()
+
+
 def test_a_teams_meeting_is_recorded_while_the_window_stays_hidden(window, tray):
     state = {"in_meeting": False}
     window.watch_meetings(lambda: state["in_meeting"])
