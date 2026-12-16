@@ -45,7 +45,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import library_sync, remote, single_instance, updates
+from app import keep_recordings, library_sync, remote, single_instance, updates
 from app.capture import teams
 from app.store.db import Database, Meeting
 from app.store.files import write_json
@@ -522,6 +522,15 @@ class MainWindow(QMainWindow):
         self._server_timer.timeout.connect(self._check_server)
         self._server_check: _ServerCheck | None = None
         self._server_message = ""  # why the last meeting is waiting for the server, for its tooltip
+        # Recordings kept longer than Settings says are deleted (app/keep_recordings.py): soon after starting,
+        # then every hour. Timers of the window's own, so none outlives it.
+        self._recordings_first = QTimer(self)
+        self._recordings_first.setSingleShot(True)
+        self._recordings_first.setInterval(keep_recordings.FIRST_CHECK_MS)
+        self._recordings_first.timeout.connect(self.drop_old_recordings)
+        self._recordings_timer = QTimer(self)
+        self._recordings_timer.setInterval(keep_recordings.CHECK_EVERY_MS)
+        self._recordings_timer.timeout.connect(self.drop_old_recordings)
         self._closing_dialogs: list[QWidget] = []  # closed Settings, deleted once their threads end
         self._watched_threads: set = set()
 
@@ -752,6 +761,8 @@ class MainWindow(QMainWindow):
         self.refresh_meetings()
         # Meetings still waiting for a summary from an earlier session, once the window is up.
         QTimer.singleShot(0, self.ai.run_pending)
+        self._recordings_first.start()
+        self._recordings_timer.start()
 
     # The look
 
@@ -929,6 +940,7 @@ class MainWindow(QMainWindow):
         meetings = self.db.meetings()
         library = self.db.library_meetings()  # the shared library's meetings (app/library_meetings.py)
         sound_gone = self.db.sound_gone_from_library()
+        sound_kept = self.db.sound_in_library()
         self._meeting_days = {when.date() for when in map(meeting_list.started, meetings) if when}
         groups: dict[str, list] = {}  # by heading, in the order they first come: newest first
         for meeting in meetings:
@@ -972,8 +984,10 @@ class MainWindow(QMainWindow):
                 item = QListWidgetItem(meeting_label(meeting, status))
                 title, detail = meeting_list.row_text(meeting, info, kind, Path(meeting.folder).name)
                 elsewhere = library_origin(meeting, library)
-                if elsewhere and not has_sound(meeting):
-                    where = "sound no longer kept" if meeting.uid in sound_gone else "sound on the server"
+                if (elsewhere and not has_sound(meeting)) or keep_recordings.deleted_here(self.db, meeting):
+                    # Another computer's, fetched when opened; or this one's, deleted after the time in Settings.
+                    on_server = meeting.uid not in sound_gone and (bool(elsewhere) or meeting.uid in sound_kept)
+                    where = "sound on the server" if on_server else "sound no longer kept"
                     detail = f"{detail} · {where}" if detail else where
                 item.setData(Qt.ItemDataRole.UserRole, meeting.id)
                 item.setData(_DETAILS, (title, detail, status, words))
@@ -1378,6 +1392,10 @@ class MainWindow(QMainWindow):
         meeting = self._meeting_for(folder)
         if meeting is not None and self._library_sync is not None and not has_sound(meeting):
             self._library_sync.want_sound(meeting.uid)  # a meeting from the library: its sound is fetched now
+        # What playing a line says while there is no sound here: on its way, or no longer kept.
+        self.transcript_view.sound_on_server = (
+            meeting is None or not keep_recordings.deleted_here(self.db, meeting) or self._sound_on_server(meeting)
+        )
         self._show_heading(folder, meeting, 0)  # first, so the count the transcript sends when drawn is its own
         self.transcript_view.open(folder, meeting.id if meeting else None)
         self._selected_id = meeting.id if meeting else None
@@ -1516,8 +1534,31 @@ class MainWindow(QMainWindow):
             return  # something is being typed there: not swept away
         self.people_view.refresh()
 
+    def _sound_on_server(self, meeting: Meeting) -> bool:
+        """Whether the shared library keeps a meeting's recording, to fetch when it is wanted here."""
+        if not meeting.uid or meeting.uid in self.db.sound_gone_from_library():
+            return False
+        return bool(library_origin(meeting, self.db.library_meetings())) or meeting.uid in self.db.sound_in_library()
+
+    def drop_old_recordings(self) -> int:
+        """Delete the recordings kept longer than Settings says, leaving alone the meetings being recorded,
+        processed, waiting or open. The number of meetings whose recording went."""
+        if self._shut or not keep_recordings.days(self.db):
+            return 0
+        keep = {self._recording_folder, self._processing_folder, *self._queue}
+        if self.transcript_view.transcript is not None:
+            keep.add(str(self.transcript_view.transcript.folder))
+        try:
+            gone = keep_recordings.delete_old_recordings(self.db, keep)
+        except Exception:  # noqa: BLE001 - tried again at the next look; never stops the app
+            log_problem(self._data_dir, "Old recordings could not be deleted")
+            return 0
+        if gone:
+            self.refresh_meetings()  # their rows now say the sound is no longer kept
+        return gone
+
     def open_settings(self) -> None:
-        status = self._library_sync.status if self._library_sync is not None else ""
+        status =self._library_sync.status if self._library_sync is not None else ""
         dialog = SettingsDialog(self.db, self, busy=self.update_blocker, library_status=status)
         try:
             saved = dialog.exec()
@@ -1536,6 +1577,7 @@ class MainWindow(QMainWindow):
             self.people_view.refresh()  # the owner's name may have changed
             self.ai.run_pending()  # a key fixed, say, lets waiting work go ahead
             self._start_library_sync()  # sharing ticked or unticked, or the server changed
+            self.drop_old_recordings()  # a shorter time for keeping recordings, already confirmed
 
     def _delete_closed_dialogs(self) -> None:
         """Delete the closed dialogs whose work in the background (a sign-in, an update check) has ended.
@@ -1703,13 +1745,19 @@ class MainWindow(QMainWindow):
     def reprocess(self, folder: str) -> None:
         """Process a meeting again, for example with the number of speakers now known."""
         meeting = self._meeting_for(folder)
-        if meeting is not None and not has_sound(meeting) and library_origin(meeting, self.db.library_meetings()):
+        if meeting is not None and not has_sound(meeting) and self._sound_on_server(meeting):
             if self._library_sync is not None and meeting.uid:
                 self._library_sync.want_sound(meeting.uid)
             QMessageBox.information(
                 self, "Process again",
                 "This meeting's recording is not on this computer yet. It is fetched from the processing server when "
                 "the meeting is opened and the server can be reached; then it can be processed again.",
+            )
+            return
+        if meeting is not None and keep_recordings.deleted_here(self.db, meeting):
+            QMessageBox.information(
+                self, "Process again",
+                "This meeting's recording is no longer kept, so it cannot be processed again. Its transcript is kept.",
             )
             return
         path = Path(folder) / MEETING_JSON
@@ -2029,6 +2077,8 @@ class MainWindow(QMainWindow):
             self._stop_recording_to_quit()
         self._meeting_timer.stop()
         self._server_timer.stop()
+        self._recordings_first.stop()
+        self._recordings_timer.stop()
         if self._server_check is not None:
             # It is only waiting for the server's answer. Give it a moment, then stop it: nothing is half-written.
             self._server_check.done.disconnect()

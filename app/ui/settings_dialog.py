@@ -1,6 +1,6 @@
 """Settings, on six pages chosen from a list down the left: General (the owner's name, starting at login,
 installing a newer version from its zip file), Recording (Teams meeting detection, processing during the
-meeting), Names and vocabulary (the vocabulary list, the naming thresholds), Processing server (making
+meeting, how long recordings are kept), Names and vocabulary (the vocabulary list, the naming thresholds), Processing server (making
 transcripts on the organisation's server), Microsoft 365 (the calendar, Teams transcripts) and the AI service
 for summaries and corrections. The saved voices are on the People page."""
 
@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import __version__, ai, autostart, corrections, library_meetings, library_sync, remote, summary, updates
+from app import __version__, ai, autostart, corrections, keep_recordings, library_meetings, library_sync, remote, summary, updates
 from app.capture import teams
 from app import graph_calendar
 from app.capture.live_feed import LIVE_SETTING
@@ -193,6 +193,14 @@ NAMING_CHOICES = (
 )
 
 
+KEEP_QUESTION = "How long should this computer keep each meeting's recording?"
+
+
+def size_words(size: int) -> str:
+    """A number of bytes as a person says it: 0 MB, 12 MB, 1.4 GB."""
+    return f"{size / 1024**3:.1f} GB" if size >= 1024**3 else f"{max(1, round(size / 1024**2)) if size else 0} MB"
+
+
 def naming_thresholds(db: Database) -> tuple[float, float]:
     """The saved match threshold and margin, or the app's own where one is missing or not a number."""
     pair = []
@@ -343,6 +351,30 @@ class SettingsDialog(QDialog):
             self._note(
                 "Voiceprints are made by a lighter method, most of them during the meeting. The voiceprints are "
                 "the same. With this off they are all made after the meeting, the earlier way."
+            ),
+        )
+
+        # How long recordings are kept on this computer (app/keep_recordings.py): for good unless a time is chosen
+        self._keep = theme.DropDown()
+        self._keep.setAccessibleName(KEEP_QUESTION)
+        for number, label, _ in keep_recordings.CHOICES:
+            self._keep.addItem(label, number)
+        kept = keep_recordings.days(db)
+        if self._keep.findData(kept) < 0:  # set some other way: kept as it is unless another is chosen
+            self._keep.addItem(f"For {keep_recordings.described(kept)}", kept)
+        self._keep.setCurrentIndex(self._keep.findData(kept))
+        keep_question = QLabel(KEEP_QUESTION)
+        keep_question.setWordWrap(True)
+        keep_section = self._section(
+            "Keeping recordings",
+            keep_question,
+            self._keep,
+            self._note(
+                "After that time a meeting's recording is deleted from this computer. Its transcript, its summary "
+                "and the voices saved from it are kept, but it can no longer be played or processed again here. A "
+                "meeting being recorded, processed or open keeps its recording until it is done, and a shared "
+                "meeting keeps it until the processing server has it. If the server still keeps a recording, "
+                "opening the meeting fetches it again."
             ),
         )
 
@@ -625,7 +657,10 @@ class SettingsDialog(QDialog):
         # The pages: a name, its icon, a line on what it holds, and its sections.
         pages = (
             ("General", "user", "Your name, starting up, and updates.", (owner_section, login_section, updates_section)),
-            ("Recording", "mic", "Teams meetings, and how meetings are processed.", (detect_section, live_section)),
+            (
+                "Recording", "mic", "Teams meetings, how meetings are processed, and how long recordings are kept.",
+                (detect_section, live_section, keep_section),
+            ),
             ("Names and vocabulary", "said", "Words the app gets wrong, and when voices are named.", (vocabulary_section, naming_section)),
             ("Processing server", "server", "Optional. Make transcripts on your organisation's server.", (server_section,)),
             ("Microsoft 365", "calendar", "Optional. The people invited to a meeting, and Teams transcripts.", (calendar_section,)),
@@ -633,6 +668,7 @@ class SettingsDialog(QDialog):
         )
         self._ai_page = len(pages) - 1
         self._server_page = [page[0] for page in pages].index("Processing server")
+        self._recording_page = [page[0] for page in pages].index("Recording")
         self._nav = QListWidget()
         self._nav.setObjectName("settings_nav")
         self._nav.setAccessibleName("Settings pages")
@@ -974,7 +1010,7 @@ class SettingsDialog(QDialog):
         if not (self._library.isChecked() and self._library_meetings.isChecked()) or library_sync.meetings_on(self._db):
             return True
         count, size = library_meetings.upload_size(self._db)
-        megabytes = f"{size / 1024**3:.1f} GB" if size >= 1024**3 else f"{max(1, round(size / 1024**2)) if size else 0} MB"
+        megabytes = size_words(size)
         answer = QMessageBox.question(
             self,
             "Share meetings",
@@ -1010,6 +1046,31 @@ class SettingsDialog(QDialog):
             return True
         self._show_page(self._server_page)
         self._library.setChecked(False)
+        return False
+
+    def _keep_agreed(self) -> bool:
+        """A shorter time for keeping recordings, that would delete some at once, is confirmed first."""
+        chosen, current = self._keep.currentData(), keep_recordings.days(self._db)
+        if not chosen or (current and chosen >= current):
+            return True
+        found = keep_recordings.old_recordings(self._db, chosen)
+        if not found:
+            return True
+        count = len(found)
+        answer = QMessageBox.question(
+            self,
+            "Keeping recordings",
+            f"Delete from this computer the recordings of the {count} meeting{'' if count == 1 else 's'} more than "
+            f"{keep_recordings.described(chosen)} old ({size_words(keep_recordings.size_of(found))})?\n\nTheir "
+            "transcripts, summaries and saved voices are kept, but they can no longer be played or processed again "
+            "here, unless the processing server still keeps their recordings.",
+            _YES_NO,
+            _NO,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            return True
+        self._show_page(self._recording_page)
+        self._keep.setCurrentIndex(self._keep.findData(current))
         return False
 
     def _save_server_settings(self) -> None:
@@ -1200,7 +1261,13 @@ class SettingsDialog(QDialog):
         summary.set_prompt(self._db, self._prompt.text())
 
     def accept(self) -> None:
-        if not self._owner_agreed() or not self._ai_agreed() or not self._server_agreed() or not self._library_agreed():
+        if (
+            not self._owner_agreed()
+            or not self._ai_agreed()
+            or not self._server_agreed()
+            or not self._library_agreed()
+            or not self._keep_agreed()
+        ):
             self.update_to_install = None  # Settings stays open; Restart to update can be clicked again
             return
         name = self._owner.text().strip()
@@ -1209,6 +1276,7 @@ class SettingsDialog(QDialog):
         self._db.replace_vocabulary(self.vocabulary_pairs())
         self._db.set_setting(teams.DETECT_SETTING, "1" if self._detect.isChecked() else "0")
         self._db.set_setting(LIVE_SETTING, "1" if self._live.isChecked() else "0")
+        self._db.set_setting(keep_recordings.DAYS_SETTING, str(self._keep.currentData()))
         self._save_calendar_settings()
         self._save_ai_settings()
         self._save_server_settings()

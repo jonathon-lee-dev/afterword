@@ -782,6 +782,16 @@ class Database:
                 (*local, meeting, name),
             )
 
+    def library_file_gone_here(self, meeting: str, name: str) -> None:
+        """This computer's copy of a file was deleted (an old recording, app/keep_recordings.py): the library's
+        copy is then fetched again when it is wanted here, as for a meeting another computer recorded."""
+        with self._db:
+            self._db.execute(
+                "UPDATE shared_files SET have = 0, local_sha256 = NULL, local_size = NULL, local_mtime = NULL "
+                "WHERE meeting = ? AND name = ?",
+                (meeting, name),
+            )
+
     def forget_library_meeting(self, uid: str) -> None:
         """The library deleted this meeting: forget it was shared, so deleting it here is not sent back."""
         with self._db:
@@ -792,6 +802,11 @@ class Database:
     def sound_gone_from_library(self) -> set[str]:
         """The meetings whose sound the library no longer keeps (the server deletes it after a set time)."""
         rows = self._db.execute("SELECT DISTINCT meeting FROM shared_files WHERE name IN ('mic.flac', 'system.flac') AND sha256 = ''")
+        return {meeting for (meeting,) in rows}
+
+    def sound_in_library(self) -> set[str]:
+        """The meetings whose sound the library keeps, all of it or some."""
+        rows = self._db.execute("SELECT DISTINCT meeting FROM shared_files WHERE name IN ('mic.flac', 'system.flac') AND sha256 <> ''")
         return {meeting for (meeting,) in rows}
 
     def meeting_numbers(self) -> dict[str, int]:

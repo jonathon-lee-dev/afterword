@@ -135,7 +135,7 @@ It is all under `library` in the data folder: `library.db`, and one folder per m
 - **Back it up.** With a library, the server holds the master copy. A laptop keeps the meetings it recorded or opened, but not the others. Back up the whole data folder while the server is stopped, or with a snapshot of the volume.
 - **Encrypt the disk.** It now holds recordings and voiceprints for as long as they are kept.
 - **Disk.** Sound is nearly all of it: up to about 400 MB for each hour of meeting (to be measured). The library refuses new files when the disk is nearly full, and the laptops say so.
-- **Keeping sound for a set time.** Set `AFTERWORD_SERVER_KEEP_SOUND_DAYS` to delete each meeting's two tracks that many days after the meeting (looked for once an hour). The transcript, summary and voices stay, and so does any copy a laptop already has. Elsewhere the meeting says *sound no longer kept*, and it can no longer be played there or processed again. Off by default.
+- **Keeping sound for a set time.** Set `AFTERWORD_SERVER_KEEP_SOUND_DAYS` to delete each meeting's two tracks that many days after the meeting (looked for once an hour). The transcript, summary and voices stay, and so does any copy a laptop already has. Elsewhere the meeting says *sound no longer kept*, and it can no longer be played there or processed again. Off by default. Each laptop has its own limit for its copies, in Settings (Recording), also off by default; a laptop's own limit never deletes the server's copy, and a recording the server still keeps is fetched again when the meeting is opened.
 
 ### Libraries
 
