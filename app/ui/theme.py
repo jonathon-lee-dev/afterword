@@ -543,7 +543,7 @@ def _paint_shadow(window: QWidget) -> None:
     rings = SHADOW - _SHADOW_DROP
     shade = QColor(0, 0, 0, max(1, _SHADOW_ALPHA.get(_current, 60) // rings))
     painter.setBrush(shade)
-    radius = window.property("panel_radius") or (8 if isinstance(window, QMenu) else 6)  # the panel's own corner
+    radius = window.property("panel_radius") or 8  # the panel's own corner: a menu's and a drop-down list's
     panel = QRectF(_panel(window)).translated(0, _SHADOW_DROP)
     for spread in range(rings, 0, -1):
         painter.drawRoundedRect(panel.adjusted(-spread, -spread, spread, spread), radius + spread, radius + spread)
@@ -561,6 +561,7 @@ class _PopupShadow(QObject):
         elif kind == QEvent.Type.Show:
             self._place(watched)
         elif kind == QEvent.Type.MouseButtonPress and self._in_shadow(watched, event.position().toPoint()):
+            watched.setAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)  # the shadow may lie over the box it opened from
             watched.close()
             return True
         return False

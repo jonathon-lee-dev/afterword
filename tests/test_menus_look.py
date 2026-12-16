@@ -128,6 +128,28 @@ def test_a_click_on_an_open_drop_downs_box_closes_it_without_opening_it_again(lo
     box.close()
 
 
+def test_a_click_on_the_calendar_button_closes_the_open_date_picker_without_reopening_it(look):
+    from datetime import date
+
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QPushButton
+
+    from app.ui.meeting_list import DatePopup
+
+    button = QPushButton("Calendar")
+    button.resize(120, 34)
+    button.show()
+    popup = DatePopup()
+    popup.open_under(button, {date(2026, 12, 1)}, None)
+    point = popup.mapFromGlobal(button.mapToGlobal(QPoint(20, 8)))  # clear of the shadow's reach
+    assert not popup.rect().contains(point)
+    QTest.mousePress(popup.windowHandle(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
+    assert not popup.isVisible()
+    assert popup.testAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)
+    button.close()
+
+
 def test_a_text_browser_has_the_same_rounded_box_as_a_text_box(look):
     # The live notes, the draft and the summary: a text box's edge with a round corner, as Windows 11
     # draws it (faint, a darker line along the bottom), not Fusion's square sunken frame.
