@@ -2313,6 +2313,236 @@ First 30 min of 03-board-room-hour (248 lines, ~7,600 tokens), sent with main's 
 - cost per summary usd: terra 0.015, terra fast 0.031, luna 0.002, luna fast 0.004
 - Note: Checklist: 12 decisions, 20 actions, 18 facts from the reference transcript, matched by patterns (score_summaries.py); 4 of the 12 summaries also read in full against the reference. Both terra settings gave every decision and action in every run. gpt-6-luna left out 2-4 actions a run and made small mistakes in who does what (for example James testing the air conditioning; Helen giving the auditors the schedule). No invented figures found in any summary.
 
+### Summary faithfulness on the three test meetings: the default prompt, each statement checked against the transcript
+
+`2026-12-15-summary-faithfulness-on-the-three-test-meetings-the-default-prompt-each-statement-checked-against-the-transcript` · 2026-12-15 · 01-teams-call, 02-board-room, 03-board-room-hour
+
+scripts/summary_check.py: the summary cut into numbered statements and each one judged against the transcript by a second request to the same service; --plant adds made-up statements to measure the check
+
+- service: openai
+- model: gpt-6.1-terra
+- own prompt: False
+- summaries: 6
+- statements: 167
+- not in transcript: 0
+- wrong detail: 0
+- not judged: 0
+- decisions and actions: 99
+- decisions and actions not in transcript: 0
+- decisions and actions wrong detail: 0
+- left out: 19
+- planted: 24
+- planted caught: 24
+- tokens: requests 12; input tokens 82721; output tokens 14663
+- meetings:
+
+| meeting | run | statements | not in transcript | wrong detail | not judged | decisions and actions | decisions and actions not in transcript | decisions and actions wrong detail | left out | planted | planted caught |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 01-teams-call | 1 | 17 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 4 | 4 |
+| 01-teams-call | 2 | 18 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 4 | 4 |
+| 02-board-room | 1 | 15 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 4 | 4 |
+| 02-board-room | 2 | 14 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 4 | 4 |
+| 03-board-room-hour | 1 | 51 | 0 | 0 | 0 | 35 | 0 | 0 | 11 | 4 | 4 |
+| 03-board-room-hour | 2 | 52 | 0 | 0 | 0 | 34 | 0 | 0 | 8 | 4 | 4 |
+
+- Note: Synthetic test meetings, speakers unnamed (Speaker 1, 2...). Two summaries written for each meeting. Four made-up statements planted in each summary before the check, to measure the check itself.
+
+### Summary faithfulness on the three test meetings: a prompt that asks for every decision and action item, however small
+
+`2026-12-15-summary-faithfulness-on-the-three-test-meetings-a-prompt-that-asks-for-every-decision-and-action-item-however-small` · 2026-12-15 · 01-teams-call, 02-board-room, 03-board-room-hour
+
+scripts/summary_check.py: the summary cut into numbered statements and each one judged against the transcript by a second request to the same service; --plant adds made-up statements to measure the check
+
+- service: openai
+- model: gpt-6.1-terra
+- own prompt: True
+- summaries: 6
+- statements: 301
+- not in transcript: 0
+- wrong detail: 0
+- not judged: 0
+- decisions and actions: 224
+- decisions and actions not in transcript: 0
+- decisions and actions wrong detail: 0
+- left out: 2
+- planted: 24
+- planted caught: 24
+- tokens: requests 12; input tokens 85475; output tokens 17326
+- meetings:
+
+| meeting | run | statements | not in transcript | wrong detail | not judged | decisions and actions | decisions and actions not in transcript | decisions and actions wrong detail | left out | planted | planted caught |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 01-teams-call | 1 | 23 | 0 | 0 | 0 | 12 | 0 | 0 | 0 | 4 | 4 |
+| 01-teams-call | 2 | 20 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 4 | 4 |
+| 02-board-room | 1 | 21 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 4 | 4 |
+| 02-board-room | 2 | 20 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 4 | 4 |
+| 03-board-room-hour | 1 | 115 | 0 | 0 | 0 | 94 | 0 | 0 | 0 | 4 | 4 |
+| 03-board-room-hour | 2 | 102 | 0 | 0 | 0 | 82 | 0 | 0 | 2 | 4 | 4 |
+
+- Note: Synthetic test meetings only. The prompt is the default with one sentence added under Decisions and one under Action items: go through the transcript from start to finish and leave none out, however small. Compare with the default prompt's entry of the same day.
+- Note: The summaries were about 40% longer: 01 and 02 about 370 words (default prompt 250-300); the hour meeting 1,918 and 2,004 words (default 1,364 and 1,315), with 25-30 decisions and 57-63 action items (default 10-11 and 24). Prompt file: scratchpad prompt-every-item.txt. Not adopted: the length is the user's choice.
+
+### Known voices named in later meetings: the three test meetings
+
+`2026-12-15-known-voices-named-in-later-meetings-the-three-test-meetings` · 2026-12-15 · 01-teams-call, 02-board-room, 03-board-room-hour
+
+scripts/known_voices.py: each meeting processed once; for every ordered pair, the first meeting's voices saved under their true names and the later meeting's voices put to voiceprints.match_people
+
+- threshold: 0.7
+- margin: 0.15
+- meetings: ["01-teams-call", "02-board-room", "03-board-room-hour"]
+- attendees given: named right 22; named wrong 0; known left unnamed 0; new left unnamed 6; new given a name 0; too little speech 0; known voices 22; known named right share 1.0; new voices 6; wrong names 0
+- no attendees: named right 22; named wrong 0; known left unnamed 0; new left unnamed 6; new given a name 0; too little speech 0; known voices 22; known named right share 1.0; new voices 6; wrong names 0
+- pairs:
+
+| first | later | attendees given | no attendees |
+|---|---|---|---|
+| 01-teams-call | 02-board-room | {"known_people": ["Alex", "Mei", "Priya", "Tom"], "counts": {"named_right": 3, "named_wrong": 0, "known_left_unnamed": 0, "new_left_unnamed": 2, "new_given_a_name": 0, "too_little_speech": 0}, "voices": [{"voice": "S1", "really": "Alex", "seconds": 23.9, "met_before": true, "own_score": 0.972, "best_other_score": 0.258, "named": "Alex", "group": "named_right"}, {"voice": "S2", "really": "Priya", "seconds": 19.5, "met_before": true, "own_score": 0.944, "best_other_score": 0.203, "named": "Priya", "group": "named_right"}, {"voice": "S3", "really": "James", "seconds": 17.3, "met_before": false, "own_score": null, "best_other_score": 0.151, "named": null, "group": "new_left_unnamed"}, {"voice": "S4", "really": "Helen", "seconds": 15.7, "met_before": false, "own_score": null, "best_other_score": 0.381, "named": null, "group": "new_left_unnamed"}, {"voice": "S5", "really": "Tom", "seconds": 13.9, "met_before": true, "own_score": 0.918, "best_other_score": 0.056, "named": "Tom", "group": "named_right"}]} | {"known_people": ["Alex", "Mei", "Priya", "Tom"], "counts": {"named_right": 3, "named_wrong": 0, "known_left_unnamed": 0, "new_left_unnamed": 2, "new_given_a_name": 0, "too_little_speech": 0}, "voices": [{"voice": "S1", "really": "Alex", "seconds": 23.9, "met_before": true, "own_score": 0.972, "best_other_score": 0.258, "named": "Alex", "group": "named_right"}, {"voice": "S2", "really": "Priya", "seconds": 19.5, "met_before": true, "own_score": 0.944, "best_other_score": 0.203, "named": "Priya", "group": "named_right"}, {"voice": "S3", "really": "James", "seconds": 17.3, "met_before": false, "own_score": null, "best_other_score": 0.151, "named": null, "group": "new_left_unnamed"}, {"voice": "S4", "really": "Helen", "seconds": 15.7, "met_before": false, "own_score": null, "best_other_score": 0.381, "named": null, "group": "new_left_unnamed"}, {"voice": "S5", "really": "Tom", "seconds": 13.9, "met_before": true, "own_score": 0.918, "best_other_score": 0.056, "named": "Tom", "group": "named_right"}]} |
+| 01-teams-call | 03-board-room-hour | {"known_people": ["Alex", "Mei", "Priya", "Tom"], "counts": {"named_right": 3, "named_wrong": 0, "known_left_unnamed": 0, "new_left_unnamed": 2, "new_given_a_name": 0, "too_little_speech": 0}, "voices": [{"voice": "S1", "really": "Alex", "seconds": 30.0, "met_before": true, "own_score": 0.942, "best_other_score": 0.264, "named": "Alex", "group": "named_right"}, {"voice": "S2", "really": "James", "seconds": 30.0, "met_before": false, "own_score": null, "best_other_score": 0.175, "named": null, "group": "new_left_unnamed"}, {"voice": "S3", "really": "Helen", "seconds": 30.0, "met_before": false, "own_score": null, "best_other_score": 0.348, "named": null, "group": "new_left_unnamed"}, {"voice": "S4", "really": "Tom", "seconds": 30.0, "met_before": true, "own_score": 0.911, "best_other_score": 0.06, "named": "Tom", "group": "named_right"}, {"voice": "S5", "really": "Priya", "seconds": 30.0, "met_before": true, "own_score": 0.906, "best_other_score": 0.189, "named": "Priya", "group": "named_right"}]} | {"known_people": ["Alex", "Mei", "Priya", "Tom"], "counts": {"named_right": 3, "named_wrong": 0, "known_left_unnamed": 0, "new_left_unnamed": 2, "new_given_a_name": 0, "too_little_speech": 0}, "voices": [{"voice": "S1", "really": "Alex", "seconds": 30.0, "met_before": true, "own_score": 0.942, "best_other_score": 0.264, "named": "Alex", "group": "named_right"}, {"voice": "S2", "really": "James", "seconds": 30.0, "met_before": false, "own_score": null, "best_other_score": 0.175, "named": null, "group": "new_left_unnamed"}, {"voice": "S3", "really": "Helen", "seconds": 30.0, "met_before": false, "own_score": null, "best_other_score": 0.348, "named": null, "group": "new_left_unnamed"}, {"voice": "S4", "really": "Tom", "seconds": 30.0, "met_before": true, "own_score": 0.911, "best_other_score": 0.06, "named": "Tom", "group": "named_right"}, {"voice": "S5", "really": "Priya", "seconds": 30.0, "met_before": true, "own_score": 0.906, "best_other_score": 0.189, "named": "Priya", "group": "named_right"}]} |
+| 02-board-room | 01-teams-call | {"known_people": ["Alex", "Helen", "James", "Priya", "Tom"], "counts": {"named_right": 3, "named_wrong": 0, "known_left_unnamed": 0, "new_left_unnamed": 1, "new_given_a_name": 0, "too_little_speech": 0}, "voices": [{"voice": "S1", "really": "Alex", "seconds": 30.0, "met_before": true, "own_score": 0.972, "best_other_score": 0.132, "named": "Alex", "group": "named_right"}, {"voice": "S2", "really": "Priya", "seconds": 30.0, "met_before": true, "own_score": 0.944, "best_other_score": 0.381, "named": "Priya", "group": "named_right"}, {"voice": "S3", "really": "Tom", "seconds": 4.8, "met_before": true, "own_score": 0.918, "best_other_score": 0.146, "named": "Tom", "group": "named_right"}, {"voice": "S4", "really": "Mei", "seconds": 24.0, "met_before": false, "own_score": null, "best_other_score": 0.258, "named": null, "group": "new_left_unnamed"}]} | {"known_people": ["Alex", "Helen", "James", "Priya", "Tom"], "counts": {"named_right": 3, "named_wrong": 0, "known_left_unnamed": 0, "new_left_unnamed": 1, "new_given_a_name": 0, "too_little_speech": 0}, "voices": [{"voice": "S1", "really": "Alex", "seconds": 30.0, "met_before": true, "own_score": 0.972, "best_other_score": 0.132, "named": "Alex", "group": "named_right"}, {"voice": "S2", "really": "Priya", "seconds": 30.0, "met_before": true, "own_score": 0.944, "best_other_score": 0.381, "named": "Priya", "group": "named_right"}, {"voice": "S3", "really": "Tom", "seconds": 4.8, "met_before": true, "own_score": 0.918, "best_other_score": 0.146, "named": "Tom", "group": "named_right"}, {"voice": "S4", "really": "Mei", "seconds": 24.0, "met_before": false, "own_score": null, "best_other_score": 0.258, "named": null, "group": "new_left_unnamed"}]} |
+| 02-board-room | 03-board-room-hour | {"known_people": ["Alex", "Helen", "James", "Priya", "Tom"], "counts": {"named_right": 5, "named_wrong": 0, "known_left_unnamed": 0, "new_left_unnamed": 0, "new_given_a_name": 0, "too_little_speech": 0}, "voices": [{"voice": "S1", "really": "Alex", "seconds": 30.0, "met_before": true, "own_score": 0.947, "best_other_score": 0.139, "named": "Alex", "group": "named_right"}, {"voice": "S2", "really": "James", "seconds": 30.0, "met_before": true, "own_score": 0.951, "best_other_score": 0.253, "named": "James", "group": "named_right"}, {"voice": "S3", "really": "Helen", "seconds": 30.0, "met_before": true, "own_score": 0.849, "best_other_score": 0.374, "named": "Helen", "group": "named_right"}, {"voice": "S4", "really": "Tom", "seconds": 30.0, "met_before": true, "own_score": 0.961, "best_other_score": 0.198, "named": "Tom", "group": "named_right"}, {"voice": "S5", "really": "Priya", "seconds": 30.0, "met_before": true, "own_score": 0.939, "best_other_score": 0.438, "named": "Priya", "group": "named_right"}]} | {"known_people": ["Alex", "Helen", "James", "Priya", "Tom"], "counts": {"named_right": 5, "named_wrong": 0, "known_left_unnamed": 0, "new_left_unnamed": 0, "new_given_a_name": 0, "too_little_speech": 0}, "voices": [{"voice": "S1", "really": "Alex", "seconds": 30.0, "met_before": true, "own_score": 0.947, "best_other_score": 0.139, "named": "Alex", "group": "named_right"}, {"voice": "S2", "really": "James", "seconds": 30.0, "met_before": true, "own_score": 0.951, "best_other_score": 0.253, "named": "James", "group": "named_right"}, {"voice": "S3", "really": "Helen", "seconds": 30.0, "met_before": true, "own_score": 0.849, "best_other_score": 0.374, "named": "Helen", "group": "named_right"}, {"voice": "S4", "really": "Tom", "seconds": 30.0, "met_before": true, "own_score": 0.961, "best_other_score": 0.198, "named": "Tom", "group": "named_right"}, {"voice": "S5", "really": "Priya", "seconds": 30.0, "met_before": true, "own_score": 0.939, "best_other_score": 0.438, "named": "Priya", "group": "named_right"}]} |
+| 03-board-room-hour | 01-teams-call | {"known_people": ["Alex", "Helen", "James", "Priya", "Tom"], "counts": {"named_right": 3, "named_wrong": 0, "known_left_unnamed": 0, "new_left_unnamed": 1, "new_given_a_name": 0, "too_little_speech": 0}, "voices": [{"voice": "S1", "really": "Alex", "seconds": 30.0, "met_before": true, "own_score": 0.942, "best_other_score": 0.134, "named": "Alex", "group": "named_right"}, {"voice": "S2", "really": "Priya", "seconds": 30.0, "met_before": true, "own_score": 0.906, "best_other_score": 0.348, "named": "Priya", "group": "named_right"}, {"voice": "S3", "really": "Tom", "seconds": 4.8, "met_before": true, "own_score": 0.911, "best_other_score": 0.134, "named": "Tom", "group": "named_right"}, {"voice": "S4", "really": "Mei", "seconds": 24.0, "met_before": false, "own_score": null, "best_other_score": 0.264, "named": null, "group": "new_left_unnamed"}]} | {"known_people": ["Alex", "Helen", "James", "Priya", "Tom"], "counts": {"named_right": 3, "named_wrong": 0, "known_left_unnamed": 0, "new_left_unnamed": 1, "new_given_a_name": 0, "too_little_speech": 0}, "voices": [{"voice": "S1", "really": "Alex", "seconds": 30.0, "met_before": true, "own_score": 0.942, "best_other_score": 0.134, "named": "Alex", "group": "named_right"}, {"voice": "S2", "really": "Priya", "seconds": 30.0, "met_before": true, "own_score": 0.906, "best_other_score": 0.348, "named": "Priya", "group": "named_right"}, {"voice": "S3", "really": "Tom", "seconds": 4.8, "met_before": true, "own_score": 0.911, "best_other_score": 0.134, "named": "Tom", "group": "named_right"}, {"voice": "S4", "really": "Mei", "seconds": 24.0, "met_before": false, "own_score": null, "best_other_score": 0.264, "named": null, "group": "new_left_unnamed"}]} |
+| 03-board-room-hour | 02-board-room | {"known_people": ["Alex", "Helen", "James", "Priya", "Tom"], "counts": {"named_right": 5, "named_wrong": 0, "known_left_unnamed": 0, "new_left_unnamed": 0, "new_given_a_name": 0, "too_little_speech": 0}, "voices": [{"voice": "S1", "really": "Alex", "seconds": 23.9, "met_before": true, "own_score": 0.947, "best_other_score": 0.139, "named": "Alex", "group": "named_right"}, {"voice": "S2", "really": "Priya", "seconds": 19.5, "met_before": true, "own_score": 0.939, "best_other_score": 0.374, "named": "Priya", "group": "named_right"}, {"voice": "S3", "really": "James", "seconds": 17.3, "met_before": true, "own_score": 0.951, "best_other_score": 0.192, "named": "James", "group": "named_right"}, {"voice": "S4", "really": "Helen", "seconds": 15.7, "met_before": true, "own_score": 0.849, "best_other_score": 0.438, "named": "Helen", "group": "named_right"}, {"voice": "S5", "really": "Tom", "seconds": 13.9, "met_before": true, "own_score": 0.961, "best_other_score": 0.175, "named": "Tom", "group": "named_right"}]} | {"known_people": ["Alex", "Helen", "James", "Priya", "Tom"], "counts": {"named_right": 5, "named_wrong": 0, "known_left_unnamed": 0, "new_left_unnamed": 0, "new_given_a_name": 0, "too_little_speech": 0}, "voices": [{"voice": "S1", "really": "Alex", "seconds": 23.9, "met_before": true, "own_score": 0.947, "best_other_score": 0.139, "named": "Alex", "group": "named_right"}, {"voice": "S2", "really": "Priya", "seconds": 19.5, "met_before": true, "own_score": 0.939, "best_other_score": 0.374, "named": "Priya", "group": "named_right"}, {"voice": "S3", "really": "James", "seconds": 17.3, "met_before": true, "own_score": 0.951, "best_other_score": 0.192, "named": "James", "group": "named_right"}, {"voice": "S4", "really": "Helen", "seconds": 15.7, "met_before": true, "own_score": 0.849, "best_other_score": 0.438, "named": "Helen", "group": "named_right"}, {"voice": "S5", "really": "Tom", "seconds": 13.9, "met_before": true, "own_score": 0.961, "best_other_score": 0.175, "named": "Tom", "group": "named_right"}]} |
+
+- lowest score against own voice: 0.849
+- highest score against another voice: 0.438
+- Note: Synthetic (text-to-speech) voices only, so this shows the matching works, not how it does on real people's voices. Processed copies from the same day's run were reused.
+
+### Recording killed part way: how much survives
+
+`2026-12-15-recording-killed-part-way-how-much-survives` · 2026-12-15
+
+10 recordings made with the app's own Recorder from two made-up devices sending a tone in real time (20 ms blocks), each killed with TerminateProcess at a random moment 6-40 s in; then audio.unfinished and audio.repair as the app runs them at start, and the sound recovered compared with how long it had been recording. Script: scratchpad kill_test.py.
+
+- recordings killed: 10
+- killed after seconds: 6-40, at random
+- tracks recovered: 20 of 20
+- meeting details kept: 10 of 10
+- sound lost seconds median: 0.05
+- sound lost seconds worst: 0.08
+- Note: A crash or End task, not a power cut: Windows still writes what was handed to it. Sleep and a real full disk not tested. Before this branch such a meeting waited for a click; it is now processed by itself at the next start.
+
+### Recording follows a change of default output device
+
+`2026-12-15-recording-follows-a-change-of-default-output-device` · 2026-12-15
+
+SystemSource on this PC's real devices (Jabra Link 370 as default and three other outputs): the default-device id asked of Windows 100 times, then a change of default simulated so follow_default reopens the sound library and opens the other device beside the old one. No sound was playing. Script: scratchpad follow_real.py.
+
+- asking windows for the default device ms: 11
+- follow to another real device seconds: 0.588
+- open the same device again seconds: 0.57
+- streams open after following: 2
+- stop seconds: 0.059
+- Note: A real change of default during a Teams call, and the resampling of real sound from the second device, not tested here.
+
+### Hand corrections made to the meetings on this PC
+
+`2026-12-15-hand-corrections-made-to-the-meetings-on-this-pc` · 2026-12-15
+
+scripts/correction_effort.py on this PC's own app data: transcript.raw.json against transcript.json for each meeting; counts only, no words or names read out.
+
+- meetings: 13
+- words: 11462
+- hand edits: 36
+- hand edits per 1000 words: 3.1
+- ai corrections kept: 0
+- voices: 30
+- voices that kept the apps name: 15
+- voices whose name was changed: 0
+- voices named by hand: 8
+- voices left unnamed: 7
+- Note: Mostly short test and synthetic meetings, so a first reading, not a measure of real use. Run again on a computer used for real meetings.
+
+### From noticing a Teams meeting to recording sound
+
+`2026-12-15-from-noticing-a-teams-meeting-to-recording-sound` · 2026-12-15
+
+What record_view.start does, step by step, on this PC's real devices (Jabra Link 370), 5 rounds; the microphone opened for 1 s a round and its sound thrown away. Plus 300 Teams probes. Script: scratchpad start_latency.py.
+
+- detection to first microphone sound seconds median: 1.58
+- detection to first microphone sound seconds worst: 4.1
+- rescan microphones ms: 416
+- list output devices ms: 359
+- open output device ms: 381
+- make two track files ms: 103
+- first microphone sound after start ms: 214
+- teams detector debounce seconds: 0.3
+- teams probe ms each 10 a second: 0.12
+- Note: Worst round was the first (cold, PC busy with other sessions' tests). Add the detector's 0.3 s wait. How often real Teams meetings are missed cannot be measured without real meetings.
+
+### Time for the app to open
+
+`2026-12-15-time-for-the-app-to-open` · 2026-12-15
+
+python -m app.main with QT_QPA_PLATFORM=offscreen and a scratch data folder of 5 demo meetings, timed from process start to the first drawn window, 5 runs. Script: scratchpad start_time.py.
+
+- app open seconds warm: 1.7-1.8
+- app open seconds first run: 3.5
+- qt seconds: 0.18
+- app code seconds: 0.6-0.74
+- build window seconds: 0.78
+- first draw seconds: 0.15
+- speech models loaded at start: none (no torch or onnxruntime)
+- Note: On a 6-core desktop; a laptop will be slower. Install time and model download not measured (install.bat says 10-30 min for about 4.5 GB).
+
+### Cost of refreshing the live notes while recording
+
+`2026-12-15-cost-of-refreshing-the-live-notes-while-recording` · 2026-12-15
+
+The record view's live-notes refresh run on an hour-long draft (8,889 words), offscreen, 50 times. Script: scratchpad notes_cost.py.
+
+- draft words: 8889
+- one refresh ms: 3.3
+- share of one core at 4 refreshes a second percent: 1.3
+- Note: Not a problem at 4 refreshes a second.
+
+### Does the live-notes worker disturb a call on a small laptop (busy PC, not conclusive)
+
+`2026-12-15-does-the-live-notes-worker-disturb-a-call-on-a-small-laptop-busy-pc-not-conclusive` · 2026-12-15 · 01-teams-call
+
+Everything limited to 4 logical processors. A stand-in call at normal priority: a thread that wants to run every 10 ms (as a sound thread does) and notes how late each run is, with or without 3 programs working flat out (video). The live-notes worker run as the app runs it (LiveFeed, below normal), fed the meeting at meeting speed. Four rounds of 123 s. Script: scratchpad call_load.py.
+
+- logical processors allowed: 4
+- other programs cores busy at start: 9.8
+- ticks over 20 ms late of 12320 call alone: 24
+- ticks over 20 ms late of 12320 call with worker: 197
+- ticks over 20 ms late of 12320 busy call alone: 664
+- ticks over 20 ms late of 12320 busy call with worker: 949
+- late ms p99 call alone / with worker: 6.5 / 25.1
+- late ms p99 busy call alone / with worker: 34.8 / 48.4
+- burner work per second busy alone / with worker: 4796 / 4834
+- worker cores quiet / busy: 0.85 / 0.11
+- worker peak memory mb quiet / busy: 3396 / 2529
+- notes reached seconds of 123 quiet: 70.0
+- notes reached busy: none written
+- notes sound dropped: False
+- Note: NOT CONCLUSIVE: other sessions' test suites were using about 10 of the 12 logical processors, including the 4 used here, so the rounds are mixed with their load. Read only the direction: more late ticks with the worker (24 -> 197), the busy programs got as much done with it (4796 vs 4834), and a starved worker wrote no notes rather than slowing the call. Run again on a quiet PC.
+- Note: Run again on a quiet PC: see the quiet-PC entry of the same day.
+
+### Does the live-notes worker disturb a call on a small laptop (quiet PC)
+
+`2026-12-16-does-the-live-notes-worker-disturb-a-call-on-a-small-laptop-quiet-pc` · 2026-12-16 · 01-teams-call
+
+As the busy-PC run of the same day, on processors 8-11 with the PC otherwise nearly idle: everything limited to 4 logical processors; a stand-in call at normal priority (a thread that wants to run every 10 ms, and 3 programs working flat out in the busy rounds); the live-notes worker run as the app runs it (LiveFeed, below normal priority), fed the meeting at meeting speed. Four rounds of 123 s. Script: scratchpad call_load.py --first-cpu 8.
+
+- logical processors allowed: 4 (processors 8-11)
+- other programs cores busy at start: 1.7
+- ticks over 20 ms late of 12320 call alone: 3
+- ticks over 20 ms late of 12320 call with worker: 8
+- ticks over 20 ms late of 12320 busy call alone: 71
+- ticks over 20 ms late of 12320 busy call with worker: 9
+- late ms p99 call alone / with worker: 0.79 / 0.71
+- late ms p99 busy call alone / with worker: 15.8 / 7.1
+- late ms worst call alone / with worker: 28.2 / 41.1
+- burner work per second busy alone / with worker: 6613 / 6846
+- worker cores quiet / busy: 1.67 / 0.11
+- worker peak memory mb quiet / busy: 3538 / 2529
+- notes reached seconds of 123 quiet: 108.6
+- notes reached busy: none written
+- notes sound dropped: False
+- Note: The worker does not disturb the call: late ticks 3 vs 8 of 12,320 when quiet, and the busy programs got as much done with it (6613 vs 6846 a second). The differences in the busy rounds are noise. On a busy 2-core laptop the worker got 0.11 of a core and wrote no live notes at all: low priority protects the call, but the notes stop without saying so. On a quiet one it used 1.67 cores and the notes kept up to 108.6 of 123 s (the end is written after Stop).
+- Note: Replaces the busy-PC run of the same day, which other sessions' tests had mixed up.
+
 ## Notes on runs
 
 - `2026-11-30-01-teams-call-stand-in`: Wrong-speaker share is 0 by construction. Scored at the time: 4.3% word errors (14 of 329).

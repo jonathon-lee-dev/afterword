@@ -57,7 +57,7 @@ It also appears as **Afterword** in Task Manager's **Startup apps** list, where 
 2. Choose the **Microphone**. In the board room, pick the table microphone here.
 3. Click **Check microphone** and talk for five seconds as you would in the meeting. It tells you if the sound is too quiet, too loud or too noisy.
 4. For a Teams call, check **Computer sound from**. It must be the device you hear Teams through. If you use a headset, pick the headset.
-   Until you pick a device, the app uses whichever one Windows has as its default when recording starts, so a headset that Windows switches to when you plug it in is the one recorded. Picking the device marked *(default)* goes back to that.
+   Until you pick a device, the app uses whichever one Windows has as its default when recording starts, so a headset that Windows switches to when you plug it in is the one recorded. Picking the device marked *(default)* goes back to that. If Windows moves its sound to another device while you are recording, for example when you plug a headset in, the recording follows it within a few seconds. A device you picked yourself is kept.
 5. Optional: type the attendees' names, one per line. They become one-click choices later.
 6. Click **Record**. Recording starts at once.
 7. Leave the app running during the meeting. The clock counts up, and the two level traces above it should move when people talk. **Live notes** under the form show what has been said so far. The words appear within about a second of being said, first under **Speaker ?**; when several people share a track, who is speaking is filled in about half a minute later. The note above them says how far behind they are. They are a draft: who said what can still change, and names are added after the meeting.

@@ -264,6 +264,22 @@ def has_sound(meeting: Meeting) -> bool:
     return any((Path(meeting.folder) / name).is_file() for name in TRACK_FILES.values())
 
 
+# Meetings left unfinished when the app closed are processed at the next start (MainWindow.process_unfinished).
+# Both settings hold a JSON list of meeting folders.
+LEFT_AT_CLOSE_SETTING = "left_at_close"  # recorded, and stopped or still waiting as the app closed
+TRIED_AT_START_SETTING = "tried_at_start"  # already started by itself once: never a second time
+TRIED_KEPT = 200
+
+
+def _folders_in(setting: str | None) -> list[str]:
+    """The meeting folders a setting lists; none if it is missing or cannot be read."""
+    try:
+        found = json.loads(setting) if setting else []
+    except ValueError:
+        return []
+    return [folder for folder in found if isinstance(folder, str)] if isinstance(found, list) else []
+
+
 def meeting_kind(meeting: Meeting) -> str:
     return MODE_LABELS.get(meeting.mode, "").split(" (")[0]
 
@@ -1742,6 +1758,42 @@ class MainWindow(QMainWindow):
             self.db.set_meeting_status(meeting.id, "recorded")
         self.process(folder)
 
+    def process_unfinished(self) -> list[str]:
+        """Process the meetings an earlier run of the app left unfinished, without being asked: one whose
+        recording a crash or a power cut ended, one being processed when the app closed, and one the app
+        stopped recording or had waiting as it closed (Windows restarting for updates in the middle of a
+        meeting). Called once, shortly after the app starts (app/main.py). Returns the folders taken on.
+
+        Each meeting gets one go by itself. If that is cut short too it waits for a click, as it did
+        before, so a meeting that cannot be processed never starts work again at every start. A meeting
+        whose processing the user stopped, or that failed, is left alone: that was said, or needs a look."""
+        if self._shut:
+            return []
+        left = set(_folders_in(self.db.get_setting(LEFT_AT_CLOSE_SETTING)))
+        tried = _folders_in(self.db.get_setting(TRIED_AT_START_SETTING))
+        taken = []
+        for meeting in reversed(self.db.meetings()):  # oldest first
+            folder = meeting.folder
+            stopped_part_way = meeting.status in ("recording", "processing")
+            if not (stopped_part_way or (meeting.status == "recorded" and folder in left)):
+                continue
+            if folder in tried or folder in (self._recording_folder, self._processing_folder) or folder in self._queue:
+                continue
+            if (Path(folder) / TRANSCRIPT_JSON).is_file() or not has_sound(meeting):
+                continue  # it has a transcript to read (it was being processed again), or nothing to process
+            taken.append(folder)
+        self.db.set_setting(LEFT_AT_CLOSE_SETTING, "[]")
+        if taken:
+            self.db.set_setting(TRIED_AT_START_SETTING, json.dumps((tried + taken)[-TRIED_KEPT:]))
+        for folder in taken:
+            self.process(folder)
+        return taken
+
+    def _note_left_at_close(self, folders: list[str]) -> None:
+        """Remember the meetings the app is closing on, for process_unfinished at the next start."""
+        left = _folders_in(self.db.get_setting(LEFT_AT_CLOSE_SETTING))
+        self.db.set_setting(LEFT_AT_CLOSE_SETTING, json.dumps(left + [f for f in folders if f and f not in left]))
+
     def reprocess(self, folder: str) -> None:
         """Process a meeting again, for example with the number of speakers now known."""
         meeting = self._meeting_for(folder)
@@ -2045,7 +2097,7 @@ class MainWindow(QMainWindow):
             answer = QMessageBox.question(
                 self, "Processing in progress",
                 "A meeting is still being processed. Quit anyway? The recording is kept, "
-                "and you can process it the next time you open Afterword.",
+                "and it is processed the next time you open Afterword.",
             )
             if answer != QMessageBox.StandardButton.Yes:
                 return False
@@ -2053,8 +2105,10 @@ class MainWindow(QMainWindow):
 
     def _stop_recording_to_quit(self) -> None:
         """Stop the recording properly, its files finished and its length written, without processing it now.
-        It is then "not processed yet", not "interrupted", which is for a recording the app never stopped."""
+        It is then "not processed yet", not "interrupted", which is for a recording the app never stopped.
+        It is processed when the app next starts (process_unfinished)."""
         folder = self._recording_folder
+        self._note_left_at_close([folder])  # first: Windows may end the app before the files are closed
         try:
             self.record_view.recorded.disconnect(self._recorded)
         except (RuntimeError, TypeError):
@@ -2073,6 +2127,9 @@ class MainWindow(QMainWindow):
         if self._shut:
             return
         self._shut = True
+        # What is cut short here is taken up again at the next start (process_unfinished). Noted before
+        # anything is stopped, so it is on disk even if Windows ends the app before this is through.
+        self._note_left_at_close(self._queue)
         if self.record_view.is_recording:
             self._stop_recording_to_quit()
         self._meeting_timer.stop()
