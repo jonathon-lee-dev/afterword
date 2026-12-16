@@ -185,7 +185,7 @@ class MeetingHeader(QFrame):
         card.addLayout(self._tabs_row)
         card.addLayout(self._tools_row)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 18, 24, 0)
+        layout.setContentsMargins(12, 12, 12, 0)  # the transcript's and the summary's cards keep 12 too, so all line up
         layout.setSpacing(0)
         layout.addWidget(self._card)
         self.restyle()

@@ -212,7 +212,7 @@ class MeetingPreview(QWidget):
         self._grid.setVerticalSpacing(16)
         body = QWidget()
         column = QVBoxLayout(body)
-        column.setContentsMargins(24, 18, 24, 24)
+        column.setContentsMargins(12, 12, 12, 24)  # level with the heading's card over it (meeting_header.py)
         column.setSpacing(14)
         column.addWidget(self._failure_box)
         column.addLayout(self._grid)
