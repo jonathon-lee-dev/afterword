@@ -2213,6 +2213,7 @@ class MainWindow(QMainWindow):
         if self.record_view.is_recording:
             self._stop_recording_to_quit()
         self._meeting_timer.stop()
+        self.record_view.wait_for_scan()  # a look at the sound devices still under way restarts the sound system
         self.record_view.drop_standby()
         self._server_timer.stop()
         self._recordings_first.stop()

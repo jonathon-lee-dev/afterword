@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT))
 STARTED = time.perf_counter()
 
 from PySide6.QtCore import QEventLoop, Qt, QTimer  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDialog  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox  # noqa: E402
 
 LEFT_OUT = {"openai-key.bin", "afterword.lock"}  # never copied: the key, and the running app's lock
 QUIET_MS = 250  # a step is over once nothing has kept the window busy for this long
@@ -77,6 +77,17 @@ class Steps:
             if now - state["busy_until"] > QUIET_MS / 1000 or now - started > LONGEST_MS / 1000:
                 loop.quit()
 
+        def no_questions():
+            # A step must never wait on an answer: any question box that opens is cancelled.
+            for widget in self.application.topLevelWidgets():
+                if isinstance(widget, QMessageBox) and widget.isVisible():
+                    widget.reject()
+
+        guard = QTimer()
+        guard.setInterval(500)
+        guard.timeout.connect(no_questions)
+        guard.start()
+
         def go():
             state["last"] = state["busy_until"] = time.perf_counter()
             step()
@@ -94,6 +105,7 @@ class Steps:
         if profiled:
             self.profile.disable()
         beat.stop()
+        guard.stop()
         self.freezes.setdefault(name, []).append(state["longest"] * 1000)
         self.done.setdefault(name, []).append((state["busy_until"] - started) * 1000)
 
@@ -102,6 +114,120 @@ class Steps:
         for name, values in self.freezes.items():
             done = statistics.median(self.done[name])
             print(f"{name:36} {len(values):5} {statistics.median(values):19.0f} {max(values):6.0f} {done:14.0f}")
+
+
+class _FakeSource:
+    """Stands in for the microphone and the computer sound: a steady low hum, and no device opened."""
+
+    steady = True
+
+    def __init__(self, device_name=None):
+        self.device_name, self.sample_rate = device_name or "Default device", 48_000
+
+    def start(self, on_audio):
+        import numpy as np
+
+        on_audio(np.full(4800, 0.01, dtype=np.float32))
+
+    def stop(self):
+        pass
+
+
+class _FakeSystem:
+    SystemSource = _FakeSource
+
+    @staticmethod
+    def output_devices():
+        from app.capture import Device
+
+        return [Device("Headphones", True), Device("Speakers", False)]
+
+
+def _answer_questions(application: QApplication) -> None:
+    """Cancel the question box or pop-up that has just opened, once it is drawn."""
+    def answer():
+        for widget in application.topLevelWidgets():
+            if isinstance(widget, QDialog) and widget.isVisible():
+                widget.reject()
+    QTimer.singleShot(0, answer)
+
+
+def _recording_and_popups(steps: Steps, window, data: Path, biggest: Path | None, meetings) -> None:
+    """Record and Stop, the live notes as they come in during an hour's meeting, and the pop-ups. The
+    microphone and the computer sound are stand-ins, the new meeting goes in the copied data folder,
+    and nothing is processed afterwards."""
+    from types import SimpleNamespace
+
+    from app.capture import Device
+    from app.pipeline import pieces
+    from app.ui import main_window as main_module
+    from app.ui import record_view as record_module
+    from app.ui import recording_notice
+
+    application = steps.application
+    record_module.input_devices = lambda: [Device("Headset", True), Device("Laptop mic", False)]
+    record_module.rescan_microphones = lambda: True
+    record_module.system_capture = _FakeSystem
+    record_module.MicSource = _FakeSource
+    record_module.app_data_dir = lambda: data  # the new meeting's folder: in the copy, never your own
+    record_module.live_feed = lambda *args, **kwargs: None  # no live worker: its notes are fed in below
+    window.process = lambda folder: None  # nothing processed after Stop
+    view = window.record_view
+    view._look_up_calendar = lambda: None  # no calendar asked over the internet
+
+    steps.run("New recording page", window.show_record)
+    view._last_press = 0.0
+    steps.run("press Record", view._toggle)
+    for _ in range(5):
+        steps.run("recording: clock and meters tick", view._tick)
+    # The live notes of an hour's meeting coming in, a few lines at a time, as the worker writes its drafts.
+    if biggest is not None and view._folder is not None:
+        import json
+
+        turns = json.loads((biggest / "transcript.json").read_text(encoding="utf-8"))["turns"]
+        view._begin_notes(True)
+        for upto in range(10, len(turns) + 10, 25):
+            shown = [SimpleNamespace(start=t["start"], end=t["end"], track=t.get("track", "mic"), speaker="",
+                                     text=t["text"]) for t in turns[:upto]]
+            pieces.save_draft(view._folder, shown, heard=shown[-1].end)
+            steps.run("live notes: new words come in", view._refresh_notes)
+    # By number: the list, and its rows, are made again as recording starts.
+    ids = [m.id for m in window.db.meetings() if (Path(m.folder) / "transcript.json").is_file()][:3]
+
+    def row_of(meeting_id):
+        return next(i for i in range(window._list.count()) if window._list.item(i).data(Qt.ItemDataRole.UserRole) == meeting_id)
+
+    steps.run("recording: see a meeting meanwhile", lambda: window._meeting_clicked(window._list.item(row_of(ids[0]))))
+    steps.run("recording: back to the recording", window.show_record)
+    view._last_press = 0.0
+    steps.run("press Stop", view._toggle)
+
+    # Pop-ups
+    for _ in range(2):
+        steps.run("note by the clock: shown", lambda: recording_notice.show_recording_notice(lambda: None))
+        steps.run("note by the clock: hidden", recording_notice.hide_recording_notice)
+    shown_menus = []
+
+    def open_menu(menu, where):
+        menu.popup(where)
+        shown_menus.append(menu)
+        QTimer.singleShot(0, menu.close)
+
+    main_module.show_menu = open_menu
+    for meeting_id in ids:
+        steps.run("a meeting's ⋯ menu", lambda meeting_id=meeting_id: window._open_meeting_menu(row_of(meeting_id)))
+    for _ in range(2):
+        def dates():
+            window._open_dates()
+            QTimer.singleShot(0, window._date_popup.hide)
+        steps.run("the dates pop-up", dates)
+    recorded = next((m.folder for m in window.db.meetings() if not (Path(m.folder) / "transcript.json").is_file()), None)
+    if recorded is not None:
+        for _ in range(2):
+            def ask():
+                _answer_questions(application)  # Cancel: nothing is processed
+                window._ask_to_process(recorded)
+            steps.run("“Process this meeting?” question", ask)
 
 
 def main() -> int:
@@ -142,7 +268,9 @@ def main() -> int:
               f"building the window {1000 * (built - imported):.0f} ms, drawing it {1000 * (shown - built):.0f} ms\n")
 
         rows = [window._list.item(i) for i in range(window._list.count())]
-        meetings = [row for row in rows if row.data(Qt.ItemDataRole.UserRole) is not None]
+        # Only processed meetings: one recorded but not processed yet asks whether to process it.
+        processed = {m.id for m in window.db.meetings() if (Path(m.folder) / "transcript.json").is_file()}
+        meetings = [row for row in rows if row.data(Qt.ItemDataRole.UserRole) in processed]
         for _ in range(args.rounds):
             for row in meetings:
                 steps.run("click a meeting", lambda row=row: (window._list.setCurrentItem(row), window._meeting_clicked(row)))
@@ -185,6 +313,7 @@ def main() -> int:
         steps.run("clear Search", window._search.clear)
         for width in (900, 640, 1280):
             steps.run("resize the window", lambda width=width: window.resize(width, 800))
+        _recording_and_popups(steps, window, data, biggest, meetings)
 
         print(f"{len(meetings)} meetings, the biggest transcript {biggest.name if biggest else '-'}\n")
         steps.report()
