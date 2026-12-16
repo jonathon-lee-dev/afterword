@@ -6,6 +6,7 @@ the pipeline's own output, is never touched, so scoring measures the engines.
 
 import json
 from datetime import datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import numpy as np
@@ -39,6 +40,21 @@ _GUEST_MARKS = ("(guest)", "(external)", "(unverified)")
 
 # What a speaker's name is made of: who, whether the app or a person named them, and from what.
 _NAMING = ("person_id", "name", "auto_named", "named_from", "teams", "match")
+
+# A line typed over keeps the words it had before under this key (set_text), so the view can show what changed.
+TYPED_OVER = "typed_over"
+
+
+def cut_typed_over(heard: str, words: list[str], at: int) -> tuple[str, str]:
+    """A typed-over line cut in two before its word number `at`: the words it had before, cut at the same place.
+    Words kept as they were cut where they stand; words typed in place of others go with the half they start in."""
+    old = heard.split()
+    cut = len(old)
+    for tag, i1, i2, j1, j2 in SequenceMatcher(a=old, b=words, autojunk=False).get_opcodes():
+        if j1 <= at < j2:
+            cut = i1 + (at - j1) if tag == "equal" else (i1 if at == j1 else i2)
+            break
+    return " ".join(old[:cut]), " ".join(old[cut:])
 
 
 def teams_name_from_outside(name: str) -> bool:
@@ -129,11 +145,21 @@ class MeetingTranscript:
         return [i for i, turn in enumerate(self.turns) if set(turn.get("flags", [])) - FOR_INFORMATION]
 
     def set_text(self, index: int, text: str) -> None:
-        """Replace a line's words. Its doubtful-word flag goes: a person has now read it."""
+        """Replace a line's words. Its doubtful-word flag goes: a person has now read it.
+
+        The first time a line is typed over, its words as the speech engine heard them (any corrections the word
+        check made put back) are kept in "typed_over", for Show changes in the transcript view."""
         turn = self.turns[index]
         words = text.split()
         if not words or " ".join(words) == turn["text"]:
             return
+        if TYPED_OVER not in turn:
+            heard = json.loads(json.dumps(turn))
+            for item in reversed(heard.get("corrected_words") or []):
+                corrections.put_back(heard, item, self.low_confidence_below())
+            turn[TYPED_OVER] = heard["text"]
+        if turn[TYPED_OVER] == " ".join(words):
+            del turn[TYPED_OVER]  # typed back to what was heard: nothing changed
         step = (turn["end"] - turn["start"]) / len(words)
         turn["text"] = " ".join(words)
         turn["words"] = [
@@ -286,9 +312,15 @@ class MeetingTranscript:
         if not 0 < at < len(words):
             raise ValueError(f"a line of {len(words)} words cannot be split before word {at}")
         halves = []
-        for part, start, end in ((words[:at], turn["start"], words[at - 1]["end"]), (words[at:], words[at]["start"], turn["end"])):
+        heard = cut_typed_over(turn[TYPED_OVER], [word["w"] for word in words], at) if TYPED_OVER in turn else None
+        cuts = ((words[:at], turn["start"], words[at - 1]["end"]), (words[at:], words[at]["start"], turn["end"]))
+        for number, (part, start, end) in enumerate(cuts):
             half = json.loads(json.dumps(turn))  # a copy all the way down: the halves share nothing
             half.update(start=start, end=max(end, start), words=part, text=" ".join(word["w"] for word in part))
+            if heard is not None:  # each half keeps its own share of the words it was typed over
+                half[TYPED_OVER] = heard[number]
+                if half[TYPED_OVER] == half["text"]:
+                    del half[TYPED_OVER]
             flags = [flag for flag in half.get("flags", []) if flag != LOW_CONFIDENCE]
             if any(corrections.unsure(word, self.low_confidence_below()) for word in part) and LOW_CONFIDENCE in turn.get("flags", []):
                 flags.append(LOW_CONFIDENCE)

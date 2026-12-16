@@ -55,7 +55,7 @@ from app.store.paths import DB_FILE, MEETING_JSON, MEETINGS_DIR, TRACK_FILES, TR
 from app.store.transcript import MeetingTranscript
 from app.windows_name import windows_email, windows_name
 
-from . import meeting_header, meeting_list, plain_tip, rail, teams_naming, theme
+from . import meeting_header, meeting_list, plain_tip, rail, slide, teams_naming, theme
 from .meeting_header import MeetingHeader
 from .meeting_preview import MeetingPreview
 from .badges import badge_width, draw_badge
@@ -774,6 +774,9 @@ class MainWindow(QMainWindow):
         central_layout.addWidget(self._rail)
         central_layout.addWidget(splitter, 1)
         self.setCentralWidget(central)
+        self._splitter = splitter
+        self._slide: slide.ColumnSlide | None = None  # the columns sliding away or back (_sliding)
+        self._sliding_depth = 0
 
         # Fit the screen it opens on: a small laptop or a tablet gets a smaller window, never one that hangs off the edge.
         self.setMinimumSize(360, 480)
@@ -852,7 +855,46 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        self._end_slide()  # the picture is of the old size
         self._apply_layout()
+
+    def _sliding(self, change) -> None:
+        """Run `change`, and if it hid or showed the calendar or the meetings column, slide them away or back
+        (slide.py) rather than have everything right of them jump in one frame. A change made inside another
+        one slides with it."""
+        if self._sliding_depth:
+            change()
+            return
+        self._end_slide()
+        splitter = self._splitter
+        before = self._content.x()
+        picture = splitter.grab() if self.isVisible() and self._content.isVisible() and slide.motion_on() else None
+        self._sliding_depth += 1
+        try:
+            change()
+        finally:
+            self._sliding_depth -= 1
+        if picture is None:
+            return
+        QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)  # the columns' new places, now
+        after = self._content.x()
+        if after == before or not self._content.isVisible():
+            return
+        showing = after > before
+        now = splitter.grab()
+        wide, narrow = (now, picture) if showing else (picture, now)
+        at = QRect(splitter.mapTo(self.centralWidget(), QPoint(0, 0)), QSize(max(before, after), splitter.height()))
+        self._slide = slide.ColumnSlide(self.centralWidget(), at, wide, narrow, abs(after - before), showing)
+        self._slide.ended.connect(self._slide_ended)
+
+    def _slide_ended(self) -> None:
+        if self._slide is self.sender():
+            self._slide = None
+
+    def _end_slide(self) -> None:
+        if self._slide is not None:
+            self._slide.end()  # its ended clears _slide
+            self._slide = None
 
     def _apply_layout(self) -> None:
         narrow = self.width() < NARROW_BELOW
@@ -924,20 +966,24 @@ class MainWindow(QMainWindow):
         self._apply_layout()
 
     def _set_focus(self, on: bool) -> None:
-        """Focus: hide the calendar and the meetings list beside a meeting, or bring them back."""
-        self._focus = on
-        self._meeting_header.set_focus(on)
-        self._apply_layout()
+        """Focus: hide the calendar and the meetings list beside a meeting, or bring them back. They slide."""
+        def change():
+            self._focus = on
+            self._meeting_header.set_focus(on)
+            self._apply_layout()
+
+        self._sliding(change)
 
     def _tab_picked(self, tab: str) -> None:
-        """A click on the meeting's Summary or Transcript tab."""
+        """A click on the meeting's Summary or Transcript tab. The calendar, which the transcript gives up
+        for its width, slides away or back."""
         folder = self._meeting_header.folder
         if not folder:
             return
         if tab == meeting_header.TRANSCRIPT:
-            self._open_transcript_tab(folder)
+            self._sliding(lambda: self._open_transcript_tab(folder))
         else:
-            self.open_preview(folder)
+            self._sliding(lambda: self.open_preview(folder))
 
     def _flags_changed(self, flagged: int) -> None:
         """The transcript was drawn again: its tab says how many lines are left to check."""
