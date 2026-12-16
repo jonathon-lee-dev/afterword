@@ -141,7 +141,7 @@ def test_a_click_shows_the_summary_tab_and_a_double_click_opens_the_transcript(w
     preview, header = window.meeting_preview, window._meeting_header
     assert window._stack.currentWidget() is preview and preview.folder == folder
     assert header.title.text() == "Finance committee" and header.folder == folder
-    assert header.details.text() == "Fri 11 Dec 2026, 14:33 · Board room · 52 min"
+    assert header.details() == ["Fri 11 Dec 2026, 14:33", "Board room", "52 min"]  # each a chip
     assert header.tab() == "summary" and not header.isHidden()
     assert _card_titles(window) == ["Overview", "Decisions", "Action items", "Open questions"]
     assert window._list.currentItem().data(Qt.ItemDataRole.UserRole) == meeting_id
@@ -301,6 +301,62 @@ def test_decisions_and_action_items_sit_side_by_side_when_there_is_room(window, 
     window.hide()
 
 
+TWO_PEOPLE = """## Overview
+A short test.
+
+## What was discussed
+- The app.
+
+## Agreed
+Nothing was agreed.
+
+## Actions
+- Abby: close the meeting.
+
+## To follow up
+None recorded.
+"""
+
+
+def test_agreed_and_to_follow_up_sit_side_by_side_though_actions_is_between(window, tmp_path, qapp):
+    meeting_id, _ = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", summary_text=TWO_PEOPLE)
+    window.resize(1400, 800)
+    window.show()
+    window._meeting_clicked(_item(window, meeting_id))
+    qapp.processEvents()
+    grid = window.meeting_preview._grid
+    position = {name: grid.getItemPosition(grid.indexOf(card)) for name, card in window.meeting_preview._cards}
+    assert position["agreed"] == (2, 0, 1, 1) and position["to follow up"] == (2, 1, 1, 1)
+    assert position["actions"] == (3, 0, 1, 2)
+    window.hide()
+
+
+def test_each_section_has_an_icon_from_its_heading():
+    from app.ui.meeting_preview import section_icon
+
+    assert [section_icon(h)[0] for h in ("Agreed", "Motions and decisions", "Action items", "To follow up",
+                                         "Open questions", "Overview", "What was discussed")] == [
+        "tick", "tick", "user", "flag", "flag", "sparkle", "said"]
+
+
+def test_the_summary_tools_sit_in_the_heading_and_only_with_the_summary_tab(window, tmp_path, qapp):
+    meeting_id, _ = _add(window, tmp_path, "2026-12-11T14:33:00+11:00", summary_text=SUMMARY)
+    window.resize(1400, 800)
+    window.show()
+    window._meeting_clicked(_item(window, meeting_id))
+    qapp.processEvents()
+    header, tools = window._meeting_header, window.meeting_preview.tools
+    assert header.isAncestorOf(tools) and tools.isVisible()
+    assert header._chips.count() >= 1  # when it was, as a chip
+    header.transcript_tab.click()
+    qapp.processEvents()
+    assert not tools.isVisible()
+    header.summary_tab.click()
+    qapp.processEvents()
+    assert tools.isVisible()
+    window.hide()
+
+
 def test_with_no_summary_the_preview_says_how_to_get_one(window, tmp_path):
     meeting_id, _ = _add(window, tmp_path, "2026-12-11T11:25:00+11:00")
     window._meeting_clicked(_item(window, meeting_id))
@@ -308,7 +364,8 @@ def test_with_no_summary_the_preview_says_how_to_get_one(window, tmp_path):
     assert window._meeting_header.title.text() == "Board room meeting"
     assert _card_titles(window) == ["Summary"]
     assert "AI service" in preview.status.text() and not preview.summarise_button.isEnabled()
-    names = [preview._people.itemAt(i).widget() for i in range(preview._people.count())]
+    people = window._meeting_header._people  # who spoke is in the heading, as a profile shows a person
+    names = [people.itemAt(i).widget() for i in range(people.count())]
     assert len(names) == 3  # Tom, Priya, and a line for the voice not named yet
 
 

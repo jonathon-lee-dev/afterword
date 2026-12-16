@@ -717,6 +717,7 @@ class MainWindow(QMainWindow):
         self._meeting_header = MeetingHeader()
         # The transcript's name is the heading's; its tools for the whole meeting sit beside the tabs.
         self._meeting_header.set_tools(self.transcript_view.use_window_heading())
+        self._meeting_header.set_tools(self.meeting_preview.tools, meeting_header.SUMMARY)  # Copy, Edit prompt, Summarise
         self._meeting_header.tab_picked.connect(self._tab_picked)
         self._meeting_header.focus_changed.connect(self._set_focus)
         self._focus = False
