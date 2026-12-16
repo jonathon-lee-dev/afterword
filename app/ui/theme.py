@@ -31,7 +31,8 @@ THEMES: dict[str, dict[str, str]] = {
         "ink": "#E6EAF0", "ink_2": "#C7CEDA", "muted": "#9AA5B4", "faint": "#6B7685",
         "accent": "#5AA2FF", "on_accent": "#071A33", "accent_ink": "#8CBEFF",
         "accent_soft": "#16243A", "accent_line": "#2E5C96",
-        "ok_ink": "#7BE7B3",  # green, for something finished and fine; the accent is blue
+        "ok_ink": "#7BE7B3", "ok_bg": "#163126",  # green, for something finished and fine; the accent is blue
+        "danger": "#D93B42", "on_danger": "#FFFFFF",  # the fill of a button that deletes something
         "select_wash": "#245AA2FF", "select_bar": "#5AA2FF",  # the selected transcript line: a see-through wash and an edge
         # The three flags: red, amber and yellow are theirs alone, never a voice's. The unsure words in a
         # line are highlighted in the same yellow as their badge, so the two read as a pair.
@@ -49,7 +50,8 @@ THEMES: dict[str, dict[str, str]] = {
         "ink": "#151A21", "ink_2": "#3A4350", "muted": "#566170", "faint": "#9AA3AF",
         "accent": "#1A62C7", "on_accent": "#FFFFFF", "accent_ink": "#1557B0",
         "accent_soft": "#E3EDFC", "accent_line": "#9DBFF0",
-        "ok_ink": "#0B6B41",
+        "ok_ink": "#0B6B41", "ok_bg": "#DDF3E8",
+        "danger": "#C4262E", "on_danger": "#FFFFFF",
         "select_wash": "#1A1A62C7", "select_bar": "#1A62C7",
         "doubt_bg": "#FBE6E4", "doubt_ink": "#A3231C",
         "cross_bg": "#FDEFD9", "cross_ink": "#7A4300",
@@ -217,8 +219,28 @@ QTableWidget#transcript, QTableWidget#transcript QHeaderView, QTableWidget#trans
 QTableWidget#transcript QHeaderView::section { border-bottom-color: $line_soft; }
 QTableWidget#transcript QHeaderView::section:first { padding-left: 16px; }
 QTableWidget#transcript QHeaderView::section:last { padding-right: 16px; }
-QDialog#settings, QDialog#export, QDialog#process, QDialog#meetingsummary { background: $panel; }
-QFrame#footer { border: 0; border-top: 1px solid $line; }
+QDialog#settings, QDialog#export, QDialog#process, QDialog#meetingsummary, QDialog#split, QDialog#message { background: $panel; }
+/* Every dialog's buttons sit on one band at the bottom, a shade off the white, as in the People page's look
+   (message_box.py). Plain buttons on it are white; the main one is blue, or red when it deletes something. */
+QFrame#footer, QFrame#message_footer { background: $bg; border: 0; border-top: 1px solid $line_soft; }
+QFrame#footer QPushButton, QFrame#message_footer QPushButton { background: $panel; }
+QFrame#footer QPushButton:pressed, QFrame#message_footer QPushButton:pressed { background: $raised; }
+QFrame#footer QPushButton[kind="primary"], QFrame#message_footer QPushButton[kind="primary"] { background: $accent; }
+QFrame#footer QPushButton[kind="primary"]:disabled { background: $line; }
+QFrame#message_footer QPushButton { min-width: 64px; padding: 7px 14px; }
+QFrame#message_footer QPushButton[kind="destructive"] { background: $danger; color: $on_danger; border-color: $danger; font-weight: 600; }
+QFrame#message_footer QPushButton[kind="primary"]:focus, QFrame#message_footer QPushButton[kind="destructive"]:focus { border-color: $ink; }
+QLabel#message_heading { color: $ink; font-size: 11.25pt; font-weight: 600; }
+QLabel#message_body { color: $ink_2; }
+QLabel#message_note { color: $muted; font-size: 9pt; }
+QLabel#message_field { color: $muted; font-weight: 600; font-size: 9pt; }
+QFrame#message_card { background: $bg; border: 1px solid $line_soft; border-radius: 8px; }
+QFrame#message_chip { background: $panel; border: 1px solid $line_soft; border-radius: 12px; }
+QFrame#message_chip QLabel { font-size: 9pt; }
+QListWidget#message_choices { background: transparent; border: 0; outline: 0; }
+QListWidget#message_choices::item { border: 1px solid $line_soft; border-radius: 8px; margin-bottom: 4px; color: $ink; }
+QListWidget#message_choices::item:hover { border-color: $line; }
+QListWidget#message_choices::item:selected { background: $accent_soft; border-color: $accent_line; color: $ink; }
 QListWidget#settings_nav { background: $panel; border: 0; border-right: 1px solid $line; outline: 0; padding: 12px 8px; }
 QListWidget#settings_nav::item { color: $ink_2; padding: 8px 10px; margin-bottom: 2px; border: 0; border-radius: 6px; }
 QListWidget#settings_nav::item:hover { background: $raised; }
@@ -512,6 +534,36 @@ def _draw(name: str, colour_name: str, size: int, scale: int = 3) -> QPixmap:
         for point in ((5.2, 13.5), (10.8, 13.5), (11.6, 4.5)):
             path.lineTo(QPointF(*point))
         painter.drawPath(path)
+    elif name in ("info", "question", "done"):  # in a ring: a note, a question, and something done
+        painter.drawEllipse(QPointF(8, 8), 6, 6)
+        if name == "info":
+            lines(8, 7.4, 8, 11, 8, 4.9, 8, 5)
+        elif name == "question":
+            path = QPainterPath(QPointF(6.2, 6.4))
+            path.cubicTo(QPointF(6.2, 4), QPointF(9.8, 4), QPointF(9.8, 6.2))
+            path.cubicTo(QPointF(9.8, 7.6), QPointF(8, 7.8), QPointF(8, 9.4))
+            painter.drawPath(path)
+            lines(8, 11.3, 8, 11.4)
+        else:
+            lines(5.4, 8.2, 7.3, 10.1, 7.3, 10.1, 10.8, 6)
+    elif name == "alert":  # a warning triangle
+        path = QPainterPath(QPointF(8, 2.4))
+        for point in ((14, 13), (2, 13), (8, 2.4)):
+            path.lineTo(QPointF(*point))
+        painter.drawPath(path)
+        lines(8, 6.6, 8, 9.2, 8, 11.1, 8, 11.2)
+    elif name == "share":  # a cloud with an arrow going up into it: sending to the processing server
+        path = QPainterPath(QPointF(4.6, 12.5))
+        path.cubicTo(QPointF(1.6, 12.5), QPointF(1.6, 8), QPointF(4.4, 7.8))
+        path.cubicTo(QPointF(4.8, 3.6), QPointF(10.6, 3.2), QPointF(11.4, 7))
+        path.cubicTo(QPointF(14.6, 7.2), QPointF(14.6, 12.5), QPointF(11.4, 12.5))
+        painter.drawPath(path)
+        lines(8, 13.5, 8, 8.5, 6.2, 10.2, 8, 8.5, 8, 8.5, 9.8, 10.2)
+    elif name == "key":
+        painter.drawEllipse(QPointF(5, 8), 2.6, 2.6)
+        lines(7.6, 8, 14, 8, 12, 8, 12, 10.2, 14, 8, 14, 9.8)
+    elif name == "update":  # an arrow down onto a line: a new version
+        lines(8, 2.5, 8, 10.5, 4.8, 7.4, 8, 10.6, 8, 10.6, 11.2, 7.4, 3, 13.5, 13, 13.5)
     elif name == "flag":
         lines(4, 14, 4, 2.6)
         path = QPainterPath(QPointF(4, 3))

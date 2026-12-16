@@ -9,12 +9,15 @@ window is made; the few that show HTML on purpose (the export dialog's "Show in 
 text themselves, and escape what they put in it.
 
 Tooltips cannot be told, so text from outside the app goes through plain_tip() first.
+
+QMessageBox's and QInputDialog's static functions show the app's own boxes (message_box.py), drawn like
+the People page's cards, with the same arguments and answers as Qt's.
 """
 
 from html import escape
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QMessageBox
+from PySide6.QtWidgets import QInputDialog, QLabel, QMessageBox
 
 _PLAIN = Qt.TextFormat.PlainText
 
@@ -32,18 +35,24 @@ def _plain_by_default(cls) -> None:
     cls.__init__ = __init__
 
 
-def _message(icon: QMessageBox.Icon, default_buttons: QMessageBox.StandardButton):
-    """QMessageBox's static functions (question, warning...) as plain text."""
+def _message(kind: str, default_buttons: QMessageBox.StandardButton):
+    """QMessageBox's static functions (question, warning...) as the app's own boxes (message_box.py), in plain text."""
 
     def show(parent, title, text, buttons=default_buttons, defaultButton=QMessageBox.StandardButton.NoButton):
-        box = QMessageBox(icon, title, text, buttons, parent)
-        box.setTextFormat(_PLAIN)
-        if defaultButton != QMessageBox.StandardButton.NoButton:
-            box.setDefaultButton(defaultButton)
-        box.exec()
-        answer = box.standardButton(box.clickedButton()) if box.clickedButton() else QMessageBox.StandardButton.NoButton
-        box.deleteLater()  # one is made for each message: none is kept with the window it belongs to
-        return answer
+        from .message_box import show_message  # here, not above: it needs this package loaded first
+
+        return show_message(parent, title, text, buttons, defaultButton, kind=kind)
+
+    return staticmethod(show)
+
+
+def _input(name: str):
+    """One of QInputDialog's static functions (getText...) as the app's own box (message_box.py)."""
+
+    def show(*args, **kwargs):
+        from . import message_box
+
+        return getattr(message_box, name)(*args, **kwargs)
 
     return staticmethod(show)
 
@@ -56,7 +65,10 @@ def plain_tip(text: str) -> str:
 _plain_by_default(QLabel)
 _plain_by_default(QMessageBox)
 _Button = QMessageBox.StandardButton
-QMessageBox.information = _message(QMessageBox.Icon.Information, _Button.Ok)
-QMessageBox.warning = _message(QMessageBox.Icon.Warning, _Button.Ok)
-QMessageBox.critical = _message(QMessageBox.Icon.Critical, _Button.Ok)
-QMessageBox.question = _message(QMessageBox.Icon.Question, _Button.Yes | _Button.No)
+QMessageBox.information = _message("information", _Button.Ok)
+QMessageBox.warning = _message("warning", _Button.Ok)
+QMessageBox.critical = _message("critical", _Button.Ok)
+QMessageBox.question = _message("question", _Button.Yes | _Button.No)
+QInputDialog.getText = _input("get_text")
+QInputDialog.getMultiLineText = _input("get_multiline_text")
+QInputDialog.getItem = _input("get_item")

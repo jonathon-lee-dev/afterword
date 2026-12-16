@@ -6,7 +6,9 @@ The person clicks in the line where the second part starts; a word clicked insid
 import re
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QPlainTextEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QVBoxLayout, QWidget
+
+from .message_box import Badge
 
 _WORD = re.compile(r"\S+")
 
@@ -26,7 +28,7 @@ class SplitDialog(QDialog):
         self._words = [word.start() for word in _WORD.finditer(self._text)]
 
         heading = QLabel("Split this line in two")
-        heading.setProperty("role", "title")
+        heading.setObjectName("message_heading")
         how = QLabel("Click where the second part starts. A word you click inside goes to the second part. "
                      "Both parts keep the speaker; change either one afterwards.")
         how.setWordWrap(True)
@@ -49,15 +51,29 @@ class SplitDialog(QDialog):
         self._buttons.accepted.connect(self.accept)
         self._buttons.rejected.connect(self.reject)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 16)
+        layout = QVBoxLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
         layout.addWidget(heading)
         layout.addWidget(how)
         layout.addWidget(self.line)
         layout.addWidget(self.first)
         layout.addWidget(self.second)
-        layout.addWidget(self._buttons)
+        top = QHBoxLayout()  # the badge beside the words, and the buttons on a band, as in every other box
+        top.setContentsMargins(20, 18, 20, 18)
+        top.setSpacing(14)
+        top.addWidget(Badge("split", "ask"), 0, Qt.AlignmentFlag.AlignTop)
+        top.addLayout(layout, 1)
+        foot = QFrame()
+        foot.setObjectName("footer")
+        foot_layout = QHBoxLayout(foot)
+        foot_layout.setContentsMargins(20, 12, 20, 12)
+        foot_layout.addWidget(self._buttons)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addLayout(top, 1)
+        outer.addWidget(foot)
 
         # Start half-way through, at the start of a word, so the preview shows what a split looks like.
         self.place_before(len(self._words) // 2)
